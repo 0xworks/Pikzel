@@ -63,14 +63,24 @@ VisitScriptEntityReferences(Script& script, const EntityReferenceVisitor& visit)
       if (!entry.value || !IsScriptEntityType(entry.value->type)) {
          continue;
       }
-      const Id original = std::get<Id>(entry.value->value);
-      if (original.Value == 0) {
-         continue;
+      ScriptFieldValue value = *entry.value;
+      bool isChanged = false;
+      const auto visitId = [&](ScriptValue& item) {
+         Id& id = std::get<Id>(item);
+         if (id.Value == 0) {
+            return;
+         }
+         const Id original = id;
+         visit(id);
+         isChanged |= id != original;
+      };
+      if (value.isList) {
+         std::ranges::for_each(value.items, visitId);
+      } else {
+         visitId(value.value);
       }
-      Id target = original;
-      visit(target);
-      if (target != original) {
-         script.Fields = SetScriptField(script.Fields, entry.name, {.type = entry.value->type, .value = target});
+      if (isChanged) {
+         script.Fields = SetScriptField(script.Fields, entry.name, value);
       }
    }
 }
@@ -85,7 +95,14 @@ VisitScriptAssetReferences(const Script& script, const AssetReferenceVisitor& vi
       return;
    }
    for (const ScriptFieldEntry& entry : *entries) {
-      if (entry.value && IsScriptAssetFieldType(entry.value->type)) {
+      if (!entry.value || !IsScriptAssetFieldType(entry.value->type)) {
+         continue;
+      }
+      if (entry.value->isList) {
+         for (const ScriptValue& item : entry.value->items) {
+            visit(std::get<Guid>(item));
+         }
+      } else {
          visit(std::get<Guid>(entry.value->value));
       }
    }

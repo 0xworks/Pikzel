@@ -141,7 +141,7 @@ public class Tidy : Script {
 // as each field is reported once per run.
 public class Holder : Script {
    public Greeter? Friend;
-   public int[] Numbers = new int[3];
+   public int[][] Numbers = new int[3][];
 }
 
 

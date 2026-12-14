@@ -750,9 +750,9 @@ Static fields of the scripts' own classes do not count: they belong to the old a
 An instance's fields are carried to the new instance of its class when a field of the same name has a type with the same tag:
 
 - **Which fields.** Every instance field declared by the script's class, and the classes between it and `Script`: public and private alike, including the hidden fields behind auto-properties. Not readonly fields, which the constructor sets, and the new constructor's value is right; not fields marked `[NonSerialized]`; not static fields.
-- **Which types.** A closed set, as for components (see [ComponentReflection.md](ComponentReflection.md#a-closed-set-of-field-types)): `bool`, `int`, `uint`, `long`, `ulong`, `float`, `double`, `string`, `Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Entity`, any enum (by name), and the engine's views of an entity's physics, `RigidBody`, `CharacterController` and the joints, which are an `Entity` and nothing else.
+- **Which types.** A closed set, as for components (see [ComponentReflection.md](ComponentReflection.md#a-closed-set-of-field-types)): `bool`, `int`, `uint`, `long`, `ulong`, `float`, `double`, `string`, `Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Entity`, any enum (by name), the engine's views of an entity's physics, `RigidBody`, `CharacterController` and the joints, which are an `Entity` and nothing else, the asset references `Prefab`, `Font`, `Texture` and `Scene`, and a list of any of these, as an array (`T[]`) or a `List<T>` (see [Lists](#lists)).
 - **What changed.** A field that is new, or whose type changed (an `int` that is now a `float`), keeps what the new class's constructor gave it. A saved field the new class lacks is ignored. An enum value whose name has gone keeps the constructor's value too.
-- **What is not carried.** Fields of other types (arrays, lists, dictionaries, classes) start again from the constructor's value, and are pointed out in the log the first time, once each. A field holding another script is null afterwards, with a warning: carried over, it would be the old instance, holding the old assembly (see [Finding other scripts](#finding-other-scripts)). Hold the `Entity`, and look the script up.
+- **What is not carried.** Fields of other types (lists of lists, dictionaries, classes) start again from the constructor's value, and are pointed out in the log the first time, once each. A field holding another script is null afterwards, with a warning: carried over, it would be the old instance, holding the old assembly (see [Finding other scripts](#finding-other-scripts)). Hold the `Entity`, and look the script up.
 
 Why every field, private ones included, and not only public fields and those marked to be saved, as an inspector would show? Because `OnCreate` does not run again. A script typically finds what it needs in `OnCreate` and keeps it in private fields, an entity, a body, a count; if those reset at each reload, nearly every script would need an `OnAfterReload` that redid its `OnCreate`, and a reload would be a restart. Carrying everything that can be carried makes a reload keep the game where it was, which is the point of it.
 
@@ -816,7 +816,7 @@ public class Coin : Script {
 
 ### Which fields
 
-Public instance fields, and private or protected ones marked `[SerializeField]` (an auto-property's hidden field is marked with `[field: SerializeField]`), of the class and the classes between it and `Script`, base classes first, each in the order it declares them. Not readonly or `const` fields, not static ones, not those marked `[NonSerialized]`. The types are hot reload's closed set (see [Carrying state over](#carrying-state-over)): numbers, `bool`, `string`, the vectors and `Quaternion`, enums, `Entity`, the physics views (`RigidBody`, `CharacterController` and the joints), and the asset references `Prefab`, `Font`, `Texture` and `Scene`, saved as the asset's id, or `""` for none. A public field of another type, a `List<int>` say, is not shown.
+Public instance fields, and private or protected ones marked `[SerializeField]` (an auto-property's hidden field is marked with `[field: SerializeField]`), of the class and the classes between it and `Script`, base classes first, each in the order it declares them. Not readonly or `const` fields, not static ones, not those marked `[NonSerialized]`. The types are hot reload's closed set (see [Carrying state over](#carrying-state-over)): numbers, `bool`, `string`, the vectors and `Quaternion`, enums, `Entity`, the physics views (`RigidBody`, `CharacterController` and the joints), and the asset references `Prefab`, `Font`, `Texture` and `Scene`, saved as the asset's id, or `""` for none, and lists of any of those (see [Lists](#lists)). A public field of another type, a `Dictionary<string, int>` say, is not shown.
 
 That is a narrower set than hot reload carries, on purpose. A reload keeps everything it can because it replaces a running instance. Fields in the editor are the script's settings, which its author chooses to expose, while its working state (an entity found in `OnCreate`, a timer) stays private and out of the scene file.
 
@@ -829,6 +829,37 @@ The attributes are in `ScriptAttributes.cs`. Three have Unity's names, which mos
 The fourth, **`[Units(text)]`**, is the engine's own: a unit shown after the value ("m/s", "rad", "N·m"), as the engine's components and a graph's inputs show theirs, for numbers and vectors. Unity has no equivalent, and puts units in tooltips, where they are seen only on hovering; a unit beside the number is read every time the value is. It only labels the value: nothing is converted, so the field holds its value in that unit.
 
 `[NonSerialized]` is .NET's own, and already meant "not saved" to hot reload. Nothing else was added: headers, spacing and custom drawers are presentation, which can wait until scripts have enough fields to need them.
+
+### Lists
+
+A field that is an array or a `List<T>` of one of those types is a list: a level's routes, the waypoints of a patrol, the prefabs a spawner chooses from.
+
+```csharp
+public class TitleMenu : Script {
+   public List<Scene> Routes = new();
+   [Range(0.0f, 60.0f), Units("s")]
+   public float[] MedalTimes = { 30.0f, 40.0f, 50.0f };
+}
+```
+
+A list is saved under its elements' tag with `[]` after it, and its value is a JSON array of elements, each written as a single value of the type would be:
+
+```json
+"Routes": { "type": "Scene[]", "value": ["7f3c09a2e1b84d5f9a6c2e0b1d3f4a58", "a01b6c2d3e4f50617283940a1b2c3d4e"] }
+```
+
+The decisions:
+
+- **Arrays and `List<T>` share a tag.** Which one a script uses is a choice of how it works with the list, not of what is saved, so a field changed from `Scene[]` to `List<Scene>` keeps its values, as a renamed local would.
+- **One level only.** A list of lists, or of classes of fields, would need the editor to draw nested rows and the format to describe structure, which no game has asked for. Such a field is not shown, as before.
+- **The whole list is one override.** Changing an element, adding one or removing one writes the whole list, and Reset returns it to the class's. The alternative, overriding element by element, would leave it unclear what a list should become when the class's default gains or loses an element, or what an override of element 3 means once element 1 is removed.
+- **A list is read whole or not at all.** If any element cannot be read as the type (an enum value since renamed, say), the field keeps its default, and the saved list is shown as stale, as a single value would be. Applying the elements that still fit would silently shorten or reorder a list someone chose.
+- **Attributes apply to the elements.** `[Range]` and `[Units]` on a list limit and label each element.
+- **Null is empty.** A list field left null by the class is shown as an empty list. A list set in the editor is always made, even when empty.
+
+The entities and assets in a list are references of the scene as single ones are: a list of entities is remapped when the entities are copied, and a list of prefabs or scenes makes them dependencies of the scene (see [Hierarchy, prefabs and sound](#hierarchy-prefabs-and-sound)).
+
+On the native side a list is a `ScriptFieldValue` with `isList` set and its elements in `items`, and a `ScriptFieldDescription` with `isList` set, whose `type` is the elements' (`Scripting/ScriptFields.h`). The properties panel shows a list as a row with its length and Reset, then a row for each element, with the widget of the element's type and Remove, then Add, as the engine's own list fields are shown.
 
 ### Defaults
 
@@ -892,7 +923,7 @@ Undo while playing restores the component's value but does not set it on the run
 
 ### Testing
 
-`tests/Scripting/ScriptFieldTests.cpp`, with the scripts in `tests/Scripting/TestScripts/FieldTestScripts.cs`, checks: which fields are exposed, and how they are labelled; that every type's default is reported, including one set in the constructor, with `[Range]`, `[Units]` and `[Tooltip]`; that a constructor using the engine is reported and leaves the types' defaults; that overrides of every kind (numbers, strings, enums, vectors, entities and physics views by Id) are set before `OnCreate`; that values which no longer fit leave their fields' defaults, while the component keeps them and the editor sees them as stale; that a scene saves only the overrides, as a nested object, and plays with them once loaded; that a default changed in code (between the reload tests' two builds) reaches entities that do not set it, while a retyped field's saved value is kept, and applies again when the type changes back; and that a playing instance's fields can be read and set, refusing a wrong type, an unknown field or an unknown enum value.
+`tests/Scripting/ScriptFieldTests.cpp`, with the scripts in `tests/Scripting/TestScripts/FieldTestScripts.cs`, checks: which fields are exposed, and how they are labelled; that every type's default is reported, lists included, including one set in the constructor, with `[Range]`, `[Units]` and `[Tooltip]`; how lists are tagged, written and read; that lists of numbers, enums, entities and strings are set before `OnCreate`, that one with an element that does not fit keeps its default, and that their entities and assets are visited as references of the scene; that a constructor using the engine is reported and leaves the types' defaults; that overrides of every kind (numbers, strings, enums, vectors, entities and physics views by Id) are set before `OnCreate`; that values which no longer fit leave their fields' defaults, while the component keeps them and the editor sees them as stale; that a scene saves only the overrides, as a nested object, and plays with them once loaded; that a default changed in code (between the reload tests' two builds) reaches entities that do not set it, while a retyped field's saved value is kept, and applies again when the type changes back; and that a playing instance's fields can be read and set, refusing a wrong type, an unknown field or an unknown enum value.
 
 ## Phases
 

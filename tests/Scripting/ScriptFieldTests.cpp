@@ -132,6 +132,16 @@ Enum(std::string value) {
 }
 
 
+// A list field's value: elements of the type.
+ScriptFieldValue
+List(const ScriptFieldType type, std::vector<ScriptValue> items) {
+   ScriptFieldValue value = MakeDefaultScriptFieldValue(type);
+   value.isList = true;
+   value.items = std::move(items);
+   return value;
+}
+
+
 // The value an entry of fields has, if it can be read.
 std::optional<ScriptFieldValue>
 FindEntry(const std::string_view fields, const std::string_view name) {
@@ -187,6 +197,12 @@ TEST_CASE("The defaults of a class's fields are reported for the editor", "[Scri
    // A null string is shown, and saved, as an empty one.
    CHECK(defaultOf("Nothing") == Text(""));
    CHECK(defaultOf("FromConstructor") == Int(42));
+   // Lists, arrays and List<T> alike, with their elements; a null one is shown as empty.
+   CHECK(defaultOf("Speeds") == List(ScriptFieldType::Float, {1.0, 2.5}));
+   CHECK(defaultOf("Moods") == List(ScriptFieldType::Enum, {std::string("Sleepy")}));
+   CHECK(defaultOf("NoList") == List(ScriptFieldType::String, {}));
+   CHECK(defaults.FindField("Moods")->isList);
+   CHECK_THAT(defaults.FindField("Moods")->enumValues, Equals(std::vector<std::string>{"Calm", "Angry", "Sleepy"}));
 
    const ScriptFieldValue turn = defaultOf("Turn");
    REQUIRE(turn.type == ScriptFieldType::Quaternion);
@@ -396,4 +412,115 @@ TEST_CASE("A playing script's fields can be read and set", "[Scripting][Fields]"
    // An entity with no script instance has nothing to read or set.
    CHECK_FALSE(fixture.scripts->GetScriptFields(target));
    CHECK_FALSE(fixture.scripts->SetScriptField(target, "Speed", Float(3.0)));
+}
+
+
+TEST_CASE("A list field's tag is its elements' with [] after it", "[Scripting][Fields]") {
+   CHECK(MakeScriptFieldTag(ScriptFieldType::Scene, true) == "Scene[]");
+   CHECK(MakeScriptFieldTag(ScriptFieldType::Float, false) == "float");
+   const std::optional<ScriptFieldTag> tag = ParseScriptFieldTag("enum[]");
+   REQUIRE(tag);
+   CHECK(tag->type == ScriptFieldType::Enum);
+   CHECK(tag->isList);
+   CHECK_FALSE(ParseScriptFieldTag("Dictionary[]"));
+   // Lists of lists are not a type scripts can save.
+   CHECK_FALSE(ParseScriptFieldTag("int[][]"));
+
+   const std::string fields = SetScriptField({}, "Speeds", List(ScriptFieldType::Float, {0.1, 2.0}));
+   CHECK(fields == R"({"Speeds":{"type":"float[]","value":[0.1,2.0]}})");
+   CHECK(FindEntry(fields, "Speeds") == List(ScriptFieldType::Float, {0.1, 2.0}));
+   // An element that is not of the type makes the whole list unreadable.
+   CHECK_FALSE(FindEntry(R"({"Speeds":{"type":"float[]","value":[1,"fast"]}})", "Speeds"));
+   // C# writes a null list as null.
+   CHECK(FindEntry(R"({"Names":{"type":"string[]","value":null}})", "Names") == List(ScriptFieldType::String, {}));
+}
+
+
+TEST_CASE("A Script component's list values are set before OnCreate", "[Scripting][Fields]") {
+   FieldFixture fixture;
+   LogCapture capture;
+   const Entity target = fixture.GetScene().CreateEntity("Target");
+   const Id targetId = fixture.GetScene().Get<const Id>(target);
+
+   std::string fields;
+   fields = SetScriptField(fields, "Counts", List(ScriptFieldType::Int, {int64_t{5}, int64_t{6}, int64_t{7}}));
+   fields = SetScriptField(fields, "Moods", List(ScriptFieldType::Enum, {std::string("Angry"), std::string("Calm")}));
+   fields = SetScriptField(fields, "Targets", List(ScriptFieldType::Entity, {targetId, Id{}}));
+   fields = SetScriptField(fields, "Names", List(ScriptFieldType::String, {std::string("a"), std::string("b")}));
+   fixture.AddScripted("Cube", "Tests.Fields.ListReporter", fields);
+   fixture.AddScripted("Plain", "Tests.Fields.ListReporter");
+   fixture.Frame();
+
+   CHECK(capture.GetMessages("ListReporter Cube OnCreate") == std::vector<std::string>{"ListReporter Cube OnCreate Counts=[5,6,7] Moods=[Angry,Calm] Targets=[Target,null] Names=[a,b]"});
+   CHECK(capture.GetMessages("ListReporter Plain OnCreate") == std::vector<std::string>{"ListReporter Plain OnCreate Counts=[1,2] Moods=[] Targets=[] Names=null"});
+}
+
+
+TEST_CASE("A list value that does not fit its field leaves it with its default", "[Scripting][Fields]") {
+   FieldFixture fixture;
+   LogCapture capture;
+   std::string fields;
+   // A single value for a list, an enum value that has been removed, and a list of another type.
+   fields = SetScriptField(fields, "Counts", Int(5));
+   fields = SetScriptField(fields, "Moods", List(ScriptFieldType::Enum, {std::string("Angry"), std::string("Furious")}));
+   fields = SetScriptField(fields, "Names", List(ScriptFieldType::Int, {int64_t{1}}));
+   fixture.AddScripted("Cube", "Tests.Fields.ListReporter", fields);
+   fixture.Frame();
+
+   CHECK(capture.GetMessages("ListReporter Cube OnCreate") == std::vector<std::string>{"ListReporter Cube OnCreate Counts=[1,2] Moods=[] Targets=[] Names=null"});
+   const ScriptClassDescription& reporter = fixture.GetClass("Tests.Fields.ListReporter");
+   const std::optional<std::vector<ScriptFieldEntry>> entries = ReadScriptFields(fields);
+   REQUIRE(entries);
+   for (const ScriptFieldEntry& entry : *entries) {
+      CHECK_FALSE(reporter.FindField(entry.name)->Accepts(entry));
+   }
+}
+
+
+TEST_CASE("The entities and assets in list fields are references of the scene", "[Scripting][Fields]") {
+   FieldFixture fixture;
+   const Entity target = fixture.GetScene().CreateEntity("Target");
+   const Id targetId = fixture.GetScene().Get<const Id>(target);
+   const Guid level = *ParseGuid("0123456789abcdef0123456789abcdef");
+   std::string fields;
+   fields = SetScriptField(fields, "Targets", List(ScriptFieldType::Entity, {targetId, Id{}}));
+   fields = SetScriptField(fields, "Levels", List(ScriptFieldType::Scene, {level, Guid{}}));
+   Script script{.ClassName = "Tests.Fields.ListReporter", .Fields = fields};
+
+   const ComponentDescription* description = GetComponents().Find("Script");
+   REQUIRE(description);
+   std::vector<Guid> assets;
+   description->visitAssetReferences(&script, [&](const Guid& asset) {
+      assets.push_back(asset);
+   });
+   CHECK(assets == std::vector<Guid>{level, Guid{}});
+
+   // Remapped, as when an entity is copied with what it refers to. None stays none.
+   description->visitEntityReferences(&script, [&](Id& id) {
+      CHECK(id == targetId);
+      id = Id{0x42};
+   });
+   CHECK(FindEntry(script.Fields, "Targets") == List(ScriptFieldType::Entity, {Id{0x42}, Id{}}));
+   CHECK(FindEntry(script.Fields, "Levels") == List(ScriptFieldType::Scene, {level, Guid{}}));
+}
+
+
+TEST_CASE("A playing script's list fields can be read and set", "[Scripting][Fields]") {
+   FieldFixture fixture;
+   LogCapture capture;
+   const Entity cube = fixture.AddScripted("Cube", "Tests.Fields.ListReporter");
+   fixture.Frame();
+
+   const std::optional<std::string> live = fixture.scripts->GetScriptFields(cube);
+   REQUIRE(live);
+   CHECK(FindEntry(*live, "Counts") == List(ScriptFieldType::Int, {int64_t{1}, int64_t{2}}));
+   CHECK(FindEntry(*live, "Names") == List(ScriptFieldType::String, {}));
+
+   CHECK(fixture.scripts->SetScriptField(cube, "Moods", List(ScriptFieldType::Enum, {std::string("Sleepy")})));
+   CHECK_FALSE(fixture.scripts->SetScriptField(cube, "Counts", Int(3)));
+   CHECK_FALSE(fixture.scripts->SetScriptField(cube, "Moods", List(ScriptFieldType::Enum, {std::string("Furious")})));
+
+   capture.Clear();
+   fixture.Frame();
+   CHECK(capture.GetMessages("ListReporter Cube OnUpdate") == std::vector<std::string>{"ListReporter Cube OnUpdate Counts=[1,2] Moods=[Sleepy] Targets=[] Names=null"});
 }

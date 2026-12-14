@@ -21,7 +21,8 @@ namespace Pikzel.Interop {
 //       "Speed":   { "type": "float",   "value": 2.5 },
 //       "_target": { "type": "Entity",  "value": 4294967297 },
 //       "Offset":  { "type": "Vector3", "value": [0, 1.5, 0] },
-//       "Mode":    { "type": "enum",    "value": "Chasing" }
+//       "Mode":    { "type": "enum",    "value": "Chasing" },
+//       "Routes":  { "type": "Scene[]", "value": ["7f3c...", "a01b..."] }
 //    }
 //
 // Each field is named as it is in C#, and its value is tagged with its type. A value is set only
@@ -41,8 +42,11 @@ namespace Pikzel.Interop {
 // The types are a closed set, as the engine's component fields are (see ComponentReflection.md):
 // bool, int, uint, long, ulong, float, double, string, Vector2, Vector3, Vector4, Quaternion,
 // Entity, any enum, stored by name, the engine's views of an entity's physics (RigidBody,
-// CharacterController and the joints), which are an Entity and nothing else, and the assets Prefab, Font, Texture and Scene. Fields of other types
-// (arrays, lists, classes, other scripts) are neither carried nor exposed.
+// CharacterController and the joints), which are an Entity and nothing else, and the assets Prefab, Font, Texture and Scene.
+// A list of one of those, an array (T[]) or a List<T>, is tagged with its element's tag and "[]",
+// and written as a JSON array: both kinds share the tag, so a field changed from one to the other
+// keeps its values. Fields of other types (lists of lists, dictionaries, classes, other scripts)
+// are neither carried nor exposed.
 internal static class ScriptFields {
    // How entities are written: as script handles, for a reload, or as Ids, for a scene.
    internal enum FieldForm {
@@ -160,8 +164,9 @@ internal static class ScriptFields {
             ["type"] = GetTypeTag(field.FieldType),
             ["default"] = ToJson(value, field.FieldType, FieldForm.Scene),
          };
-         if (field.FieldType.IsEnum) {
-            entry["enumValues"] = new JsonArray(Enum.GetNames(field.FieldType).Select(name => (JsonNode)JsonValue.Create(name)).ToArray());
+         Type valueType = GetListElementType(field.FieldType) ?? field.FieldType;
+         if (valueType.IsEnum) {
+            entry["enumValues"] = new JsonArray(Enum.GetNames(valueType).Select(name => (JsonNode)JsonValue.Create(name)).ToArray());
          }
          if (field.GetCustomAttribute<RangeAttribute>() is RangeAttribute range) {
             entry["min"] = range.Min;
@@ -262,6 +267,27 @@ internal static class ScriptFields {
 
    // The tag a field's type is saved under, or null if it cannot be.
    private static string? GetTypeTag(Type type) {
+      if (GetListElementType(type) is Type elementType) {
+         return GetElementTypeTag(elementType) is string elementTag ? elementTag + "[]" : null;
+      }
+      return GetElementTypeTag(type);
+   }
+
+
+   // For a list field, an array (T[]) or a List<T>, the type of its elements; otherwise null.
+   private static Type? GetListElementType(Type type) {
+      if (type.IsSZArray) {
+         return type.GetElementType();
+      }
+      if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>)) {
+         return type.GetGenericArguments()[0];
+      }
+      return null;
+   }
+
+
+   // The tag of a type that is one value, not a list, or null if it cannot be saved.
+   private static string? GetElementTypeTag(Type type) {
       if (type.IsEnum) {
          return "enum";
       }
@@ -331,6 +357,16 @@ internal static class ScriptFields {
 
 
    private static JsonNode? ToJson(object? value, Type type, FieldForm form) {
+      if (GetListElementType(type) is Type elementType) {
+         if (value is not System.Collections.IList list) {
+            return null;
+         }
+         var array = new JsonArray();
+         foreach (object? element in list) {
+            array.Add(ToJson(element, elementType, form));
+         }
+         return array;
+      }
       if (value != null && ToEntity(value) is Entity entity) {
          return form == FieldForm.Reload ? JsonValue.Create(entity.Handle) : JsonValue.Create(EntityToId(entity));
       }
@@ -360,6 +396,9 @@ internal static class ScriptFields {
 
    private static bool TryFromJson(JsonNode? node, Type type, FieldForm form, out object? value) {
       value = null;
+      if (GetListElementType(type) is Type elementType) {
+         return TryListFromJson(node, type, elementType, form, out value);
+      }
       if (type.IsEnum) {
          return node != null && Enum.TryParse(type, (string?)node, ignoreCase: false, out value);
       }
@@ -396,6 +435,29 @@ internal static class ScriptFields {
          _ => null,
       };
       return value != null;
+   }
+
+
+   // A new array or List<T> holding the JSON array's elements, all of which must be readable as the
+   // element type: one that is not (an enum value since removed, say) leaves the whole field as it
+   // was, as a single value of the wrong type would. A null list stays null.
+   private static bool TryListFromJson(JsonNode? node, Type type, Type elementType, FieldForm form, out object? value) {
+      value = null;
+      if (node == null) {
+         return true;
+      }
+      if (node is not JsonArray array) {
+         return false;
+      }
+      Array elements = Array.CreateInstance(elementType, array.Count);
+      for (int i = 0; i < array.Count; ++i) {
+         if (!TryFromJson(array[i], elementType, form, out object? element)) {
+            return false;
+         }
+         elements.SetValue(element, i);
+      }
+      value = type.IsArray ? elements : Activator.CreateInstance(type, elements);
+      return true;
    }
 
 

@@ -640,10 +640,20 @@ private:
 };
 
 
+// How many elements a script's list field has, for its row and its Reset button's tooltip.
+std::string
+DescribeScriptListSize(const std::size_t count) {
+   return count == 0 ? std::string("empty") : std::format("{} {}", count, count == 1 ? "element" : "elements");
+}
+
+
 // A script field's default, for the tooltip of its Reset button. Empty for vectors and rotations,
 // which are too long to read in one.
 std::string
 DescribeScriptFieldDefault(const ScriptFieldValue& value) {
+   if (value.isList) {
+      return DescribeScriptListSize(value.items.size());
+   }
    switch (value.type) {
       case ScriptFieldType::Bool:
          return std::get<bool>(value.value) ? "on" : "off";
@@ -691,8 +701,11 @@ DescribeStaleScriptField(const ScriptFieldEntry& entry, const std::string& class
    if (!entry.value) {
       return std::format("The value cannot be read as a {}, so it is not used.", entry.tag.empty() ? std::string("value") : entry.tag);
    }
-   if (entry.value->type != field->type) {
-      return std::format("{} is now a {}, not a {}, so this value is not used.", entry.name, GetScriptFieldTag(field->type), entry.tag);
+   if (entry.value->type != field->type || entry.value->isList != field->isList) {
+      return std::format("{} is now a {}, not a {}, so this value is not used.", entry.name, MakeScriptFieldTag(field->type, field->isList), entry.tag);
+   }
+   if (field->isList) {
+      return std::format("The enum of {} has no value named one of {} any more, so this value is not used.", entry.name, entry.text);
    }
    return std::format("The enum of {} has no value named {} any more, so this value is not used.", entry.name, entry.text);
 }
@@ -879,19 +892,24 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
          const ScriptFieldEntry* entry = findEntry(saved, field.name);
          const bool isSet = entry != nullptr && field.Accepts(*entry);
          ScriptFieldValue value = isSet ? *entry->value : field.defaultValue;
-         if (const ScriptFieldEntry* liveEntry = findEntry(live, field.name); liveEntry != nullptr && liveEntry->value && liveEntry->value->type == field.type) {
+         if (const ScriptFieldEntry* liveEntry = findEntry(live, field.name); liveEntry != nullptr && liveEntry->value && liveEntry->value->type == field.type && liveEntry->value->isList == field.isList) {
             value = *liveEntry->value;
          }
 
          const ScopedId id(field.name.c_str());
          rows.BeginRow(field.label.c_str(), field.tooltip.c_str());
          EditResult edit;
-         {
+         if (field.isList) {
+            // The list's own row says how long it is, and holds its Reset; a row for each
+            // element follows.
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(DescribeScriptListSize(value.items.size()).c_str());
+         } else {
             // std::optional<ScopedColor> muted;
             // if (!isSet) {
             //    muted.emplace(ImGuiCol_Text, Theme::TextMuted);
             // }
-            edit = DrawScriptFieldValue(field, value, context);
+            edit = DrawScriptFieldValue(field, value.value, field.name, context);
          }
          const bool isReset = rows.DrawButton("Reset", isSet);
          const std::string defaultText = DescribeScriptFieldDefault(field.defaultValue);
@@ -899,6 +917,28 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
             ImGui::SetItemTooltip("Use the class's default again.");
          } else {
             ImGui::SetItemTooltip("Use the class's default (%s) again.", defaultText.c_str());
+         }
+         if (field.isList && !isReset) {
+            // A row per element, numbered from 1 for people, each with Remove, then Add. The
+            // whole list is the field's value, so any change to it writes all of it.
+            std::optional<std::size_t> removal;
+            for (std::size_t i = 0; i < value.items.size(); ++i) {
+               const ScopedId elementId(static_cast<int>(i));
+               rows.BeginRow(std::format("   {}", i + 1).c_str());
+               edit |= DrawScriptFieldValue(field, value.items[i], std::format("{}/{}", field.name, i), context);
+               if (rows.DrawButton("Remove", true)) {
+                  removal = i;
+               }
+            }
+            Widgets::Row("");
+            if (ImGui::SmallButton(PKZL_ICON_PLUS " Add")) {
+               value.items.push_back(MakeDefaultScriptFieldValue(field.type).value);
+               edit |= Widgets::GetInstantResult(true);
+            }
+            if (removal) {
+               value.items.erase(value.items.begin() + static_cast<std::ptrdiff_t>(*removal));
+               edit |= Widgets::GetInstantResult(true);
+            }
          }
 
          if (isReset) {
@@ -948,7 +988,7 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
 // choices of enum values, prefabs, chosen from the project's, and entities, chosen by name, and
 // for a physics view, only from those with the component it needs.
 EditResult
-PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptFieldValue& value, const EditorContext& context) {
+PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptValue& value, const std::string_view rotationKey, const EditorContext& context) {
    const bool hasRange = field.min < field.max;
    const ImGuiSliderFlags clamp = hasRange ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
    const float speed = hasRange ? (field.max - field.min) / 200.0f : 0.01f;
@@ -958,66 +998,66 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
    };
    switch (field.type) {
       case ScriptFieldType::Bool: {
-         bool flag = std::get<bool>(value.value);
+         bool flag = std::get<bool>(value);
          const bool isChanged = ImGui::Checkbox("##Value", &flag);
-         value.value = flag;
+         value = flag;
          return Widgets::GetInstantResult(isChanged);
       }
       case ScriptFieldType::Int: {
-         int32_t number = static_cast<int32_t>(std::get<int64_t>(value.value));
+         int32_t number = static_cast<int32_t>(std::get<int64_t>(value));
          const int32_t min = static_cast<int32_t>(std::ceil(field.min));
          const int32_t max = static_cast<int32_t>(std::floor(field.max));
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_S32, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%d").c_str(), clamp);
-         value.value = int64_t{number};
+         value = int64_t{number};
          return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::Long: {
-         int64_t number = std::get<int64_t>(value.value);
+         int64_t number = std::get<int64_t>(value);
          const int64_t min = static_cast<int64_t>(std::ceil(field.min));
          const int64_t max = static_cast<int64_t>(std::floor(field.max));
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_S64, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%lld").c_str(), clamp);
-         value.value = number;
+         value = number;
          return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::Uint: {
-         uint32_t number = static_cast<uint32_t>(std::get<uint64_t>(value.value));
+         uint32_t number = static_cast<uint32_t>(std::get<uint64_t>(value));
          const uint32_t min = static_cast<uint32_t>(std::max(0.0f, std::ceil(field.min)));
          const uint32_t max = static_cast<uint32_t>(std::max(0.0f, std::floor(field.max)));
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_U32, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%u").c_str(), clamp);
-         value.value = uint64_t{number};
+         value = uint64_t{number};
          return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::Ulong: {
-         uint64_t number = std::get<uint64_t>(value.value);
+         uint64_t number = std::get<uint64_t>(value);
          const uint64_t min = static_cast<uint64_t>(std::max(0.0f, std::ceil(field.min)));
          const uint64_t max = static_cast<uint64_t>(std::max(0.0f, std::floor(field.max)));
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_U64, &number, std::max(speed, 0.1f), hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%llu").c_str(), clamp);
-         value.value = number;
+         value = number;
          return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::Float: {
-         float number = static_cast<float>(std::get<double>(value.value));
+         float number = static_cast<float>(std::get<double>(value));
          const std::string numberFormat = format("%.3f");
          const EditResult edit = Widgets::FloatValue("##Value", number, {.speed = speed, .min = field.min, .max = field.max, .format = numberFormat.c_str()});
-         value.value = static_cast<double>(number);
+         value = static_cast<double>(number);
          return edit;
       }
       case ScriptFieldType::Double: {
-         double number = std::get<double>(value.value);
+         double number = std::get<double>(value);
          const double min = field.min;
          const double max = field.max;
          const bool isChanged = ImGui::DragScalar("##Value", ImGuiDataType_Double, &number, speed, hasRange ? &min : nullptr, hasRange ? &max : nullptr, format("%.6g").c_str(), clamp);
-         value.value = number;
+         value = number;
          return Widgets::GetItemResult(isChanged);
       }
       case ScriptFieldType::String: {
-         std::string text = std::get<std::string>(value.value);
+         std::string text = std::get<std::string>(value);
          const EditResult edit = Widgets::TextValue("##Value", text);
-         value.value = std::move(text);
+         value = std::move(text);
          return edit;
       }
       case ScriptFieldType::Enum: {
-         std::string& name = std::get<std::string>(value.value);
+         std::string& name = std::get<std::string>(value);
          bool isChanged = false;
          if (ImGui::BeginCombo("##Value", name.c_str())) {
             for (const std::string& enumName : field.enumValues) {
@@ -1034,7 +1074,7 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
       case ScriptFieldType::Vector4: {
          // One field per component, sharing the width, as Vec3Value draws a Vector3, so that
          // only the component being dragged is outlined rather than the whole group.
-         std::array<float, 4>& components = std::get<std::array<float, 4>>(value.value);
+         std::array<float, 4>& components = std::get<std::array<float, 4>>(value);
          const std::string vectorFormat = format("%.3f");
          const int count = field.type == ScriptFieldType::Vector2 ? 2 : 4;
          const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
@@ -1051,7 +1091,7 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          return edit;
       }
       case ScriptFieldType::Vector3: {
-         std::array<float, 4>& components = std::get<std::array<float, 4>>(value.value);
+         std::array<float, 4>& components = std::get<std::array<float, 4>>(value);
          std::array<float, 3> vector = {components[0], components[1], components[2]};
          const std::string vectorFormat = format("%.3f");
          const EditResult edit = Widgets::Vec3Value(vector, 0.0f, {.format = vectorFormat.c_str()});
@@ -1059,10 +1099,10 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
          return edit;
       }
       case ScriptFieldType::Quaternion: {
-         std::array<float, 4>& components = std::get<std::array<float, 4>>(value.value);
-         auto rotation = m_ScriptRotations.find(field.name);
+         std::array<float, 4>& components = std::get<std::array<float, 4>>(value);
+         auto rotation = m_ScriptRotations.find(rotationKey);
          if (rotation == m_ScriptRotations.end()) {
-            rotation = m_ScriptRotations.emplace(field.name, rtm::quat_identity()).first;
+            rotation = m_ScriptRotations.emplace(std::string(rotationKey), rtm::quat_identity()).first;
          }
          rotation->second = rtm::quat_load(components.data());
          const EditResult edit = m_RotationEditor.EditValue(rotation->second);
@@ -1073,10 +1113,10 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
       case ScriptFieldType::Font:
       case ScriptFieldType::Texture:
       case ScriptFieldType::Scene:
-         return AssetComboValue(std::get<Guid>(value.value), GetAssetTypeName(GetScriptAssetFieldType(field.type)), context.assetDatabase);
+         return AssetComboValue(std::get<Guid>(value), GetAssetTypeName(GetScriptAssetFieldType(field.type)), context.assetDatabase);
       default: {
          // An Entity, or a view of one, chosen from the scene's entities.
-         Id& id = std::get<Id>(value.value);
+         Id& id = std::get<Id>(value);
          const std::string_view component = GetScriptViewComponent(field.type);
          const ComponentDescription* required = component.empty() ? nullptr : context.components.Find(component);
          const bool isChanged = ChooseEntity(id, context.scene, required);

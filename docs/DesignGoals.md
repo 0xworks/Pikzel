@@ -378,7 +378,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 ### Runtime UI
 
 - [x] HUD: distance-field fonts, text layout, anchored text and images (see [RuntimeUI.md](RuntimeUI.md))
-- [ ] Menus: buttons, layout stacks, gamepad and keyboard focus navigation
+- [x] Menus: buttons, layout stacks, gamepad and keyboard focus navigation
 - [ ] Polish: 9-slice panels, toggles and sliders, world-space markers, editor UI debug view
 
 ### Particles

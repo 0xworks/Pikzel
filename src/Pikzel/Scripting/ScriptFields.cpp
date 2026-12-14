@@ -234,19 +234,60 @@ ReadValue(const ScriptFieldType type, const Json& value) {
 }
 
 
+// A list's elements, every one of which must be of the type. C# writes a null list as null,
+// which is read as an empty one.
+std::optional<std::vector<ScriptValue>>
+ReadItems(const ScriptFieldType type, const Json& value) {
+   std::vector<ScriptValue> items;
+   if (value.is_null()) {
+      return items;
+   }
+   if (!value.is_array()) {
+      return std::nullopt;
+   }
+   for (const Json& element : value) {
+      std::optional<ScriptValue> item = ReadValue(type, element);
+      if (!item) {
+         return std::nullopt;
+      }
+      items.push_back(std::move(*item));
+   }
+   return items;
+}
+
+
+// A value of the tag's type, or a list of them.
+std::optional<ScriptFieldValue>
+ReadTaggedValue(const ScriptFieldTag& tag, const Json& value) {
+   ScriptFieldValue field = MakeDefaultScriptFieldValue(tag.type);
+   field.isList = tag.isList;
+   if (tag.isList) {
+      std::optional<std::vector<ScriptValue>> items = ReadItems(tag.type, value);
+      if (!items) {
+         return std::nullopt;
+      }
+      field.items = std::move(*items);
+      return field;
+   }
+   std::optional<ScriptValue> single = ReadValue(tag.type, value);
+   if (!single) {
+      return std::nullopt;
+   }
+   field.value = std::move(*single);
+   return field;
+}
+
+
 std::optional<ScriptFieldValue>
 ReadEntry(const Json& entry) {
    if (!entry.is_object() || !entry.contains("type") || !entry["type"].is_string()) {
       return std::nullopt;
    }
-   const std::optional<ScriptFieldType> type = FindScriptFieldType(entry["type"].get_ref<const std::string&>());
-   if (!type || !entry.contains("value")) {
+   const std::optional<ScriptFieldTag> tag = ParseScriptFieldTag(entry["type"].get_ref<const std::string&>());
+   if (!tag || !entry.contains("value")) {
       return std::nullopt;
    }
-   if (std::optional<ScriptValue> value = ReadValue(*type, entry["value"])) {
-      return ScriptFieldValue{.type = *type, .value = std::move(*value)};
-   }
-   return std::nullopt;
+   return ReadTaggedValue(*tag, entry["value"]);
 }
 
 
@@ -271,9 +312,8 @@ WriteFloat(const float value) {
 
 
 Json
-WriteValue(const ScriptFieldValue& field) {
-   const ScriptValue& value = field.value;
-   switch (field.type) {
+WriteValue(const ScriptFieldType type, const ScriptValue& value) {
+   switch (type) {
       case ScriptFieldType::Bool:
          return std::get<bool>(value);
       case ScriptFieldType::Int:
@@ -297,7 +337,7 @@ WriteValue(const ScriptFieldValue& field) {
       case ScriptFieldType::Quaternion: {
          const std::array<float, 4>& components = std::get<std::array<float, 4>>(value);
          Json array = Json::array();
-         for (size_t i = 0; i < GetComponentCount(field.type); ++i) {
+         for (size_t i = 0; i < GetComponentCount(type); ++i) {
             array.push_back(WriteFloat(components[i]));
          }
          return array;
@@ -327,8 +367,17 @@ WriteValue(const ScriptFieldValue& field) {
 
 
 Json
-WriteEntry(const ScriptFieldValue& value) {
-   return Json{{"type", GetScriptFieldTag(value.type)}, {"value", WriteValue(value)}};
+WriteEntry(const ScriptFieldValue& field) {
+   Json value;
+   if (field.isList) {
+      value = Json::array();
+      for (const ScriptValue& item : field.items) {
+         value.push_back(WriteValue(field.type, item));
+      }
+   } else {
+      value = WriteValue(field.type, field.value);
+   }
+   return Json{{"type", MakeScriptFieldTag(field.type, field.isList)}, {"value", std::move(value)}};
 }
 
 
@@ -386,6 +435,30 @@ FindScriptFieldType(const std::string_view tag) {
       return std::nullopt;
    }
    return found->type;
+}
+
+
+std::string
+MakeScriptFieldTag(const ScriptFieldType type, const bool isList) {
+   std::string tag(GetScriptFieldTag(type));
+   if (isList) {
+      tag += "[]";
+   }
+   return tag;
+}
+
+
+std::optional<ScriptFieldTag>
+ParseScriptFieldTag(std::string_view tag) {
+   const bool isList = tag.ends_with("[]");
+   if (isList) {
+      tag.remove_suffix(2);
+   }
+   const std::optional<ScriptFieldType> type = FindScriptFieldType(tag);
+   if (!type) {
+      return std::nullopt;
+   }
+   return ScriptFieldTag{.type = *type, .isList = isList};
 }
 
 
@@ -517,13 +590,16 @@ RemoveScriptField(const std::string_view fields, const std::string_view name) {
 
 bool
 ScriptFieldDescription::Accepts(const ScriptFieldEntry& entry) const {
-   if (!entry.value || entry.value->type != type) {
+   if (!entry.value || entry.value->type != type || entry.value->isList != isList) {
       return false;
    }
-   if (type == ScriptFieldType::Enum) {
-      return std::ranges::contains(enumValues, std::get<std::string>(entry.value->value));
+   if (type != ScriptFieldType::Enum) {
+      return true;
    }
-   return true;
+   const auto isValue = [this](const ScriptValue& value) {
+      return std::ranges::contains(enumValues, std::get<std::string>(value));
+   };
+   return isList ? std::ranges::all_of(entry.value->items, isValue) : isValue(entry.value->value);
 }
 
 
@@ -544,19 +620,21 @@ ParseScriptClassDescription(std::string className, const std::string_view fields
    }
    for (const Json& field : json) {
       const bool isNamed = field.is_object() && field.contains("name") && field["name"].is_string();
-      const std::optional<ScriptFieldType> type = isNamed && field.contains("type") && field["type"].is_string() ? FindScriptFieldType(field["type"].get_ref<const std::string&>()) : std::nullopt;
-      if (!type) {
+      const std::optional<ScriptFieldTag> tag = isNamed && field.contains("type") && field["type"].is_string() ? ParseScriptFieldTag(field["type"].get_ref<const std::string&>()) : std::nullopt;
+      if (!tag) {
          PKZL_CORE_LOG_ERROR("Script class {} describes a field the engine cannot read: {}", description.name, field.dump());
          continue;
       }
       ScriptFieldDescription& described = description.fields.emplace_back();
       described.name = field["name"].get<std::string>();
       described.label = MakeFieldLabel(described.name);
-      described.type = *type;
-      described.defaultValue = MakeDefaultScriptFieldValue(*type);
+      described.type = tag->type;
+      described.isList = tag->isList;
+      described.defaultValue = MakeDefaultScriptFieldValue(tag->type);
+      described.defaultValue.isList = tag->isList;
       if (field.contains("default")) {
-         if (std::optional<ScriptValue> value = ReadValue(*type, field["default"])) {
-            described.defaultValue.value = std::move(*value);
+         if (std::optional<ScriptFieldValue> value = ReadTaggedValue(*tag, field["default"])) {
+            described.defaultValue = std::move(*value);
          }
       }
       if (field.contains("enumValues") && field["enumValues"].is_array()) {

@@ -22,7 +22,8 @@
 //    { "Speed": { "type": "float", "value": 2.5 }, "Target": { "type": "Entity", "value": "00c0ffee12345678" } }
 //
 // Each value is tagged with its type ("float", "Vector3", "enum", "Entity", "RigidBody", and so
-// on: ScriptFieldType). An entity is written as its Id, as scene files write Ids everywhere else,
+// on: ScriptFieldType), with "[]" after it for a list of them ("Scene[]"), whose value is a JSON
+// array. An entity is written as its Id, as scene files write Ids everywhere else,
 // or "" for none, and a prefab as its asset id, likewise. These functions read and change that text for the editor without disturbing
 // entries they cannot read: a value for a field the class no longer has, or has with another
 // type, stays in the component, and the editor shows it as stale, until someone removes it.
@@ -68,6 +69,17 @@ AssetType GetScriptAssetFieldType(ScriptFieldType type);
 std::string_view GetScriptFieldTag(ScriptFieldType type);
 std::optional<ScriptFieldType> FindScriptFieldType(std::string_view tag);
 
+// A field's full tag: its type's, with "[]" after it for a list ("Scene[]").
+std::string MakeScriptFieldTag(ScriptFieldType type, bool isList);
+
+// A full tag split into the type of its values and whether it is a list of them. Nothing if the
+// type is not one this engine knows.
+struct ScriptFieldTag {
+   ScriptFieldType type = ScriptFieldType::Float;
+   bool isList = false;
+};
+std::optional<ScriptFieldTag> ParseScriptFieldTag(std::string_view tag);
+
 // Whether a field of the type holds an entity: Entity, or one of the physics views of one.
 bool IsScriptEntityType(ScriptFieldType type);
 
@@ -81,9 +93,13 @@ std::string_view GetScriptViewComponent(ScriptFieldType type);
 // the physics views; a Guid, the asset's id, for Prefab, Font, Texture and Scene.
 using ScriptValue = std::variant<bool, int64_t, uint64_t, double, std::string, std::array<float, 4>, Id, Guid>;
 
+// A field's value: one value of its type, or, for a list (a C# array or List<T>), any number of
+// them, in items. A list's value is unused, and a single value's items empty.
 struct ScriptFieldValue {
    ScriptFieldType type = ScriptFieldType::Float;
    ScriptValue value = 0.0;
+   bool isList = false;
+   std::vector<ScriptValue> items;
 
    bool operator==(const ScriptFieldValue&) const = default;
 };
@@ -124,12 +140,14 @@ struct ScriptFieldDescription {
    std::string name;
    // For people: "Walk Speed" for WalkSpeed or _walkSpeed.
    std::string label;
+   // For a list, the type of its elements.
    ScriptFieldType type = ScriptFieldType::Float;
+   bool isList = false;
    // What the class's constructor and field initialisers give it.
    ScriptFieldValue defaultValue;
-   // For an Enum: the names of its values, in the order C# lists them.
+   // For an Enum, or a list of one: the names of its values, in the order C# lists them.
    std::vector<std::string> enumValues;
-   // From [Range(min, max)]: min == max means none.
+   // From [Range(min, max)], for each element of a list: min == max means none.
    float min = 0.0f;
    float max = 0.0f;
    // From [Units]: shown after a number's value, or each of a vector's. Empty for none.
@@ -138,7 +156,7 @@ struct ScriptFieldDescription {
    std::string tooltip;
 
    // Whether a saved entry is a value for this field, which the instance takes: the same type,
-   // readable, and for an enum, the name of one of its values. Otherwise the instance keeps its
+   // readable, both lists or both not, and for an enum, the names of its values. Otherwise the instance keeps its
    // default, and the entry is stale.
    bool Accepts(const ScriptFieldEntry& entry) const;
 };

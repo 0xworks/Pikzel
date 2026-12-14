@@ -67,6 +67,8 @@ EditResult DrawField(const FieldDescription& field, void* object, RotationEditor
 // draws a field that names the type of asset it wants: a combo box of the project's assets of
 // assetType (as GetAssetTypeName names it), by name, which also takes one of them dropped on it.
 // For asset references that are not fields of a component, such as a script's Prefab fields.
+// Its width is the caller's (ImGui::SetNextItemWidth), so that a row can leave room for a
+// button after it.
 EditResult AssetComboValue(Guid& id, std::string_view assetType, const AssetDatabase& assets);
 
 }

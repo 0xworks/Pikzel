@@ -150,6 +150,7 @@ EditResult
 DrawAssetCombo(const char* label, Guid& id, const FieldSettings& settings, const AssetDatabase& assets) {
    const ScopedId rowId(label);
    Widgets::Row(label);
+   ImGui::SetNextItemWidth(-FLT_MIN);
    return AssetComboValue(id, settings.assetType, assets);
 }
 
@@ -158,7 +159,6 @@ DrawAssetCombo(const char* label, Guid& id, const FieldSettings& settings, const
 
 EditResult
 AssetComboValue(Guid& id, const std::string_view assetType, const AssetDatabase& assets) {
-   ImGui::SetNextItemWidth(-FLT_MIN);
    const AssetInfo* current = id.IsNull() ? nullptr : assets.FindAsset(id);
    const std::string preview = id.IsNull() ? std::string("None") : (current != nullptr ? current->name : std::format("Missing {}", id));
    bool isChanged = false;

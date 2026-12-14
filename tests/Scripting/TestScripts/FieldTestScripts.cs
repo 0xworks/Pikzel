@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 
 using Pikzel;
@@ -29,7 +30,8 @@ public class FieldRules : Script {
    public readonly int ReadOnly = 6;
    public static int Static = 7;
    public const int Constant = 8;
-   public List<int> Unsupported = new();
+   public Dictionary<string, int> Unsupported = new();
+   public List<int[]> ListOfLists = new();
    [field: SerializeField]
    public string Auto { get; set; } = "auto";
 
@@ -56,6 +58,9 @@ public class FieldDefaults : Script {
    public Entity Target;
    public RigidBody Body;
    public string? Nothing;
+   public float[] Speeds = { 1.0f, 2.5f };
+   public List<Mood> Moods = new() { Mood.Sleepy };
+   public List<string>? NoList;
 
    [Range(0.0f, 10.0f), Units("m/s"), Tooltip("How fast it goes")]
    public float Ranged = 5.0f;
@@ -99,6 +104,26 @@ public class FieldReporter : Script {
    private string Describe() {
       return string.Format(CultureInfo.InvariantCulture, "Count={0} Speed={1:F2} Text={2} Mood={3} Target={4} Offset=({5},{6},{7}) Hinge={8} TurnW={9:F2}",
          Count, Speed, Text, Mood, Target.IsNull ? "null" : Target.Name, Offset.X, Offset.Y, Offset.Z, Hinge.Entity.IsNull ? "null" : Hinge.Entity.Name, Turn.W);
+   }
+}
+
+
+// Logs its list fields as OnCreate and each OnUpdate see them:
+// "ListReporter Cube OnCreate Counts=[1,2] Moods=[] Targets=[] Names=null".
+public class ListReporter : Script {
+   public List<int> Counts = new() { 1, 2 };
+   public Mood[] Moods = Array.Empty<Mood>();
+   public List<Entity> Targets = new();
+   public string[]? Names;
+
+   protected override void OnCreate() => Log.Info($"ListReporter {Entity.Name} OnCreate {Describe()}");
+
+   protected override void OnUpdate(float deltaTime) => Log.Info($"ListReporter {Entity.Name} OnUpdate {Describe()}");
+
+   private string Describe() {
+      string targets = string.Join(",", Targets.Select(target => target.IsNull ? "null" : target.Name));
+      string names = Names == null ? "null" : $"[{string.Join(",", Names)}]";
+      return $"Counts=[{string.Join(",", Counts)}] Moods=[{string.Join(",", Moods)}] Targets=[{targets}] Names={names}";
    }
 }
 

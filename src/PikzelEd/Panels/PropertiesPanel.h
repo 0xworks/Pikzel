@@ -6,6 +6,7 @@
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Scene/Components/Prefab.h"
+#include "Pikzel/Scripting/ScriptFields.h"
 #include "PikzelImGui/FieldWidgets.h"
 #include "PikzelImGui/JointPicker.h"
 #include "PikzelImGui/Widgets.h"
@@ -16,6 +17,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Pikzel {
@@ -32,8 +34,6 @@ struct SkyLight;
 struct Light;
 struct MeshInstance;
 struct Script;
-struct ScriptFieldDescription;
-struct ScriptFieldValue;
 struct Socket;
 struct Transform;
 
@@ -100,7 +100,7 @@ private:
    EditResult DrawCollider(const ComponentDescription& description, Collider& collider, const EditorContext& context);
    EditResult DrawScriptClassRow(const char* label, std::string& className, const EditorContext& context);
    EditResult DrawScript(Script& script, const EditorContext& context);
-   EditResult DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptFieldValue& value, const EditorContext& context);
+   EditResult DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptValue& value, std::string_view rotationKey, const EditorContext& context);
    static void DrawPrimaryCameraWarning(const Scene& scene);
    static void DrawAudioListenerWarning(const Scene& scene, const AudioEmitter& emitter);
    // Returns the component added, if one was.

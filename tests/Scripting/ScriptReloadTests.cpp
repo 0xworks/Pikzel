@@ -182,9 +182,10 @@ TEST_CASE("Hot reload carries fields over by name and type", "[Scripting][Reload
    // Every supported type, public or private, keeps its value, the entity, and the engine's views
    // of it, included.
    CHECK(messages[0] == "Stateful v2 Flag=True Count=3 Unsigned=4000000000 Long=-9000000000 Big=18000000000000000000 Speed=7.5 Precise=0.1 Label=changed Size=(1.5,2.5) Offset=(1,2,3) Color=(0.25,0.5,0.75,1) TurnY=0.2474 Mood=Angry Self=True Character=True NaN=True");
-   // A field whose type changed, and a new one, take their initial values, as do readonly,
-   // [NonSerialized], static and unsupported fields. A removed field is ignored.
-   CHECK(messages[1] == "Stateful v2 Changed=0.5 Added=42 ReadOnly=2 NotSaved=0 Items=2 Friend=null Static=0");
+   // A list keeps its elements (v1 added one; v2's initialiser has two). A field whose type
+   // changed, and a new one, take their initial values, as do readonly, [NonSerialized], static
+   // and unsupported fields. A removed field is ignored.
+   CHECK(messages[1] == "Stateful v2 Changed=0.5 Added=42 ReadOnly=2 NotSaved=0 Items=1 Friend=null Static=0");
 }
 
 
@@ -197,7 +198,7 @@ TEST_CASE("Fields hot reload cannot carry are reported once", "[Scripting][Reloa
    fixture.Reload("V2");
    // A script reference as a warning, as the rules say not to keep one.
    CHECK(capture.GetMessages("Tests.Reload.Holder.Friend holds a script, which hot reload cannot carry over").size() == 1);
-   CHECK(capture.GetMessages("Tests.Reload.Holder.Numbers (Int32[]) is not carried over by hot reload").size() == 1);
+   CHECK(capture.GetMessages("Tests.Reload.Holder.Numbers (Int32[][]) is not carried over by hot reload").size() == 1);
    fixture.Reload("V1");
    CHECK(capture.GetMessages("Tests.Reload.Holder.").size() == 2);
 }
