@@ -34,6 +34,7 @@
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
+#include "Pikzel/Game/GameFiles.h"
 #include "Pikzel/Game/GameSession.h"
 #include "Pikzel/Input/InputCodes.h"
 #include "Pikzel/Input/InputState.h"
@@ -187,6 +188,8 @@ Run(const Arguments& arguments) {
    // The scripts as last built. A project with no scripts plays without them.
    pk::ScriptBuilder builder(database.GetProjectDirectory());
    pk::GameSession session(assets, frameJobs, settings, builder.HasScripts() ? builder.GetOutputAssemblyPath() : std::filesystem::path());
+   // A project's own saves, as in the editor (see "Saves" in Game/GameFiles.h).
+   session.SetSaveDirectory(pk::GetProjectSaveDirectory(database.GetProjectDirectory()));
    pk::World& world = session.GetWorld();
    session.LoadScene(FindCompiledScene(database, arguments.scenePath));
    PKZL_LOG_INFO("Playing '{}' for {} frames{}", pk::Filesystem::ToUtf8(arguments.scenePath), arguments.frameCount, arguments.isWatching ? ", in real time, reloading the scripts when they change" : "");

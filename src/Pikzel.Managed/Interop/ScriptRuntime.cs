@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Metadata;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using System.Text;
 
 namespace Pikzel.Interop {
@@ -456,6 +458,7 @@ internal static unsafe class ScriptRuntime {
    // and every assembly in it stay in memory, which happens again at each reload.
    [MethodImpl(MethodImplOptions.NoInlining)]
    private static void WaitForUnload(WeakReference previous, ScriptLoadResult* result) {
+      ClearLibraryCaches();
       int collections = 0;
       while (previous.IsAlive && collections < MaxUnloadCollections) {
          GC.Collect();
@@ -468,6 +471,36 @@ internal static unsafe class ScriptRuntime {
          Log.Warn($"The previous build of the game's scripts did not unload after {collections} garbage collections: something still refers to it, so it stays in memory. "
             + "Likely causes are a thread, Task or timer a script started and did not stop (stop them in OnBeforeReload or OnDestroy), a handler a script added to a static event outside its own code (remove it in OnBeforeReload), "
             + "a GCHandle a script allocated, or a debugger attached to the editor. Static fields of the scripts' own classes do not count: they go with the assembly.");
+      }
+   }
+
+
+   // Has the libraries outside the game's context forget what they have cached about the game's
+   // types, which would otherwise keep the old context alive.
+   //
+   // Some libraries keep static caches keyed by type. System.Text.Json is one: it keeps the code it
+   // generates to read and write each type's members, shared by every JsonSerializerOptions, so a
+   // script that saved one of its own types (Pikzel.SaveData) leaves the library holding a
+   // reference into the game's assembly. Such a library lives in the default context, which is
+   // never unloaded, so the reference never goes.
+   //
+   // .NET's own hot reload has the same problem, when it edits a type in place, and solves it with
+   // [MetadataUpdateHandler]: an assembly names a class whose static ClearCache(Type[]?) drops what
+   // it has cached about the types given, or about every type when given null. The base class
+   // library declares handlers for its caches (System.Text.Json's, TypeDescriptor's and others).
+   // Calling every handler in the default context before waiting for the old context does the same
+   // here. Clearing them costs the libraries the time to cache again what they still need, which is
+   // nothing next to rebuilding and reloading the scripts.
+   private static void ClearLibraryCaches() {
+      foreach (Assembly assembly in AssemblyLoadContext.Default.Assemblies) {
+         foreach (MetadataUpdateHandlerAttribute handler in assembly.GetCustomAttributes<MetadataUpdateHandlerAttribute>()) {
+            MethodInfo? clearCache = handler.HandlerType.GetMethod("ClearCache", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, [typeof(Type[])]);
+            try {
+               clearCache?.Invoke(null, [null]);
+            } catch (Exception exception) {
+               Log.Warn($"{handler.HandlerType.FullName}.ClearCache failed, so what it caches about the old scripts may keep them in memory: {exception.InnerException?.Message ?? exception.Message}");
+            }
+         }
       }
    }
 

@@ -58,6 +58,11 @@ public:
    // its animation assets have loaded. Throws if the scene cannot be loaded or read.
    void LoadScene(AssetId scene);
 
+   // Where the game's scripts keep their saves (see ScriptHost::SetSaveDirectory): a GameFiles'
+   // saveDirectory, which depends on whether the game is a project or a package. A session starts
+   // with none.
+   void SetSaveDirectory(const std::filesystem::path& directory);
+
    World& GetWorld();
    const World& GetWorld() const;
    const ComponentRegistry& GetComponents() const;

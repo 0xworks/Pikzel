@@ -138,6 +138,13 @@ public:
    // WriteScriptFieldValue. Returns whether the instance has that field, of that type.
    bool SetScriptField(ScriptContext& context, uint64_t entity, std::string_view name, std::string_view value);
 
+   // Where scripts' saves go (Pikzel.SaveData; see "Saving data" in docs/Scripting.md): the program
+   // running the game chooses, as only it knows whether the game is a project being developed or
+   // a packaged game (see GameFiles::saveDirectory). Empty for none, which is how a host starts:
+   // saving is then refused, and logged. The directory is made when the first save is written.
+   // Returns false if the managed side failed, which is logged.
+   bool SetSaveDirectory(const std::filesystem::path& directory);
+
 private:
    void AssertOwnerThread() const;
 

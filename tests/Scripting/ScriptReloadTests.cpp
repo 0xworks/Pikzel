@@ -232,6 +232,21 @@ TEST_CASE("Hot reload frees the old assembly", "[Scripting][Reload]") {
 }
 
 
+TEST_CASE("Hot reload frees an assembly whose types were saved", "[Scripting][Reload][SaveData]") {
+   ReloadFixture fixture;
+   REQUIRE(fixture.host.SetSaveDirectory(fixture.directory.GetPath() / "Saves"));
+   LogCapture capture;
+   fixture.AddScripted("Saver", "Tests.Reload.Saver");
+   fixture.Frame();
+   REQUIRE(capture.Contains("Saver v1 loaded 7"));
+
+   const ScriptLoadResult result = fixture.Reload("V2");
+   CHECK(result.isPreviousUnloaded == 1);
+   CHECK(result.liveContextCount == 1);
+   CHECK_FALSE(capture.Contains("did not unload"));
+}
+
+
 TEST_CASE("A script that keeps the old assembly alive is reported", "[Scripting][Reload]") {
    ReloadFixture fixture;
    LogCapture capture;

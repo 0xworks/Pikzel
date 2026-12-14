@@ -361,6 +361,8 @@ internal unsafe struct ManagedApi {
    public delegate* unmanaged<void*, ulong, byte*, int, byte*, int, int*, ScriptResult> SetScriptField;
 
    public delegate* unmanaged<void*, delegate* unmanaged<void*, byte*, int, void>, ScriptResult> GetComponentTable;
+
+   public delegate* unmanaged<byte*, int, ScriptResult> SetSaveDirectory;
 }
 
 // The size of each shared type, and the offsets most likely to differ. Matches

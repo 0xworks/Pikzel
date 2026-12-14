@@ -671,6 +671,14 @@ ScriptHost::SetScriptField(ScriptContext& context, const uint64_t entity, const 
 }
 
 
+bool
+ScriptHost::SetSaveDirectory(const std::filesystem::path& directory) {
+   AssertOwnerThread();
+   const std::string utf8Path = Filesystem::ToUtf8(directory);
+   return m_ManagedApi.setSaveDirectory(utf8Path.data(), ToLength(utf8Path)) == ScriptResult::Success;
+}
+
+
 void
 ScriptHost::AssertOwnerThread() const {
    assert(std::this_thread::get_id() == m_OwnerThread && "ScriptHost used from a thread other than the one that created it");

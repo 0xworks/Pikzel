@@ -38,6 +38,8 @@ TEST_CASE("A project's game files are where the editor and tools put them", "[ga
    CHECK(files.assetsDirectory == project / "Library" / "Assets");
    CHECK(files.assetPack.empty());
    CHECK(files.scriptAssembly.empty());
+   // A project's saves stay with it, apart from a packaged copy's.
+   CHECK(files.saveDirectory == project / "Library" / "Saves");
 }
 
 
@@ -82,6 +84,9 @@ TEST_CASE("A packaged game's files are found through its manifest", "[game][file
    CHECK(files.assetsDirectory.empty());
    CHECK(files.assetPack == game / "Assets.pak");
    CHECK(files.scriptAssembly == game / "Scripts" / "GameScripts.dll");
+   // In the player's own data folder, beside its log, under the game's name: not in the package,
+   // which may not be writable, and is replaced when the game is updated.
+   CHECK(files.saveDirectory == pk::Filesystem::GetUserDataDirectory() / "Courier" / "Saves");
 
    SECTION("without scripts") {
       pk::SaveGameManifest(game, {.name = "Courier"});

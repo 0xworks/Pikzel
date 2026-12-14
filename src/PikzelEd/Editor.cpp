@@ -240,6 +240,8 @@ Editor::Editor(const EditorSettings& settings)
    // engine's own gameplay, as a game's systems do.
    try {
       m_ScriptHost = std::make_unique<ScriptHost>();
+      // The project's own saves, not a packaged copy's (see "Saves" in Game/GameFiles.h).
+      m_ScriptHost->SetSaveDirectory(GetProjectSaveDirectory(m_AssetDatabase.GetProjectDirectory()));
       auto scriptSystem = std::make_unique<ScriptSystem>(*m_ScriptHost, m_Components, m_AssetManager);
       m_ScriptSystem = scriptSystem.get();
       m_SceneDocument.context.scriptSystem = m_ScriptSystem;

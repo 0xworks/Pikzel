@@ -206,23 +206,7 @@ CollectPackageAssets(const AssetDatabase& database, const AssetId startupScene) 
 
 std::filesystem::path
 MakeGameExecutableName(const std::string_view name, const std::filesystem::path& playerExecutable) {
-   // Windows' rules are the strictest, so they serve every platform: no control characters, none
-   // of these, and no trailing dots or spaces.
-   constexpr std::string_view forbidden = R"(<>:"/\|?*)";
-   std::string fileName;
-   for (const char c : name) {
-      const bool isControl = static_cast<unsigned char>(c) < 0x20 || c == 0x7f;
-      fileName += isControl || forbidden.contains(c) ? '_' : c;
-   }
-   while (!fileName.empty() && (fileName.back() == '.' || fileName.back() == ' ')) {
-      fileName.pop_back();
-   }
-   if (std::ranges::all_of(fileName, [](const char c) {
-          return c == '_' || c == ' ';
-       })) {
-      fileName = "Game";
-   }
-   return Filesystem::FromUtf8(fileName).concat(playerExecutable.extension().native());
+   return MakeGameFileName(name).concat(playerExecutable.extension().native());
 }
 
 

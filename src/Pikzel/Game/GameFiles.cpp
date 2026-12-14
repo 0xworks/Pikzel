@@ -3,8 +3,10 @@
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/Log.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -45,6 +47,47 @@ NormaliseDirectory(const std::filesystem::path& directory) {
    return normal;
 }
 
+
+// A packaged game's save directory (see "Saves" in GameFiles.h), or empty, with a warning, if the
+// player's data folder cannot be found: the game can still be played without saves.
+std::filesystem::path
+GetPackagedSaveDirectory(const std::string_view name) {
+   try {
+      return Filesystem::GetUserDataDirectory() / MakeGameFileName(name) / "Saves";
+   } catch (const std::exception& e) {
+      PKZL_LOG_WARN("The game cannot save: {}", e.what());
+      return {};
+   }
+}
+
+}
+
+
+std::filesystem::path
+MakeGameFileName(const std::string_view name) {
+   // Windows' rules are the strictest, so they serve every platform: no control characters, none
+   // of these, and no trailing dots or spaces.
+   constexpr std::string_view forbidden = R"(<>:"/\|?*)";
+   std::string fileName;
+   for (const char c : name) {
+      const bool isControl = static_cast<unsigned char>(c) < 0x20 || c == 0x7f;
+      fileName += isControl || forbidden.contains(c) ? '_' : c;
+   }
+   while (!fileName.empty() && (fileName.back() == '.' || fileName.back() == ' ')) {
+      fileName.pop_back();
+   }
+   if (std::ranges::all_of(fileName, [](const char c) {
+          return c == '_' || c == ' ';
+       })) {
+      fileName = "Game";
+   }
+   return Filesystem::FromUtf8(fileName);
+}
+
+
+std::filesystem::path
+GetProjectSaveDirectory(const std::filesystem::path& projectDirectory) {
+   return projectDirectory / "Library" / "Saves";
 }
 
 
@@ -60,6 +103,7 @@ FindProjectGameFiles(const std::filesystem::path& projectDirectory) {
       .name = Filesystem::ToUtf8(directory.filename()),
       .settingsDirectory = directory,
       .assetsDirectory = directory / "Library" / "Assets",
+      .saveDirectory = GetProjectSaveDirectory(directory),
    };
    const ScriptBuilder builder(directory);
    if (builder.HasScripts()) {
@@ -80,6 +124,7 @@ FindPackagedGameFiles(const std::filesystem::path& gameDirectory) {
       .name = manifest.name,
       .settingsDirectory = directory,
       .assetPack = directory / AssetPackFileName,
+      .saveDirectory = GetPackagedSaveDirectory(manifest.name),
    };
    if (!std::filesystem::is_regular_file(files.assetPack)) {
       throw std::runtime_error(std::format("The game in '{}' is incomplete: it has no {}.", Filesystem::ToUtf8(directory), AssetPackFileName));

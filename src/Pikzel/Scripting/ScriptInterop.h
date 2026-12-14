@@ -661,6 +661,11 @@ struct ManagedApi {
    // with their fields' names and types, as JSON (see ParseScriptComponentTable in
    // ScriptComponents.h). The script system checks it against its ComponentRegistry.
    ScriptResult (*getComponentTable)(void* receiver, ScriptTextReceiver receive);
+
+   // Sets the directory Pikzel.SaveData keeps the game's saves in (a UTF-8 path; see "Saving data"
+   // in docs/Scripting.md). An empty path means none: saving is refused, and loading finds
+   // nothing.
+   ScriptResult (*setSaveDirectory)(const char* path, int32_t length);
 };
 
 // The size of every type shared across the boundary, and the offsets most likely to differ, for

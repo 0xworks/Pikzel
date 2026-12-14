@@ -330,7 +330,37 @@ A script field of type `Scene` names a scene asset, picked in the properties pan
 - `PikzelRun` loads the compiled asset between frames. A scene that cannot be loaded ends the run as a failure, as one that fails at the start does.
 - The editor reads the scene's file, as it opens scenes, and plays it in the same world, while the document stays the scene being edited. Stop goes back to that scene as it was when Play was pressed (see "Play mode" in `PikzelEd/Editor.h`).
 
-The frame the request came from runs to its end. Changing scene is a fresh start: every script of the old scene gets `OnDestroy` and the new scene's get `OnCreate`, physics, cameras and the time scale start again, and no entity carries over. Static fields do keep their values, as the scripts' assembly stays loaded, which is the one place a game can keep something between scenes, such as a score, for now.
+The frame the request came from runs to its end. Changing scene is a fresh start: every script of the old scene gets `OnDestroy` and the new scene's get `OnCreate`, physics, cameras and the time scale start again, and no entity carries over. Static fields do keep their values, as the scripts' assembly stays loaded, which is where a game keeps something between scenes, such as a score. To keep it after the game ends, save it (see [Saving data](#saving-data)).
+
+### Saving data
+
+`SaveData` keeps what a game remembers from one run to the next: best times, unlocked levels, settings. A save is a value of the game's own type, kept under a name:
+
+```csharp
+public record Settings(float Volume, bool IsFullscreen);
+
+SaveData.Save("Settings", new Settings(0.8f, true));
+if (SaveData.TryLoad<Settings>("Settings", out var settings)) {
+   Application.IsFullscreen = settings.IsFullscreen;
+}
+```
+
+`Exists` and `Delete` complete it. Each save is one JSON file, `<name>.json`, written with `System.Text.Json`: public properties and public fields, so records, plain classes of fields, structs, lists and dictionaries all save as they are. The files are indented, so they can be read and edited by hand while a game is being made.
+
+**Why JSON, and why the game's own types.** The alternatives were a key-value store (`SetInt("Level", 3)`, as some engines offer) or a binary format. A key-value store makes the game take its data apart and put it back together by hand, and fits nothing bigger than a number or a string. A binary format is smaller and faster, but a save is a few kilobytes written at a checkpoint or from a menu, where neither matters, and a file that can be read is worth more while a game is being made. .NET already has a serializer, so the engine adds only where the files go and how they are written. A game that outgrows this (large worlds, versioned formats, cloud saves) can write its own files under `SaveData.Directory`.
+
+**Where saves go.** The program running the game chooses, and tells the host (`ScriptHost::SetSaveDirectory`), because only it knows what kind of game it is running (see "Saves" in `Game/GameFiles.h`):
+
+- A **packaged game** saves to the player's own data folder, under the game's name, beside its log: `%LOCALAPPDATA%\My Game\Saves` on Windows, `$XDG_DATA_HOME/My Game/Saves` (or `~/.local/share`) elsewhere. Not beside the game: a game installed under Program Files cannot write there, and an update replaces its folder.
+- A **project**, played in the editor or with `PikzelRun`, saves to its own `Library/Saves`. Trying a game while making it then neither reads nor spoils the saves of a packaged copy of it, deleting `Library` starts afresh, and saves made while testing are never committed, as `Library` is ignored by version control.
+
+Saves are not part of play mode: stopping play does not undo them, as they are files.
+
+**Writing safely.** A save is written to `<name>.json.tmp`, flushed to the disk, and renamed over the old file, as the engine's `Filesystem::WriteFile` writes scenes. A crash or a full disk part way through leaves the last save whole rather than half written, and the flush means a power cut just after the rename cannot leave the name on a file whose contents never reached the disk.
+
+**Failures.** A save that cannot be written (a full disk, a folder that cannot be written to) is logged, and `Save` returns false: the game goes on, and can tell the player. A save that cannot be read as the type asked for, because it was written by a later version of the game or edited by hand into nonsense, is logged, `TryLoad` returns false, and the file is left where it is, so the game can start afresh without losing it. Mistakes in the script throw: a name that is not 1 to 64 letters, digits, `-` and `_` (a name becomes a file name, so `../` or `C:` must not reach the file system), or a value `System.Text.Json` cannot write, such as one that refers to itself.
+
+**On the boundary.** The calls are plain .NET file IO on the calling thread, with no call into the engine, so they work anywhere, a static constructor included. The engine's part is one function in the `ManagedApi` table, `setSaveDirectory`, which the host calls when the program tells it where saves go; a host starts with none, and saving is then refused. Saving a type of the game's own also needs care at hot reload: see [What keeps a context alive](#what-keeps-a-context-alive).
 
 ### Exceptions in scripts
 
@@ -376,6 +406,7 @@ All in namespace `Pikzel`:
 - **Hierarchy**, on `Entity`: `Parent`, `SetParent(parent, keepWorldTransform)`, `GetChildren()` and `FindChild(name)`. See [Hierarchy, prefabs and sound](#hierarchy-prefabs-and-sound).
 - **`Prefab`**: a script field naming a prefab asset, and `Instantiate`, which spawns it. See [Hierarchy, prefabs and sound](#hierarchy-prefabs-and-sound).
 - **`Scene`**: a script field naming a scene asset, and `Load`, which plays it in place of the scene playing. See [Changing scene](#changing-scene).
+- **`SaveData`**: `Save`, `TryLoad`, `Exists` and `Delete`, values of the game's own types kept between runs as JSON files. See [Saving data](#saving-data).
 - **`Ui`** and **`UiCanvas`**: the game's user interface, drawn afresh each frame (immediate mode), typically in `OnLateUpdate`, on a canvas: `Ui.Screen`, which `Ui`'s static functions draw on. `Text` (in a `TextStyle`: font, size, colour, alignment, wrapping width and outline), `MeasureText`, `Rect`, `Image` and `ScreenSize`; `Button` (in a `ButtonStyle`), which returns whether it was clicked; the `Column` and `Row` layout stacks and `PushId`, used with `using`; and `WantsInput`, `IsCancelPressed`, `SetFocusIfNone` and `SetCursorVisible`. Buttons work with the mouse, and with the keys and gamepads through the `UI Navigate`, `UI Submit` and `UI Cancel` actions, which every project has. Elements are placed by an `Anchor` and an offset, in units of a 1080-unit-tall screen, or one after another in a stack. `Font` and `Texture` are script fields naming those assets, as `Prefab` names a prefab. Text is passed as UTF-8 on the stack, so drawing it does not allocate. See [RuntimeUI.md](RuntimeUI.md).
 - **Sound**: on the `AudioEmitter` component, `Play()`, `Stop()` and `IsPlaying`, the engine's `AudioSystem` requests (see [Audio.md](Audio.md)).
 - **Skeletons**: on the `SkeletonPose` component, `JointCount`, `FindJoint(name)`, `GetJointName(joint)`, and each joint's model space `JointTransform`, read and overridden one at a time or in a batch. See [Procedural animation](#procedural-animation).
@@ -709,6 +740,8 @@ What can still keep it alive is in the scripts themselves:
 - **Handlers added to static events** outside the scripts' own code (`AppDomain.CurrentDomain.ProcessExit`, a library's static event). The event's owner, which is not unloaded, holds a delegate to the script. Remove them in `OnBeforeReload`.
 - **`GCHandle`s** a script allocated and did not free.
 - **A debugger** attached to the editor may hold onto code it has seen.
+
+**Libraries' caches.** Some libraries outside the game's context cache what they learn about types in static fields. `System.Text.Json` keeps the code it generates to read and write each type's members, so a script that saved one of its own types (see [Saving data](#saving-data)) would leave it holding the old assembly. .NET's own hot reload has the same problem and an answer to it: an assembly names a class with `[MetadataUpdateHandler]`, whose static `ClearCache(Type[]?)` drops what it has cached about the types given, or every type for null, and the base class library declares one for each of its caches. Before waiting for the old context, `ScriptRuntime` calls every handler in the default context, with null. A test saves and loads a type of the old assembly's, and checks that it is still freed.
 
 Static fields of the scripts' own classes do not count: they belong to the old assembly and go with it. If the context is still alive after ten collections, the reload has worked anyway, but the warning names these causes: the old assembly stays in memory, and if the cause is in every build, a copy more stays at each reload. A test script that keeps itself alive with a one-second `Task.Delay` checks the warning, and that the context is freed by a later reload once the timer has fired.
 

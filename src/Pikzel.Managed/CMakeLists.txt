@@ -39,6 +39,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Log.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Font.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Prefab.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/SaveData.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Scene.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Script.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/ScriptAttributes.cs"

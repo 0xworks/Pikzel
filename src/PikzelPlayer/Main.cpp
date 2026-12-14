@@ -136,6 +136,7 @@ Run(const std::filesystem::path& gameDirectory) {
       PKZL_LOG_INFO("Running on the .NET packaged with the game, in '{}'", pk::Filesystem::ToUtf8(packagedDotnet));
    }
    pk::GameSession session(assets, frameJobs, settings, files.scriptAssembly, scriptHost);
+   session.SetSaveDirectory(files.saveDirectory);
    pk::World& world = session.GetWorld();
 
    // As the project asks (see GameWindowSettings). A title left empty is the game's name. Hidden

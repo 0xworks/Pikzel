@@ -119,6 +119,7 @@ target_sources(
       Scripting/ScriptHostTests.cpp
       Scripting/ScriptPhysicsTests.cpp
       Scripting/ScriptReloadTests.cpp
+      Scripting/ScriptSaveDataTests.cpp
       Scripting/ScriptSystemTests.cpp
       Scripting/ScriptTestUtils.h
       UI/FontTests.cpp
@@ -179,6 +180,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/TimeTestScripts.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/HierarchyTestScripts.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/UiTestScripts.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/TestScripts/SaveTestScripts.cs"
    PROPERTIES "PikzelManagedDirectory=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Managed"
    DEPENDS PikzelManaged
 )

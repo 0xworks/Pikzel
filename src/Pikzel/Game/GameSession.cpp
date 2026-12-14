@@ -89,6 +89,12 @@ GameSession::LoadScene(const AssetId scene) {
 }
 
 
+void
+GameSession::SetSaveDirectory(const std::filesystem::path& directory) {
+   m_ScriptHost.SetSaveDirectory(directory);
+}
+
+
 World&
 GameSession::GetWorld() {
    return m_World;

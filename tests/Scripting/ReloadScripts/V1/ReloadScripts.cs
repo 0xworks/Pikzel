@@ -155,4 +155,17 @@ public class Tuned : Script {
    protected override void OnCreate() => Log.Info(string.Format(CultureInfo.InvariantCulture, "Tuned v1 {0} Speed={1:F2} Count={2} Label={3}", Entity.Name, Speed, Count, Label));
 }
 
+
+// Saves and loads a type of its own, so that a test can check that SaveData, through
+// System.Text.Json, keeps nothing of the old assembly once it is reloaded. Version 2 has neither.
+public record SaverState(int Count, List<string> Names);
+
+public class Saver : Script {
+   protected override void OnCreate() {
+      SaveData.Save("ReloadSaver", new SaverState(7, new List<string> { "a" }));
+      SaveData.TryLoad("ReloadSaver", out SaverState? state);
+      Log.Info($"Saver v1 loaded {state?.Count}");
+   }
+}
+
 }

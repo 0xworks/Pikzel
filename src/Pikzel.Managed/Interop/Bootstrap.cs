@@ -55,6 +55,7 @@ internal static unsafe class Bootstrap {
             GetScriptFields = &ScriptRuntime.GetScriptFields,
             SetScriptField = &ScriptRuntime.SetScriptField,
             GetComponentTable = &ComponentAccess.GetComponentTable,
+            SetSaveDirectory = &SaveData.SetDirectory,
          };
          return ScriptResult.Success;
       } catch (Exception exception) {
@@ -69,6 +70,7 @@ internal static unsafe class Bootstrap {
          // Instances are dropped without OnDestroy: the engine has no scene to give them now. The
          // script system destroys them properly before the host goes.
          ScriptRuntime.Release();
+         SaveData.Release();
          Native = default;
          return ScriptResult.Success;
       } catch (Exception exception) {

@@ -54,6 +54,21 @@ namespace Pikzel {
 // (see "Packaged .NET" in docs/Player.md). The runtime belongs to the player, as the engine's other
 // files beside it do, not to the game, so it is not part of GameFiles: the player looks for it
 // beside itself.
+//
+// Saves
+// -----
+// A game's saves (Pikzel.SaveData in scripts; see "Saving data" in docs/Scripting.md) are not in
+// any of these folders. A packaged game may be installed where it cannot write, such as Program
+// Files, and its folder is replaced whole when the game is updated. So a packaged game saves to
+// the player's own data folder, in a folder named after the game (MakeGameFileName), beside the
+// player's log:
+//
+//    %LOCALAPPDATA%/My Game/Saves/         ($XDG_DATA_HOME, or ~/.local/share, elsewhere)
+//
+// A project being developed saves to its own Library/Saves instead (GetProjectSaveDirectory), so
+// that playing it in the editor, or with PikzelRun, neither reads nor spoils the saves of a
+// packaged copy of the same game, and deleting Library starts it afresh. Library is ignored by
+// version control, so saves made while testing are never committed.
 
 inline constexpr std::string_view GameManifestFileName = "Game.json";
 // The folder a packaged game is in, beside the player.
@@ -74,6 +89,10 @@ struct GameFiles {
    std::filesystem::path assetPack;
    // The scripts' built assembly. Empty for a game without scripts.
    std::filesystem::path scriptAssembly;
+   // Where the game's saves go (see "Saves" above), for ScriptHost::SetSaveDirectory. It need not
+   // exist yet. Empty if the player's data folder cannot be found, in which case the game plays
+   // without saving.
+   std::filesystem::path saveDirectory;
 };
 
 // A packaged game's manifest (see above).
@@ -82,6 +101,15 @@ struct GameManifest {
    // Relative to the Game folder. Empty for none.
    std::filesystem::path scriptAssembly;
 };
+
+// The game's name as a file or folder name: without the characters a file name cannot hold on any
+// of the platforms the engine runs on, and without trailing dots or spaces. "Game" for a name with
+// nothing left. A package's executable, and the folder its log and saves are in, are named this.
+std::filesystem::path MakeGameFileName(std::string_view name);
+
+// Where the project in projectDirectory keeps the saves made while it is developed: its
+// Library/Saves (see "Saves" above).
+std::filesystem::path GetProjectSaveDirectory(const std::filesystem::path& projectDirectory);
 
 // The files of the project in projectDirectory. Throws std::runtime_error if the directory holds
 // no project (no Project.json), or if the project has scripts that have not been built: a game
