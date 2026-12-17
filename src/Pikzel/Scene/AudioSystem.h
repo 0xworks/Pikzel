@@ -25,7 +25,8 @@ struct AudioEmitter;
 //
 //  - collects the voices the mixer has finished, and forgets them;
 //  - finds the listener, and where it is and how fast it is moving;
-//  - starts the voices asked for (Play, and emitters playing on start) whose clips have loaded;
+//  - starts the voices asked for (Play, PlayOneShot, and emitters playing on start) whose clips
+//    have loaded;
 //  - stops the voices of emitters that have gone, whether the entity was destroyed or the
 //    component removed;
 //  - works out each emitter's gain, pan and pitch, from its Volume and Pitch and, if it is
@@ -36,7 +37,8 @@ struct AudioEmitter;
 // Spatialisation is worked out here, once a frame per emitter, rather than on the audio thread:
 // it needs the scene's transforms, which belong to the game thread, and once a frame is often
 // enough, as the mixer ramps gain and pan across each block. All of an emitter's voices share its
-// position, so they share the result.
+// position, so they share the result, each scaled by the volume and pitch it was started with
+// (1 for Play; PlayOneShot's own, for variation).
 //
 // The listener is the AudioListener on the active camera's entity, if it has one, or else the
 // first in the scene (see FindListener). Without one, spatial sounds are heard from the origin,
@@ -79,6 +81,12 @@ public:
    // Starts a new voice of the emitter's clip in the next Update, overlapping any it is already
    // playing. Does nothing for an entity with no AudioEmitter, or no clip, when that Update comes.
    void Play(Entity emitter);
+   // Starts a new voice of another clip from the emitter in the next Update: its position,
+   // distances and priority, with volume and pitch multiplying the emitter's own, for this voice
+   // only. Never looped. This is how one emitter plays a character's footsteps, landings and
+   // breaths, each step a different clip at a slightly different pitch, without an emitter for
+   // each. The first one-shot of a clip not loaded yet waits for it to load.
+   void PlayOneShot(Entity emitter, AssetId clip, float volume = 1.0f, float pitch = 1.0f);
    // Fades out every voice the emitter is playing.
    void Stop(Entity emitter);
    // Whether the emitter has a voice playing, or asked for and not yet started.
@@ -99,18 +107,35 @@ public:
    static Entity FindListener(const Scene& scene, const CameraSystem& cameras);
 
 private:
+   // A voice asked for: of the emitter's clip (clip null, from Play) or of another (PlayOneShot).
+   struct PlayRequest {
+      Entity emitter;
+      AssetId clip;
+      float volume = 1.0f;
+      float pitch = 1.0f;
+   };
+
+   // A voice playing, and the factors it was started with, which scale its emitter's parameters.
+   struct PlayingVoice {
+      VoiceId id;
+      float volume = 1.0f;
+      float pitch = 1.0f;
+   };
+
    struct EmitterVoices {
       // In world space, as of the last Update. First, so that their alignment pads only the end.
       rtm::vector4f position;
       rtm::vector4f velocity;
-      std::vector<VoiceId> voices;
-      // The last parameters sent to the voices, to send only changes.
+      std::vector<PlayingVoice> voices;
+      // The emitter's parameters as last sent to its voices (before each voice's own factors), to
+      // send only changes.
       VoiceParameters parameters;
    };
 
    const AudioClipAsset* FindClip(AssetId id, bool& isFailed);
    void UpdateListener(const Scene& scene, const CameraSystem& cameras, float deltaTime);
    VoiceParameters ComputeParameters(const AudioEmitter& emitter, const EmitterVoices& state) const;
+   static VoiceParameters ScaleParameters(VoiceParameters parameters, const PlayingVoice& voice);
    void StartPending(Scene& scene);
    void StopAll();
 
@@ -118,8 +143,8 @@ private:
    Mixer* m_Mixer = nullptr;
    std::unordered_map<AssetId, AssetHandle<AudioClipAsset>> m_Clips;
    std::unordered_map<Entity, EmitterVoices> m_Emitters;
-   // Emitters asked to play, in the order asked, one entry per voice.
-   std::vector<Entity> m_Pending;
+   // Voices asked for, in the order asked.
+   std::vector<PlayRequest> m_Pending;
    std::vector<VoiceId> m_Finished;
    // The listener as of the last Update: its entity (null for none), where it is and how fast it
    // is moving, and its volume.

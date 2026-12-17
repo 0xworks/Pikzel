@@ -480,10 +480,13 @@ struct NativeApi {
    uint64_t (*instantiatePrefab)(ScriptContext* context, const ScriptGuid* prefab, uint64_t parent, const ScriptVector3* position, const ScriptQuaternion* rotation);
 
    // Sounds (Pikzel.AudioEmitter, see Scene/AudioSystem.h). playAudio starts a new voice of the
-   // emitter's clip, overlapping any it is playing; stopAudio fades its voices out; isAudioPlaying
-   // says whether it has a voice playing, or asked for. An entity without an AudioEmitter is
-   // reported (once) and refused.
+   // emitter's clip, overlapping any it is playing; playAudioOneShot one of another clip, from the
+   // emitter, its volume and pitch multiplying the emitter's; stopAudio fades its voices out;
+   // isAudioPlaying says whether it has a voice playing, or asked for. An entity without an
+   // AudioEmitter is reported (once) and refused, as is a one-shot with no clip, or a volume or
+   // pitch that is negative or not finite.
    int32_t (*playAudio)(ScriptContext* context, uint64_t entity);
+   int32_t (*playAudioOneShot)(ScriptContext* context, uint64_t entity, const ScriptGuid* clip, float volume, float pitch);
    int32_t (*stopAudio)(ScriptContext* context, uint64_t entity);
    int32_t (*isAudioPlaying)(ScriptContext* context, uint64_t entity, int32_t* isPlaying);
 

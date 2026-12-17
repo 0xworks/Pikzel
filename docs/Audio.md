@@ -102,7 +102,7 @@ As on the Animator, a graph takes precedence over a clip, and a clip is there fo
 The difference from the Animator is **overlap**. An Animator produces one pose; an emitter often needs several sounds at once, as footsteps, gunshots and impacts outlast the gap between them. So playing is not a state of the emitter but an action on it:
 
 - **`Play`** starts a new voice of the emitter's sound (its graph, or its clip). Voices of the same emitter overlap. `IsPlayingOnStart` plays once when play starts, which with `IsLooping` is an ambience.
-- **`PlayOneShot(sound)`** starts a voice of any other clip or graph from the emitter, with its position, distances and bus. This is how one character's emitter plays footsteps, breaths and a weapon without an emitter for each.
+- **`PlayOneShot(sound, volume, pitch)`** starts a voice of any other clip or graph from the emitter, with its position, distances and bus, and a volume and pitch of its own that multiply the emitter's, for that voice only. This is how one character's emitter plays footsteps, breaths and a weapon without an emitter for each, each step a different clip at a slightly different pitch. A one-shot never loops. Built so far for clips (`AudioSystem::PlayOneShot`); the first one-shot of a clip that has not loaded yet waits for it, a frame or two.
 - **`Stop`** stops the emitter's voices, with a short fade so that they do not click.
 
 Each voice follows its emitter: an emitter that moves takes its sounds with it, and a removed emitter stops them. A sound that should stay where it started (an explosion where a projectile was) plays from an emitter left there, or from `PlayOneShotAt(sound, position)`, which needs no entity.
@@ -220,6 +220,12 @@ Because the mixer renders into any buffer, tests drive it directly, block by blo
 - voices are stolen and made virtual in the order described above;
 - a sound graph with a seed makes the same choices every time.
 
+A whole game's sound can be checked the same way. `PikzelRun --audio out.wav` gives the world a mixer with no device, renders 1/60 s of it after each frame, in two blocks as a device would ask, and writes it to a WAV file. That is how to tell a fault in the engine from a fault in the sounds: a recording whose sounds match their clips sample for sample, at the pitch they were played at, says the mixing is right, and what is left to hear is in the recordings themselves.
+
+```bash
+build/windows-x64-debug/bin/PikzelRun path/to/MyGame Level.pkscene --frames 600 --hold W:0-600 --audio out.wav
+```
+
 ## Editor
 
 - **Clip viewer**: the waveform, a play button, and the import settings.
@@ -231,7 +237,7 @@ Auditioning in these plays through the mixer directly, on the Interface bus, not
 
 ## Scripting
 
-`AudioEmitter` gets a wrapper generated from the component registry, as other components do (see [Scripting.md](Scripting.md)), plus `Play()`, `Stop()`, `PlayOneShot(sound)` and inputs set by name, and a static `Audio.PlayOneShotAt(sound, position)`. As elsewhere, only plain data crosses: a sound is an asset id.
+`AudioEmitter` gets a wrapper generated from the component registry, as other components do (see [Scripting.md](Scripting.md)), plus `Play()`, `Stop()`, `IsPlaying` and `PlayOneShot(clip, volume, pitch)` (built), with a clip named by an `AudioClip` script field; and, to come, inputs set by name and a static `Audio.PlayOneShotAt(sound, position)`. As elsewhere, only plain data crosses: a sound is an asset id.
 
 ## Build order
 
@@ -240,7 +246,7 @@ Auditioning in these plays through the mixer directly, on the Interface bus, not
 3. **Streaming**: streamed clips, from Ogg Vorbis, decoded on the job system.
 4. **Buses**, and the mixer panel.
 5. **Sound graphs**: the compiler, the game-thread instantiation, the audio-thread program, and the editor.
-6. **Scripting**: the emitter API and one-shots.
+6. **Scripting**: the emitter API and one-shots. `Play`, `Stop`, `IsPlaying` and one-shots of clips are built (one-shots carry a volume and pitch of their own, which multiply the emitter's, for that voice only); one-shots at a point and graph inputs are not.
 
 ## Not yet
 

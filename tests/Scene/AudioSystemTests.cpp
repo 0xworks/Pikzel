@@ -122,6 +122,56 @@ TEST_CASE("Each Play starts a voice of its own, and they overlap", "[audio][scen
 }
 
 
+TEST_CASE("A one-shot plays its own clip from the emitter, scaled by its own volume and pitch", "[audio][scene]") {
+   AudioFixture fixture;
+   // No clip of its own: the emitter is only somewhere to play one-shots from.
+   const pk::Entity emitter = fixture.AddEmitter({.Volume = 0.5f, .Pitch = 0.5f, .IsPlayingOnStart = false});
+
+   SECTION("Volume") {
+      fixture.world.GetAudio().PlayOneShot(emitter, s_ClipId, 0.5f);
+      CHECK(fixture.world.GetAudio().IsPlaying(emitter));
+      fixture.world.Update({}, s_FrameTime);
+      CHECK(fixture.mixer.GetPlayingVoiceCount() == 1);
+      // Half scale, at the emitter's 0.5 and the one-shot's 0.5.
+      CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.125f, 1e-4f));
+
+      // The emitter's changes still reach it, scaled by its own factor.
+      fixture.world.GetScene().Get<pk::AudioEmitter>(emitter).Volume = 1.0f;
+      fixture.world.Update({}, s_FrameTime);
+      fixture.RenderFirstSample(); // ramps up across this block
+      CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.25f, 1e-4f));
+
+      // Stop ends one-shots too: rendering past the fade out, then a frame to collect the end.
+      fixture.world.GetAudio().Stop(emitter);
+      for (int i = 0; i < 20; ++i) {
+         fixture.RenderFirstSample();
+      }
+      fixture.world.Update({}, s_FrameTime);
+      CHECK_FALSE(fixture.world.GetAudio().IsPlaying(emitter));
+   }
+   SECTION("Pitch") {
+      // At the emitter's 0.5 and the one-shot's 4, a block of 64 frames moves through 128 of the
+      // clip's (heard at the emitter's volume, 0.5).
+      fixture.world.GetAudio().PlayOneShot(emitter, s_RampClipId, 1.0f, 4.0f);
+      fixture.world.Update({}, s_FrameTime);
+      const float before = fixture.RenderFirstSample();
+      const float after = fixture.RenderFirstSample();
+      CHECK_THAT((after - before) / s_Unit / 0.5f, WithinAbs(128.0f, 0.5f));
+   }
+}
+
+
+TEST_CASE("One-shots overlap, each with its own volume", "[audio][scene]") {
+   AudioFixture fixture;
+   const pk::Entity emitter = fixture.AddEmitter({.Clip = s_RampClipId, .IsLooping = true, .IsPlayingOnStart = false});
+   fixture.world.GetAudio().PlayOneShot(emitter, s_ClipId, 0.25f);
+   fixture.world.GetAudio().PlayOneShot(emitter, s_ClipId, 0.75f);
+   fixture.world.Update({}, s_FrameTime);
+   CHECK(fixture.mixer.GetPlayingVoiceCount() == 2);
+   CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.5f, 1e-4f));
+}
+
+
 TEST_CASE("Changes to an emitter's volume reach the voices it is playing", "[audio][scene]") {
    AudioFixture fixture;
    const pk::Entity emitter = fixture.AddEmitter({.Clip = s_ClipId});

@@ -292,6 +292,7 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, AssetId*, ulong, Vector3*, Quaternion*, ulong> InstantiatePrefab;
 
    public delegate* unmanaged<void*, ulong, int> PlayAudio;
+   public delegate* unmanaged<void*, ulong, AssetId*, float, float, int> PlayAudioOneShot;
    public delegate* unmanaged<void*, ulong, int> StopAudio;
    public delegate* unmanaged<void*, ulong, int*, int> IsAudioPlaying;
 

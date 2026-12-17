@@ -213,4 +213,6 @@ TEST_CASE("Scripts play AudioEmitters", "[Scripting][Audio]") {
    CHECK_THAT(capture.GetMessages("Audio "), Equals(std::vector<std::string>{"Audio was=False now=False", "Audio was=False now=False"}));
    // The script's own entity has no AudioEmitter: reported once.
    CHECK(capture.GetMessages("which it does not have").size() == 1);
+   // A one-shot of no clip is refused, each time.
+   CHECK(capture.GetMessages("names no clip").size() == 2);
 }

@@ -417,6 +417,8 @@ TEST_CASE("A playing script's fields can be read and set", "[Scripting][Fields]"
 
 TEST_CASE("A list field's tag is its elements' with [] after it", "[Scripting][Fields]") {
    CHECK(MakeScriptFieldTag(ScriptFieldType::Scene, true) == "Scene[]");
+   CHECK(MakeScriptFieldTag(ScriptFieldType::AudioClip, true) == "AudioClip[]");
+   CHECK(GetScriptAssetFieldType(ScriptFieldType::AudioClip) == AssetType::AudioClip);
    CHECK(MakeScriptFieldTag(ScriptFieldType::Float, false) == "float");
    const std::optional<ScriptFieldTag> tag = ParseScriptFieldTag("enum[]");
    REQUIRE(tag);

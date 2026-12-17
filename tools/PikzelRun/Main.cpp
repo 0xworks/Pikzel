@@ -1,6 +1,7 @@
 // PikzelRun: plays a project's scene headlessly, with no window or graphics device.
 //
 //    PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]... [--watch]
+//              [--audio out.wav]
 //
 // Loads the project's settings (input actions and collision layers), its compiled assets, and
 // its built C# scripts, then plays the scene, relative to the project's Assets folder, for N
@@ -25,11 +26,17 @@
 // --watch runs the frames in real time, 60 a second, and watches the project's scripts as the
 // editor does: when a script is saved, they are rebuilt in the background and hot reloaded
 // between frames, while the scene plays on (see "Hot reload" in docs/Scripting.md).
+//
+// --audio records what the game plays to a WAV file (stereo, 16-bit, at the mixer's rate), as a
+// device would hear it: the world plays through a mixer, which is rendered for each frame's 1/60 s
+// after the frame. Without it a headless run is silent, and its sounds are only requests. It is
+// how a game's sounds can be checked where nobody can listen, or listened to afterwards.
 
 #include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/ProjectSettings.h"
+#include "Pikzel/Audio/Mixer.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
@@ -45,9 +52,11 @@
 #include <charconv>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -59,7 +68,7 @@ namespace pk = Pikzel;
 
 namespace {
 
-constexpr std::string_view s_Usage = "Usage: PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]... [--watch]";
+constexpr std::string_view s_Usage = "Usage: PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]... [--watch] [--audio out.wav]";
 constexpr float s_DeltaTime = 1.0f / 60.0f;
 
 // A key held down over the frames [start, end).
@@ -75,6 +84,8 @@ struct Arguments {
    int frameCount = 600;
    std::vector<KeyHold> holds;
    bool isWatching = false;
+   // Where to record the game's sound, or empty for silence.
+   std::filesystem::path audioPath;
 };
 
 
@@ -116,6 +127,8 @@ ParseArguments(const std::span<char*> arguments) {
          result.frameCount = ParseInteger(arguments[++i], "frame count");
       } else if (argument == "--hold" && hasValue) {
          result.holds.push_back(ParseHold(arguments[++i]));
+      } else if (argument == "--audio" && hasValue) {
+         result.audioPath = std::filesystem::path(arguments[++i]);
       } else if (argument == "--watch") {
          result.isWatching = true;
       } else if (argument.starts_with("--")) {
@@ -153,6 +166,35 @@ MakeInput(const std::vector<KeyHold>& holds, const int frame) {
 }
 
 
+// Writes interleaved stereo samples, clamped to [-1, 1] by the mixer, as a 16-bit PCM WAV file.
+void
+WriteWav(const std::filesystem::path& path, const std::vector<float>& samples) {
+   std::ofstream file(path, std::ios::binary);
+   if (!file) {
+      throw std::runtime_error(std::format("Cannot write '{}'", pk::Filesystem::ToUtf8(path.u8string())));
+   }
+   const auto write = [&file](const auto value) {
+      file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+   };
+   const uint32_t dataSize = static_cast<uint32_t>(samples.size() * sizeof(int16_t));
+   file.write("RIFF", 4);
+   write(uint32_t{36 + dataSize});
+   file.write("WAVEfmt ", 8);
+   write(uint32_t{16});                                             // the format chunk's size
+   write(uint16_t{1});                                              // PCM
+   write(static_cast<uint16_t>(pk::Mixer::ChannelCount));
+   write(static_cast<uint32_t>(pk::Mixer::SampleRate));
+   write(static_cast<uint32_t>(pk::Mixer::SampleRate * pk::Mixer::ChannelCount * sizeof(int16_t))); // bytes a second
+   write(static_cast<uint16_t>(pk::Mixer::ChannelCount * sizeof(int16_t)));                         // bytes a frame
+   write(uint16_t{16});                                             // bits a sample
+   file.write("data", 4);
+   write(dataSize);
+   for (const float sample : samples) {
+      write(static_cast<int16_t>(sample * 32767.0f));
+   }
+}
+
+
 // Finds the compiled scene asset of the scene source at scenePath, relative to the Assets folder.
 // Throws std::runtime_error if there is no such source, or it has never compiled.
 pk::AssetId
@@ -184,6 +226,9 @@ Run(const Arguments& arguments) {
    pk::JobPool frameJobs({.name = "Frame worker", .threadCount = pk::JobPool::GetFrameThreadCount()});
    pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 2});
    pk::AssetManager assets({.directory = database.GetCompiledDirectory()}, backgroundJobs);
+   // Before the session, whose world plays through it.
+   pk::Mixer mixer;
+   std::vector<float> recording;
 
    // The scripts as last built. A project with no scripts plays without them.
    pk::ScriptBuilder builder(database.GetProjectDirectory());
@@ -191,6 +236,9 @@ Run(const Arguments& arguments) {
    // A project's own saves, as in the editor (see "Saves" in Game/GameFiles.h).
    session.SetSaveDirectory(pk::GetProjectSaveDirectory(database.GetProjectDirectory()));
    pk::World& world = session.GetWorld();
+   if (!arguments.audioPath.empty()) {
+      world.GetAudio().SetMixer(&mixer);
+   }
    session.LoadScene(FindCompiledScene(database, arguments.scenePath));
    PKZL_LOG_INFO("Playing '{}' for {} frames{}", pk::Filesystem::ToUtf8(arguments.scenePath), arguments.frameCount, arguments.isWatching ? ", in real time, reloading the scripts when they change" : "");
    const auto start = std::chrono::steady_clock::now();
@@ -218,6 +266,15 @@ Run(const Arguments& arguments) {
          std::this_thread::sleep_until(start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(static_cast<float>(frame) * s_DeltaTime)));
       }
       world.Update(MakeInput(arguments.holds, frame), s_DeltaTime);
+      if (!arguments.audioPath.empty()) {
+         // The frame's length of sound, rendered as a device would ask for it, in blocks.
+         constexpr std::size_t blockFrames = 400; // 1/120 s: two blocks a frame
+         for (int block = 0; block < 2; ++block) {
+            const std::size_t offset = recording.size();
+            recording.resize(offset + blockFrames * pk::Mixer::ChannelCount);
+            mixer.Render(std::span(recording).subspan(offset));
+         }
+      }
       ++frameCount;
       PKZL_PROFILE_FRAME();
       // The game ended itself (Application.Quit), after the frame it asked from.
@@ -232,6 +289,11 @@ Run(const Arguments& arguments) {
       }
    }
    PKZL_LOG_INFO("Stopped after {} frames ({:.1f} s)", frameCount, static_cast<float>(frameCount) * s_DeltaTime);
+   if (!arguments.audioPath.empty()) {
+      world.GetAudio().SetMixer(nullptr);
+      WriteWav(arguments.audioPath, recording);
+      PKZL_LOG_INFO("Recorded the sound to '{}'", pk::Filesystem::ToUtf8(arguments.audioPath.u8string()));
+   }
    return true;
 }
 

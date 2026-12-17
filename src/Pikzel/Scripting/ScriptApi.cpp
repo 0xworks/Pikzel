@@ -561,6 +561,28 @@ PlayAudio(ScriptContext* context, const uint64_t entity) {
 
 
 int32_t
+PlayAudioOneShot(ScriptContext* context, const uint64_t entity, const ScriptGuid* clip, const float volume, const float pitch) {
+   return CallSafely("PlayAudioOneShot", 0, [&] {
+      const Entity emitter = ResolveEmitter(context, entity, "AudioEmitter.PlayOneShot");
+      if (emitter.IsNull()) {
+         return 0;
+      }
+      const AssetId clipId = clip != nullptr ? AssetId{.High = clip->high, .Low = clip->low} : AssetId{};
+      if (clipId.IsNull()) {
+         PKZL_LOG_ERROR("A script played a one-shot of an AudioClip that names no clip (AudioClip.Null): set the script's field in the editor. It was ignored.");
+         return 0;
+      }
+      if (!std::isfinite(volume) || volume < 0.0f || !std::isfinite(pitch) || pitch <= 0.0f) {
+         PKZL_LOG_ERROR("A script played a one-shot at a volume of {} and a pitch of {}: the volume must be at least 0 and the pitch above 0. It was ignored.", volume, pitch);
+         return 0;
+      }
+      context->audio->PlayOneShot(emitter, clipId, volume, pitch);
+      return 1;
+   });
+}
+
+
+int32_t
 StopAudio(ScriptContext* context, const uint64_t entity) {
    return CallSafely("StopAudio", 0, [&] {
       const Entity emitter = ResolveEmitter(context, entity, "AudioEmitter.Stop");
@@ -791,6 +813,7 @@ SetScriptApiFunctions(NativeApi& api) {
    api.getChildren = &GetChildren;
    api.instantiatePrefab = &InstantiatePrefabFromScript;
    api.playAudio = &PlayAudio;
+   api.playAudioOneShot = &PlayAudioOneShot;
    api.stopAudio = &StopAudio;
    api.isAudioPlaying = &IsAudioPlaying;
 }

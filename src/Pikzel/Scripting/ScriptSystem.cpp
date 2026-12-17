@@ -86,7 +86,7 @@ VisitScriptEntityReferences(Script& script, const EntityReferenceVisitor& visit)
 }
 
 
-// The assets a Script's asset fields name (prefabs, fonts, textures, scenes), for the scene's
+// The assets a Script's asset fields name (prefabs, fonts, textures, scenes, audio clips), for the scene's
 // dependencies (see AssetReferences.h), so that tools can tell what a scene's scripts use.
 void
 VisitScriptAssetReferences(const Script& script, const AssetReferenceVisitor& visit) {

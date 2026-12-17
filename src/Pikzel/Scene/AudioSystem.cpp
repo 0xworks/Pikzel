@@ -58,17 +58,27 @@ AudioSystem::ReleaseAssets() {
 void
 AudioSystem::Play(const Entity emitter) {
    if (m_Mixer != nullptr) {
-      m_Pending.push_back(emitter);
+      m_Pending.push_back({.emitter = emitter});
+   }
+}
+
+
+void
+AudioSystem::PlayOneShot(const Entity emitter, const AssetId clip, const float volume, const float pitch) {
+   if (m_Mixer != nullptr && !clip.IsNull()) {
+      m_Pending.push_back({.emitter = emitter, .clip = clip, .volume = volume, .pitch = pitch});
    }
 }
 
 
 void
 AudioSystem::Stop(const Entity emitter) {
-   std::erase(m_Pending, emitter);
+   std::erase_if(m_Pending, [emitter](const PlayRequest& request) {
+      return request.emitter == emitter;
+   });
    if (const auto found = m_Emitters.find(emitter); found != m_Emitters.end() && m_Mixer != nullptr) {
-      for (const VoiceId voice : found->second.voices) {
-         m_Mixer->StopVoice(voice);
+      for (const PlayingVoice& voice : found->second.voices) {
+         m_Mixer->StopVoice(voice.id);
       }
    }
 }
@@ -76,7 +86,7 @@ AudioSystem::Stop(const Entity emitter) {
 
 bool
 AudioSystem::IsPlaying(const Entity emitter) const {
-   if (std::ranges::contains(m_Pending, emitter)) {
+   if (std::ranges::contains(m_Pending, emitter, &PlayRequest::emitter)) {
       return true;
    }
    const auto found = m_Emitters.find(emitter);
@@ -96,8 +106,8 @@ AudioSystem::Update(Scene& scene, const CameraSystem& cameras, const float delta
    m_Finished.clear();
    m_Mixer->CollectFinishedVoices(m_Finished);
    for (auto& [entity, state] : m_Emitters) {
-      std::erase_if(state.voices, [this](const VoiceId voice) {
-         return std::ranges::contains(m_Finished, voice);
+      std::erase_if(state.voices, [this](const PlayingVoice& voice) {
+         return std::ranges::contains(m_Finished, voice.id);
       });
    }
 
@@ -110,7 +120,7 @@ AudioSystem::Update(Scene& scene, const CameraSystem& cameras, const float delta
          if (!emitter.IsStarted) {
             emitter.IsStarted = true;
             if (emitter.IsPlayingOnStart) {
-               m_Pending.push_back(entity);
+               m_Pending.push_back({.emitter = entity});
             }
          }
       });
@@ -122,8 +132,8 @@ AudioSystem::Update(Scene& scene, const CameraSystem& cameras, const float delta
       auto& [entity, state] = *it;
       const AudioEmitter* emitter = scene.IsValid(entity) ? scene.TryGet<AudioEmitter>(entity) : nullptr;
       if (emitter == nullptr) {
-         for (const VoiceId voice : state.voices) {
-            m_Mixer->StopVoice(voice);
+         for (const PlayingVoice& voice : state.voices) {
+            m_Mixer->StopVoice(voice.id);
          }
          state.voices.clear();
       } else {
@@ -132,8 +142,8 @@ AudioSystem::Update(Scene& scene, const CameraSystem& cameras, const float delta
          state.position = position;
          if (const VoiceParameters parameters = ComputeParameters(*emitter, state); parameters != state.parameters) {
             state.parameters = parameters;
-            for (const VoiceId voice : state.voices) {
-               m_Mixer->SetVoiceParameters(voice, parameters);
+            for (const PlayingVoice& voice : state.voices) {
+               m_Mixer->SetVoiceParameters(voice.id, ScaleParameters(parameters, voice));
             }
          }
       }
@@ -145,8 +155,8 @@ AudioSystem::Update(Scene& scene, const CameraSystem& cameras, const float delta
    if (const bool isPaused = !isRunning; isPaused != m_IsPaused) {
       m_IsPaused = isPaused;
       for (const auto& [entity, state] : m_Emitters) {
-         for (const VoiceId voice : state.voices) {
-            m_Mixer->SetVoicePaused(voice, isPaused);
+         for (const PlayingVoice& voice : state.voices) {
+            m_Mixer->SetVoicePaused(voice.id, isPaused);
          }
       }
    }
@@ -226,16 +236,31 @@ AudioSystem::ComputeParameters(const AudioEmitter& emitter, const EmitterVoices&
 }
 
 
+VoiceParameters
+AudioSystem::ScaleParameters(VoiceParameters parameters, const PlayingVoice& voice) {
+   parameters.gain *= voice.volume;
+   parameters.pitch *= voice.pitch;
+   return parameters;
+}
+
+
 void
 AudioSystem::StartPending(Scene& scene) {
    // Requests whose clips are still loading stay for a later frame, in order.
-   std::erase_if(m_Pending, [&](const Entity entity) {
+   std::erase_if(m_Pending, [&](const PlayRequest& request) {
+      const Entity entity = request.emitter;
       const AudioEmitter* emitter = scene.IsValid(entity) ? scene.TryGet<AudioEmitter>(entity) : nullptr;
-      if (emitter == nullptr || emitter->Clip.IsNull()) {
+      if (emitter == nullptr) {
+         return true;
+      }
+      // A one-shot plays its own clip, once; Play plays the emitter's, as the emitter says.
+      const bool isOneShot = !request.clip.IsNull();
+      const AssetId clipId = isOneShot ? request.clip : emitter->Clip;
+      if (clipId.IsNull()) {
          return true;
       }
       bool isFailed = false;
-      const AudioClipAsset* clip = FindClip(emitter->Clip, isFailed);
+      const AudioClipAsset* clip = FindClip(clipId, isFailed);
       if (clip == nullptr) {
          // Loading, or failed to load, which the asset manager has already reported.
          return isFailed;
@@ -244,7 +269,7 @@ AudioSystem::StartPending(Scene& scene) {
       // The mixer keeps the clip alive while the voice plays. A copy of the handle owns it, and the
       // shared_ptr points at the clip inside the asset (shared_ptr's aliasing constructor), so the
       // mixer holds the asset without knowing about assets.
-      const auto owner = std::make_shared<const AssetHandle<AudioClipAsset>>(m_Clips.at(emitter->Clip));
+      const auto owner = std::make_shared<const AssetHandle<AudioClipAsset>>(m_Clips.at(clipId));
       std::shared_ptr<const AudioClip> samples(owner, &clip->clip);
 
       // An emitter starting its first voice starts out still, as it has no previous position to
@@ -261,8 +286,9 @@ AudioSystem::StartPending(Scene& scene) {
          PKZL_CORE_LOG_WARN("The scene has no AudioListener, so spatial sounds are heard from its origin. Add one to the camera's entity.");
          m_IsListenerWarned = true;
       }
-      const VoiceParameters& parameters = state.parameters;
-      const std::optional<VoiceId> voice = m_Mixer->StartVoice({.clip = std::move(samples), .gain = parameters.gain, .pan = parameters.pan, .pitch = parameters.pitch, .priority = emitter->Priority, .isLooping = emitter->IsLooping, .isSpatial = emitter->IsSpatial});
+      const PlayingVoice playing{.volume = request.volume, .pitch = request.pitch};
+      const VoiceParameters parameters = ScaleParameters(state.parameters, playing);
+      const std::optional<VoiceId> voice = m_Mixer->StartVoice({.clip = std::move(samples), .gain = parameters.gain, .pan = parameters.pan, .pitch = parameters.pitch, .priority = emitter->Priority, .isLooping = !isOneShot && emitter->IsLooping, .isSpatial = emitter->IsSpatial});
       if (!voice) {
          // Outranked by every voice playing (see "Stealing" in Mixer.h): with too many sounds, the
          // least important are not heard, which is the point, so this is not worth a warning.
@@ -271,7 +297,7 @@ AudioSystem::StartPending(Scene& scene) {
          }
          return true;
       }
-      state.voices.push_back(*voice);
+      state.voices.push_back({.id = *voice, .volume = request.volume, .pitch = request.pitch});
       return true;
    });
 }
@@ -281,8 +307,8 @@ void
 AudioSystem::StopAll() {
    if (m_Mixer != nullptr) {
       for (const auto& [entity, state] : m_Emitters) {
-         for (const VoiceId voice : state.voices) {
-            m_Mixer->StopVoice(voice);
+         for (const PlayingVoice& voice : state.voices) {
+            m_Mixer->StopVoice(voice.id);
          }
       }
    }

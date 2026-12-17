@@ -57,6 +57,7 @@ constexpr std::array s_TypeTags = {
    TypeTag{ScriptFieldType::Font, "Font", ""},
    TypeTag{ScriptFieldType::Texture, "Texture", ""},
    TypeTag{ScriptFieldType::Scene, "Scene", ""},
+   TypeTag{ScriptFieldType::AudioClip, "AudioClip", ""},
 };
 
 
@@ -218,6 +219,7 @@ ReadValue(const ScriptFieldType type, const Json& value) {
       case ScriptFieldType::Font:
       case ScriptFieldType::Texture:
       case ScriptFieldType::Scene:
+      case ScriptFieldType::AudioClip:
          // An asset id as scene files write them: 32 hexadecimal digits, or "" for none.
          if (!value.is_string()) {
             return std::nullopt;
@@ -357,7 +359,8 @@ WriteValue(const ScriptFieldType type, const ScriptValue& value) {
       case ScriptFieldType::Prefab:
       case ScriptFieldType::Font:
       case ScriptFieldType::Texture:
-      case ScriptFieldType::Scene: {
+      case ScriptFieldType::Scene:
+      case ScriptFieldType::AudioClip: {
          const Guid id = std::get<Guid>(value);
          return id.IsNull() ? std::string() : std::format("{}", id);
       }
@@ -464,7 +467,7 @@ ParseScriptFieldTag(std::string_view tag) {
 
 bool
 IsScriptAssetFieldType(const ScriptFieldType type) {
-   return type == ScriptFieldType::Prefab || type == ScriptFieldType::Font || type == ScriptFieldType::Texture || type == ScriptFieldType::Scene;
+   return type == ScriptFieldType::Prefab || type == ScriptFieldType::Font || type == ScriptFieldType::Texture || type == ScriptFieldType::Scene || type == ScriptFieldType::AudioClip;
 }
 
 
@@ -477,6 +480,8 @@ GetScriptAssetFieldType(const ScriptFieldType type) {
          return AssetType::Texture;
       case ScriptFieldType::Scene:
          return AssetType::Scene;
+      case ScriptFieldType::AudioClip:
+         return AssetType::AudioClip;
       default:
          return AssetType::Prefab;
    }
@@ -530,6 +535,7 @@ MakeDefaultScriptFieldValue(const ScriptFieldType type) {
       case ScriptFieldType::Font:
       case ScriptFieldType::Texture:
       case ScriptFieldType::Scene:
+      case ScriptFieldType::AudioClip:
          field.value = Guid{};
          break;
       default:

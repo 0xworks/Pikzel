@@ -679,6 +679,7 @@ DescribeScriptFieldDefault(const ScriptFieldValue& value) {
       case ScriptFieldType::Font:
       case ScriptFieldType::Texture:
       case ScriptFieldType::Scene:
+      case ScriptFieldType::AudioClip:
          return "none";
       default:
          // The defaults of entities and views of them are always none: a class cannot know the
@@ -1113,6 +1114,7 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
       case ScriptFieldType::Font:
       case ScriptFieldType::Texture:
       case ScriptFieldType::Scene:
+      case ScriptFieldType::AudioClip:
          return AssetComboValue(std::get<Guid>(value), GetAssetTypeName(GetScriptAssetFieldType(field.type)), context.assetDatabase);
       default: {
          // An Entity, or a view of one, chosen from the scene's entities.

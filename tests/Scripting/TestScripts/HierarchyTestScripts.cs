@@ -69,15 +69,19 @@ public class PrefabScript : Script {
 }
 
 
-// Plays the AudioEmitter on the entity named "Speaker", and tries to play one on its own entity,
-// which has none, every update.
+// Plays the AudioEmitter on the entity named "Speaker", and a one-shot from it, and tries to play
+// one on its own entity, which has none, and a one-shot of no clip, every update.
 public class AudioScript : Script {
+   public AudioClip Step = new(new AssetId(0xa0d10, 1));
+
    protected override void OnUpdate(float deltaTime) {
       AudioEmitter speaker = Entity.FindByName("Speaker").Get<AudioEmitter>();
       bool wasPlaying = speaker.IsPlaying;
       speaker.Play();
+      speaker.PlayOneShot(Step, 0.5f, 1.1f);
       Log.Info($"Audio was={wasPlaying} now={speaker.IsPlaying}");
       Entity.Get<AudioEmitter>().Play();
+      speaker.PlayOneShot(AudioClip.Null);
    }
 }
 
