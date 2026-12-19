@@ -38,8 +38,8 @@ enum class ColorSpace : uint8_t {
 //    maps, which store only x and y; shaders rebuild z (see Model.slang).
 //  - BC7: RGBA, 16 bytes per block, with a much better (and much slower to encode) encoder
 //    than BC1 or BC3.
-// Block-compressed images come ready-made from DDS files: encoding them is the job of an
-// offline tool, which the asset compiler may later gain (through KTX-Software).
+// Block-compressed images come ready-made from DDS files, or are made from RGBA8 ones by the asset
+// compiler (see TextureCompression.h).
 //
 // Whether the colors are sRGB is not part of the format but of colorSpace, as for RGBA8.
 enum class ImageFormat : uint8_t {

@@ -1516,6 +1516,12 @@ AssetBrowserPanel::DrawTextureSettings(const AssetSource& source) {
       ImGui::SetItemTooltip("Whether the image holds colors (base color, emission), which are stored in sRGB, or data (normals, roughness, metalness, occlusion), which are used as they are. Decides which material slots it can fill.");
       Widgets::Checkbox("Mipmaps", m_EditedTextureSettings.isMipmapped);
       ImGui::SetItemTooltip("Make smaller copies of the image for drawing it at a distance, so that it does not shimmer. A DDS file's own are kept either way.");
+      static constexpr std::array<const char*, 4> compressions = {"Automatic", "None", "Standard (BC7)", "Normal Map (BC5)"};
+      int compression = static_cast<int>(m_EditedTextureSettings.compression);
+      if (Widgets::Combo("Compression", compression, compressions)) {
+         m_EditedTextureSettings.compression = static_cast<TextureCompression>(compression);
+      }
+      ImGui::SetItemTooltip("How the texture is compressed, to a quarter of its size. Automatic uses Normal Map for a normal map named as one, and Standard for anything else. Normal Map keeps only red and green. None is exact, for gradients and lookup tables. An image whose size is not a multiple of 4 each way is never compressed.");
    }
    if (DrawApplyButtons(source, m_EditedTextureSettings != source.textureSettings)) {
       m_EditedTextureSettings = source.textureSettings;

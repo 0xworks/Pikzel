@@ -198,8 +198,8 @@ target_compile_definitions(miniaudio PUBLIC MA_NO_ENGINE MA_NO_NODE_GRAPH MA_NO_
 # commonly add TGA. stb_image is a single public-domain header that decodes all three,
 # which is all the importers need. It is
 # not a hardened decoder, so it should only be given trusted files, which is the case for
-# assets an engine imports from its own projects. (KTX-Software, the engine's intended
-# texture processing library, reads its own KTX format rather than PNG or JPEG.)
+# assets an engine imports from its own projects. The same source has stb_dxt, which compresses
+# normal maps (see Asset/TextureCompression.cpp).
 #
 # stb has no release tags, so it is pinned to a commit, downloaded as an archive and
 # checked against a hash. It is header-only with no CMake project of its own, so an
@@ -227,7 +227,7 @@ target_include_directories(stb SYSTEM INTERFACE "${stb_SOURCE_DIR}")
 # ways (FourCC codes, channel bit masks, or the newer DX10 extension header). dds-ktx maps
 # all of these to one format enumeration and finds each mip level's data. It does not decode
 # anything, which suits the engine: block-compressed data is handed to the GPU as it is (see
-# Asset/Image.h). KTX-Software reads only KTX files, not DDS. dds-ktx is a single C header,
+# Asset/Image.h). dds-ktx is a single C header,
 # BSD-2 licensed.
 #
 # The last release tag (v1.1) predates fixes for malformed files, so it is pinned to a
@@ -268,6 +268,51 @@ FetchContent_MakeAvailable(mikktspace)
 add_library(mikktspace STATIC "${mikktspace_SOURCE_DIR}/mikktspace.c")
 add_library(mikktspace::mikktspace ALIAS mikktspace)
 target_include_directories(mikktspace SYSTEM PUBLIC "${mikktspace_SOURCE_DIR}")
+
+# meshoptimizer: reordering meshes for the GPU.
+#
+# A GPU draws the same triangles faster in an order that reuses the vertices it has just
+# transformed, hides later triangles behind earlier ones, and reads vertices in sequence (see
+# Asset/MeshOptimization.h). meshoptimizer is the established library for this, MIT licensed,
+# with no dependencies, and a C interface that works on plain index and vertex arrays. It also
+# simplifies meshes, splits them into meshlets and compresses them, which the engine does not
+# use yet.
+set(MESHOPT_INSTALL OFF)
+
+FetchContent_Declare(
+   meshoptimizer
+   URL "https://github.com/zeux/meshoptimizer/archive/refs/tags/v1.3.zip"
+   URL_HASH SHA256=5dd9e840781cd4b30105a7fc03617418dad3638daf5b1a878511ec5d57631ea8
+   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+   SYSTEM
+)
+FetchContent_MakeAvailable(meshoptimizer)
+add_library(meshoptimizer::meshoptimizer ALIAS meshoptimizer)
+
+# bc7enc: BC7 texture compression.
+#
+# BC7 is the block format for color textures (see Asset/Image.h), and its encoder is the one
+# hard part of it: each 4x4 block can be stored in 8 modes, most with several ways of splitting
+# it into regions, and the encoder searches them for the closest. bc7enc is a small encoder
+# (one source file, MIT licensed or public domain) by Rich Geldreich. Normal maps, in BC5, use
+# stb_dxt, which comes with stb.
+#
+# KTX-Software was the original plan. It does not encode BC7 itself: it encodes to UASTC, a
+# format made to convert to any GPU's own, and converts that. The engine only runs on GPUs with
+# BC7, and the detour costs time and quality: on the textures measured it was
+# slower and further from the original (see docs/AssetSystem.md), and it is a 214 MB download.
+#
+# It has no release tags, so it is pinned to a commit and checked against a hash, like stb. It is
+# built by a CMake project of its own, which has it optimised even in debug builds.
+FetchContent_Declare(
+   bc7enc
+   URL "https://github.com/richgel999/bc7enc_rdo/archive/b9438627eef73a1157e84201b6fa6eb2ffd6d9f0.zip"
+   URL_HASH SHA256=e4b9328266568c8c345186bc246328b2dc6a248660b8c56d22e0771f00f83090
+   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+   SOURCE_SUBDIR "no-cmake-project" # download and extract only; built below
+)
+FetchContent_MakeAvailable(bc7enc)
+add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/bc7enc" "${CMAKE_BINARY_DIR}/bc7enc")
 
 # EnTT: entity component system storage.
 #
@@ -633,7 +678,7 @@ if(PKZL_ENABLE_D3D12)
 endif()
 
 # Keep third-party targets out of the way in IDE solution views.
-foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson ufbx miniaudio mikktspace imgui imgui_node_editor imguizmo nfd Catch2 Catch2WithMain TracyClient)
+foreach(thirdPartyTarget IN ITEMS spdlog glfw update_mappings NRI NRI_Shared NRI_VK NRI_D3D12 fastgltf fastgltf_simdjson ufbx miniaudio mikktspace meshoptimizer bc7enc bc7decomp imgui imgui_node_editor imguizmo nfd Catch2 Catch2WithMain TracyClient)
    if(TARGET ${thirdPartyTarget})
       set_target_properties(${thirdPartyTarget} PROPERTIES FOLDER "ThirdParty")
    endif()

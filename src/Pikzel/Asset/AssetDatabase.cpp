@@ -9,6 +9,7 @@
 #include "Pikzel/Asset/GltfImporter.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/MaterialFile.h"
+#include "Pikzel/Asset/MeshOptimization.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Audio/Mixer.h"
@@ -58,9 +59,9 @@ constexpr int64_t s_RecordVersion = 1;
 // that importer produces different output for the same input, so that every source it
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
-constexpr uint32_t s_GltfImporterVersion = 8; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips; 7: tangents for every textured mesh; 8: image files' textures shared
+constexpr uint32_t s_GltfImporterVersion = 9; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips; 7: tangents for every textured mesh; 8: image files' textures shared; 9: meshes optimised, textures compressed
 constexpr std::string_view s_FbxImporter = "fbx";
-constexpr uint32_t s_FbxImporterVersion = 5; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips; 4: tangents for every textured mesh; 5: image files' textures shared
+constexpr uint32_t s_FbxImporterVersion = 6; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips; 4: tangents for every textured mesh; 5: image files' textures shared; 6: meshes optimised, textures compressed
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 constexpr std::string_view s_GraphImporter = "graph";
@@ -72,7 +73,7 @@ constexpr uint32_t s_MaterialImporterVersion = 1;
 constexpr std::string_view s_RagdollImporter = "ragdoll";
 constexpr uint32_t s_RagdollImporterVersion = 1;
 constexpr std::string_view s_TextureImporter = "texture";
-constexpr uint32_t s_TextureImporterVersion = 1;
+constexpr uint32_t s_TextureImporterVersion = 2; // 2: compressed
 constexpr std::string_view s_SceneImporter = "scene";
 constexpr uint32_t s_SceneImporterVersion = 1;
 constexpr std::string_view s_PrefabImporter = "prefab";
@@ -83,11 +84,15 @@ constexpr std::string_view s_FontImporter = "font";
 constexpr uint32_t s_FontImporterVersion = 1;
 
 constexpr std::array<std::string_view, 2> s_ColorSpaceNames = {"linear", "srgb"};
+constexpr std::array<std::string_view, 4> s_TextureCompressionNames = {"automatic", "none", "standard", "normalMap"};
 
-// Words that name an image as data rather than color (see GuessTextureColorSpace). Single
+// Words that name an image as a normal map.
+constexpr std::array<std::string_view, 5> s_NormalMapWords = {"normal", "normals", "norm", "nrm", "nor"};
+
+// Words that name an image as some other data, rather than color (see GuessTextureColorSpace). Single
 // letters ("Brick_N") are left out: too many names end in one for other reasons.
-constexpr std::array<std::string_view, 26> s_DataImageWords = {
-   "normal", "normals", "norm", "nrm", "nor", "bump", "height", "displacement", "disp",
+constexpr std::array<std::string_view, 21> s_DataImageWords = {
+   "bump", "height", "displacement", "disp",
    "rough", "roughness", "smooth", "smoothness", "gloss", "glossiness",
    "metal", "metallic", "metalness",
    "ao", "occlusion", "orm", "arm", "rma", "mra",
@@ -478,6 +483,16 @@ ReadColorSpace(const std::string& name) {
 }
 
 
+TextureCompression
+ReadTextureCompression(const std::string& name) {
+   const auto found = std::ranges::find(s_TextureCompressionNames, name);
+   if (found == s_TextureCompressionNames.end()) {
+      throw std::runtime_error(std::format("'compression' must be \"automatic\", \"none\", \"standard\" or \"normalMap\", not \"{}\"", name));
+   }
+   return static_cast<TextureCompression>(found - s_TextureCompressionNames.begin());
+}
+
+
 std::string
 WriteMeta(const MetaFile& meta) {
    Json json = {
@@ -509,6 +524,7 @@ WriteMeta(const MetaFile& meta) {
       json["settings"] = {
          {"colorSpace", s_ColorSpaceNames[static_cast<std::size_t>(meta.textureSettings.colorSpace)]},
          {"mipmaps", meta.textureSettings.isMipmapped},
+         {"compression", s_TextureCompressionNames[static_cast<std::size_t>(meta.textureSettings.compression)]},
       };
    }
    return json.dump(3) + "\n";
@@ -547,6 +563,9 @@ ReadMeta(const std::string_view text, const AssetImporter expectedImporter) {
             meta.textureSettings.colorSpace = ReadColorSpace(colorSpace->get<std::string>());
          }
          meta.textureSettings.isMipmapped = GetOr<bool>(*settings, "mipmaps", meta.textureSettings.isMipmapped);
+         if (const auto compression = settings->find("compression"); compression != settings->end()) {
+            meta.textureSettings.compression = ReadTextureCompression(compression->get<std::string>());
+         }
       }
       return meta;
    }
@@ -802,6 +821,82 @@ FindTextureSource(const std::filesystem::path& assetsDirectory, const std::files
 }
 
 
+// Whether a file's name holds one of words, which are in lower case.
+//
+// The name is split into words, at anything that is not a letter or digit and where a lower
+// case letter is followed by an upper case one, so that "Brick_Normal", "brick-normal" and
+// "BrickNormal" all hold the word "normal". Whole words are matched, not parts of them, so that
+// "Enormous.png" is not taken for a normal map.
+bool
+HasWord(const std::filesystem::path& path, const std::span<const std::string_view> words) {
+   const std::string name = Filesystem::ToUtf8(path.stem());
+   std::string word;
+   const auto isWanted = [&] {
+      return std::ranges::contains(words, ToLower(word));
+   };
+   for (std::size_t i = 0; i < name.size(); ++i) {
+      const auto c = static_cast<unsigned char>(name[i]);
+      const bool isWordBreak = !std::isalnum(c) || (i > 0 && std::isupper(c) && std::islower(static_cast<unsigned char>(name[i - 1])));
+      if (isWordBreak) {
+         if (isWanted()) {
+            return true;
+         }
+         word.clear();
+      }
+      if (std::isalnum(c)) {
+         word.push_back(static_cast<char>(c));
+      }
+   }
+   return isWanted();
+}
+
+
+// Compresses a texture, unless it is to be left as it is, or has to be. isNormalMapExpected is
+// whether the texture is meant to be a normal map, by its name or its use, for Automatic. Its
+// contents must agree before it is compressed as one, as that drops its blue and alpha: some
+// tools pack other data there.
+void
+CompressTexture(TextureAsset& texture, TextureCompression compression, const bool isNormalMapExpected, const std::string_view name) {
+   PKZL_PROFILE_FUNCTION();
+   if (compression == TextureCompression::None || IsBlockCompressed(texture.format)) {
+      return;
+   }
+   if (!CanCompress(texture)) {
+      PKZL_CORE_LOG_INFO("'{}' is {}x{}, which is not a multiple of 4 each way, so it is left uncompressed", name, texture.width, texture.height);
+      return;
+   }
+   if (compression == TextureCompression::Automatic) {
+      compression = isNormalMapExpected && IsNormalMap(texture) ? TextureCompression::NormalMap : TextureCompression::Standard;
+   }
+   CompressImage(texture, compression);
+}
+
+
+// Puts a model's meshes and its own textures in the form that suits the GPU.
+void
+OptimizeModel(ImportedModel& imported) {
+   PKZL_PROFILE_FUNCTION();
+   std::vector<AssetId> blendedMaterials;
+   std::unordered_set<AssetId> normalMaps;
+   for (const ImportedAsset<MaterialAsset>& material : imported.materials) {
+      if (material.asset.alphaMode == AlphaMode::Blend) {
+         blendedMaterials.push_back(material.id);
+      }
+      for (const std::optional<AssetId>& texture : {material.asset.normalTexture, material.asset.coatNormalTexture}) {
+         if (texture) {
+            normalMaps.insert(*texture);
+         }
+      }
+   }
+   for (ImportedAsset<MeshAsset>& mesh : imported.meshes) {
+      OptimizeMesh(mesh.asset, blendedMaterials);
+   }
+   for (ImportedAsset<TextureAsset>& texture : imported.textures) {
+      CompressTexture(texture.asset, TextureCompression::Automatic, normalMaps.contains(texture.id), texture.key);
+   }
+}
+
+
 // The number of entities with no parent in the text of a scene file, which has been read as a
 // scene already, so is known to be well formed.
 std::size_t
@@ -834,31 +929,9 @@ Describe(const ImportedAsset<T>& imported, const AssetId sourceId) {
 }
 
 
-// The name is split into words, at anything that is not a letter or digit and where a lower
-// case letter is followed by an upper case one, so that "Brick_Normal", "brick-normal" and
-// "BrickNormal" all hold the word "normal". Whole words are matched, not parts of them, so that
-// "Enormous.png" is not taken for a normal map.
 ColorSpace
 GuessTextureColorSpace(const std::filesystem::path& path) {
-   const std::string name = Filesystem::ToUtf8(path.stem());
-   std::string word;
-   const auto isDataWord = [&] {
-      return std::ranges::contains(s_DataImageWords, ToLower(word));
-   };
-   for (std::size_t i = 0; i < name.size(); ++i) {
-      const auto c = static_cast<unsigned char>(name[i]);
-      const bool isWordBreak = !std::isalnum(c) || (i > 0 && std::isupper(c) && std::islower(static_cast<unsigned char>(name[i - 1])));
-      if (isWordBreak) {
-         if (isDataWord()) {
-            return ColorSpace::Linear;
-         }
-         word.clear();
-      }
-      if (std::isalnum(c)) {
-         word.push_back(static_cast<char>(c));
-      }
-   }
-   return isDataWord() ? ColorSpace::Linear : ColorSpace::Srgb;
+   return HasWord(path, s_NormalMapWords) || HasWord(path, s_DataImageWords) ? ColorSpace::Linear : ColorSpace::Srgb;
 }
 
 
@@ -1144,6 +1217,7 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
             return FindTextureSource(assetsDirectory, file, colorSpace, inputs);
          };
          ImportedModel imported = SplitModel(isGltf ? ImportGltf(sourcePath, findTexture) : ImportFbx(sourcePath, findTexture), source.id, Filesystem::ToUtf8(source.path.stem()), *outcome.settings);
+         OptimizeModel(imported);
          for (std::filesystem::path& dependency : isGltf ? ListGltfDependencies(sourcePath) : ListFbxDependencies(sourcePath)) {
             inputs.push_back(std::move(dependency));
          }
@@ -1235,6 +1309,7 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
                PKZL_CORE_LOG_WARN("'{}' is block-compressed with no mip levels, so it will alias when drawn small", name);
             }
          }
+         CompressTexture(imported.asset, settings.compression, HasWord(source.path, s_NormalMapWords), name);
          WriteAssetFile(compiledDirectory, imported.id, imported.asset);
          record.assets.push_back(Describe(imported, source.id));
       } else if (source.importer == AssetImporter::Audio) {

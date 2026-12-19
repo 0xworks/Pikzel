@@ -77,10 +77,11 @@ The project is built around the following technologies.
 | ufbx | FBX asset importing |
 | stb_image | PNG, JPEG and TGA decoding |
 | stb_truetype | Font rasterising for the runtime UI |
+| stb_dxt | Normal map compression (BC5) |
+| bc7enc | Texture compression (BC7) |
 | dds-ktx | DDS texture reading |
 | MikkTSpace | Tangent generation for normal maps |
 | meshoptimizer | Mesh optimisation |
-| KTX-Software | Texture processing |
 | spdlog | Logging |
 | Tracy | Profiling |
 | Catch2 | Unit testing |
@@ -125,7 +126,7 @@ A separate asset-processing pipeline converts source assets into runtime-ready r
 build/windows-x64-debug/bin/PikzelAssetCompiler path/to/MyGame [--force]
 ```
 
-glTF and FBX models, including skeletons and animation clips with root motion extraction, and standalone image textures are supported today. Texture compression, mesh optimisation and animation compression are planned.
+glTF and FBX models, including skeletons and animation clips with root motion extraction, and standalone image textures are supported today. Textures are compressed to BC7 and BC5, and meshes reordered to draw faster. Animation compression is planned.
 
 ## Rendering
 
@@ -247,8 +248,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] FBX import
 - [x] Asynchronous loading with typed handles and caching
 - [x] Command-line asset compiler
-- [ ] Texture compression (KTX-Software)
-- [ ] Mesh optimisation (meshoptimizer)
+- [x] Texture compression (BC7 with bc7enc, BC5 with stb_dxt)
+- [x] Mesh optimisation (meshoptimizer)
 - [x] Standalone texture sources
 - [x] Parallel compiling, on the job system
 - [x] Background compiling in the editor

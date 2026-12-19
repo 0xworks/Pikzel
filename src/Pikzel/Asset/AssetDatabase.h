@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/ModelSplitter.h"
+#include "Pikzel/Asset/TextureCompression.h"
 #include "Pikzel/Graph/NodeRegistry.h"
 
 #include <cstddef>
@@ -182,7 +183,7 @@ IsModelImporter(const AssetImporter importer) {
 
 // How a texture source is imported, from its .meta file:
 //
-//    "settings": {"colorSpace": "srgb", "mipmaps": true}
+//    "settings": {"colorSpace": "srgb", "mipmaps": true, "compression": "automatic"}
 //
 // A new .meta's color space is guessed from the file's name: an image named as data (a normal,
 // roughness, metallic, occlusion, height or opacity map, such as "Brick_Normal.png" or
@@ -195,6 +196,10 @@ struct TextureImportSettings {
    // Whether mip levels are made for an image that has none. A DDS file's own mip levels are
    // kept either way, and a block-compressed image cannot be given any (see Image.h).
    bool isMipmapped = true;
+   // How the texture is block-compressed: "automatic", "none", "standard" (BC7) or "normalMap"
+   // (BC5). A DDS file's own compression is kept whatever this says, and an image whose size is
+   // not a multiple of 4 each way is left uncompressed.
+   TextureCompression compression = TextureCompression::Automatic;
 
    bool operator==(const TextureImportSettings&) const = default;
 };

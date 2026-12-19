@@ -632,7 +632,7 @@ ReadData(BinaryReader& reader, ModelAsset& model) {
 
 
 // The panorama's texels are 32-bit floats, written as they are: an HDR image is linear light
-// without an upper limit, which 8-bit formats cannot hold. Half floats (or BC6H, through KTX)
+// without an upper limit, which 8-bit formats cannot hold. Half floats (or BC6H)
 // would halve the file, and are where this should go once files get large; for now the
 // importer keeps panoramas small instead (see AssetDatabase.cpp).
 void

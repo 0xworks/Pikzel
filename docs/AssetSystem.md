@@ -138,7 +138,41 @@ Compiling a source runs its importer, chosen by the file's extension and named i
 
 Each asset's file is written into `Library/Assets`, followed by an import record. Files are written through `Filesystem::WriteFile`, which replaces a file in one step, so a crash mid-compile never leaves a half-written asset behind.
 
-Compiling does all the expensive work once: parsing glTF, decoding PNG and JPEG, generating mip chains. Loading a compiled asset is reading a file and copying its contents into place. Texture compression (BC7 through KTX-Software) and mesh optimisation (meshoptimizer) belong here too, and are the next additions.
+Compiling does all the expensive work once: parsing glTF, decoding PNG and JPEG, generating mip chains, compressing textures and reordering meshes for the GPU. Loading a compiled asset is reading a file and copying its contents into place.
+
+### Texture compression
+
+Textures are compiled to block-compressed formats, which store each 4x4 block of texels in a fixed number of bytes (`TextureCompression.h`). GPUs decode them as they sample, so the saving is not only on disk: a texture takes a quarter of the GPU memory it would as RGBA8, and sampling it moves a quarter of the data. Two formats are used, both 16 bytes a block:
+
+- **BC7** for colors and packed data, with alpha. Each block picks whichever of eight modes fits it best, so it is close to the original on nearly everything.
+- **BC5** for normal maps. It keeps only red and green, each with half the block to itself, and shaders rebuild z from them, as a normal has unit length. On the normal maps measured it was 5 dB closer to the original than BC7 at the same size.
+
+`"compression"` in an image file's `.meta` chooses: `"none"`, `"standard"` (BC7), `"normalMap"` (BC5), or `"automatic"`, the default. Automatic picks BC5 for an image that is *named* as a normal map and whose contents *are* one: opaque, with blue the z that red and green give. Both are asked for because BC5 throws blue and alpha away, and some tools pack other data there. A texture a model keeps for itself is judged by its use instead of its name: it must fill a normal map slot, and its contents must agree.
+
+Some textures stay as they are. DDS files are already compressed. Images whose size is not a multiple of 4 each way are left as RGBA8, with a message, since D3D12 does not allow them (resizing the image is better than having the compiler do it unasked). And `"none"` is for images whose small errors would show, such as smooth gradients and lookup tables. Opaque alpha can come out of BC7 as 254 rather than 255, which is invisible when blending, but matters to a shader that compares it with 1.
+
+**Why bc7enc and stb_dxt, not KTX-Software.** KTX-Software was the original plan. It encodes to UASTC, a format designed to convert cheaply to whatever a GPU supports, and then converts that to BC7 or BC5. That suits a game shipping one file to desktop and mobile GPUs, but the engine only targets GPUs with BC formats, and the detour costs both time and quality. Measured on 1024x1024 parts of character textures, on one thread, with PSNR against the original (higher is better, and 3 dB is half the squared error):
+
+| Texture | KTX-Software, fastest | KTX-Software, default | bc7enc / stb_dxt |
+|---|---|---|---|
+| Detailed color, BC7 | 38.1 dB, 0.26 s | 41.4 dB, 4.9 s | 43.2 dB, 0.25 s |
+| Smooth color, BC7 | 46.9 dB, 0.28 s | 47.1 dB, 5.0 s | 48.1 dB, 0.32 s |
+| Normal map, BC5 | 40.7 dB, 0.90 s | 42.0 dB, 7.5 s | 46.2 dB, 0.01 s |
+
+Encoding is the slowest part of compiling a texture: about two seconds for a 2048x2048 image with its mip levels. Each image is encoded on one thread, and a project's sources compile in parallel, so a project with many images keeps every core busy, but a single model with many embedded images does not. bc7enc is built optimised even in debug builds, so that the debug editor is usable.
+
+### Mesh optimisation
+
+The order of a mesh's triangles and vertices does not change how it looks, but does change how fast it draws. Exporters write whatever order their own data has, so `OptimizeMesh` (`MeshOptimization.h`) reorders each submesh, using [meshoptimizer](https://github.com/zeux/meshoptimizer):
+
+1. **Merge** vertices that are identical in every byte, skinning included, and drop unused ones. Some exporters share none.
+2. **Vertex cache.** A GPU keeps the last few vertices it transformed, and triangles that share them reuse the result. Ordering triangles so that neighbours follow each other raises the reuse. The measure is ACMR, the vertices transformed per triangle: 3 with no reuse, about 0.5 at best on a regular grid.
+3. **Overdraw.** Clusters of triangles that face outwards are drawn first, as they tend to hide the rest, whose pixels are then rejected before shading. This may cost up to 5% of step 2's gain.
+4. **Vertex fetch.** Vertices are stored in the order the triangles first use them, so that memory is read in sequence.
+
+Over 154 meshes of mixed origin (555,000 triangles), ACMR went from 1.39 to 0.73, so close to half as many vertices are transformed, and merging removed 18% of the vertices.
+
+Submeshes with an alpha blended material skip steps 2 and 3. Their triangles are drawn over one another in the order stored, which the author may have chosen: hair cards are often laid out from the inside outwards.
 
 ### Staleness
 
@@ -279,7 +313,7 @@ A material file refers to textures by id. They come from two places:
 - **Image files** (`.png`, `.jpg`, `.jpeg`, `.tga`, `.dds`) in the Assets folder, compiled by the `texture` importer into one `TextureAsset` each, with the file's id and named after it. Any number of materials can use one.
 - **Imported with a model.** A model's own copies of its images, which an authored material can use too.
 
-An image does not say whether its values are colors or data, so an image file's `.meta` does: `"settings": {"colorSpace": "srgb", "mipmaps": true}`. The color space decides how mip levels are averaged and which material slots the texture fills; the material editor offers only textures in the slot's space, as one decoded in the other gives wrong colors or wrong data (a normal map read as sRGB bends every normal). A new `.meta` guesses it from the file's name: a name holding a word for data (`normal`, `roughness`, `metallic`, `ao`, `height`, `opacity` and similar, as `Brick_Normal.png` or `BrickNormal.png`) is linear, anything else sRGB. Whole words are matched, so `Enormous.png` is still a color. The guess is a starting point, changed in the asset browser's details pane. `mipmaps` makes a full mip chain for an image with a single level; a DDS file's own levels are kept, and a block-compressed image without them cannot be given any.
+An image does not say whether its values are colors or data, so an image file's `.meta` does: `"settings": {"colorSpace": "srgb", "mipmaps": true, "compression": "automatic"}`. The color space decides how mip levels are averaged and which material slots the texture fills; the material editor offers only textures in the slot's space, as one decoded in the other gives wrong colors or wrong data (a normal map read as sRGB bends every normal). A new `.meta` guesses it from the file's name: a name holding a word for data (`normal`, `roughness`, `metallic`, `ao`, `height`, `opacity` and similar, as `Brick_Normal.png` or `BrickNormal.png`) is linear, anything else sRGB. Whole words are matched, so `Enormous.png` is still a color. The guess is a starting point, changed in the asset browser's details pane. `mipmaps` makes a full mip chain for an image with a single level; a DDS file's own levels are kept, and a block-compressed image without them cannot be given any. `compression` is described under [Texture compression](#texture-compression).
 
 **Models share image files' textures.** The images a model file uses are usually image files in the Assets folder, and so texture sources of their own. Compiling a copy into each model that uses them would cost compile time, disk space and, once loaded, GPU memory for every model, so a model's materials refer to the image file's texture instead, and the model does not even read the file (see [Shared image files](AssetImport.md#shared-image-files)). Character models exported as variants of one another (with and without animation, or at several levels of detail) commonly use the same images, and then hold one texture of each between them.
 
@@ -372,15 +406,18 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 - `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings, skins becoming skeletons, parents first, joined across nodes that are not joints, and animations becoming clips: frame counts from the sample rate, constant tracks collapsed, the import scale on a root joint, channels on other nodes skipped, root motion extracted from the joint named, overridden or discarded per clip, and events added and kept inside their clip.
 - `AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation, and holding the end keys beyond them.
 - `AssetManagerTests.cpp`: concurrent requests share one load, the last handle frees the asset, failures are reported, invalidation reloads.
+- `TextureCompressionTests.cpp`: BC7 and BC5 blocks decoded again and compared with the original, every mip level compressed down to those smaller than a block, which images can be compressed, and normal maps told from other data.
+- `MeshOptimizationTests.cpp`: the same triangles, with the same winding, before and after; vertex cache use improved and vertices in the order first used; blended triangles kept in order; and skinning kept with its vertices.
 - `MaterialFileTests.cpp`: material files round-trip every field, fields left out take glTF's defaults, and values out of glTF's ranges are rejected.
 - `RagdollFileTests.cpp`: ragdoll files round-trip, keeping their bones' order and writing only each shape's and constraint's own fields, hand-written files take defaults (and step 1 files keep their meaning) and have their axes normalised, compiled ragdoll assets round-trip, and each kind of bad ragdoll is rejected: fields of the wrong type, duplicate bones, parents undeclared, later or cyclic, two roots, non-positive sizes, zero axes, limits out of Box3D's ranges or upside down, cones that leave the bind pose outside them, and negative springs, frictions and soft limits.
 - `RagdollFittingTests.cpp`: on a procedural humanoid turned to face three ways, fitting chooses the hips, two spine joints, the neck and the upper and lower limbs, with the right parents; capsules take in most of their vertices and lie across the torso; knees and elbows are hinges that bend the natural way and relax a little bent; shoulder and hip cones are aimed forwards. On a Mixamo character (Arissa), when its file is on the machine, the same joints are chosen and the capsules hold most of the body mesh.
 - `tests/Scene/AssetReferenceTests.cpp`: a scene's asset references, from single fields, maps and the elements of lists, sorted and without null ids or duplicates; scene files compiling into scene assets with their dependencies, kept in the import record for a database opened later, the last good compile kept when one fails (with no reader, or a broken scene); `FindDependents`; a scene saved since the last refresh given an id that the refresh then keeps; and prefab files compiling into prefab assets, and failing with more than one root.
-- `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, cleanup after a source is deleted, material, bone mask and ragdoll files compiling into assets of their own, image files compiling into textures with the color space and mipmaps their `.meta` gives (and guessed from their names), models sharing image files' textures where the color space suits them and compiling copies where it does not, until correcting the image's settings recompiles them to share it, the same results, records and log on any number of threads, and compiles in the background: collected once done and matching a blocking compile, refusing new settings for a source being compiled, and stopped without a commit when the database is destroyed.
+- `AssetDatabaseTests.cpp`: `.meta` creation, root motion and clip settings round-tripping through it (and unknown words rejected), staleness after changing a source, a dependency or a setting, ids kept across recompiles, failures recorded and not retried, orphaned and duplicate `.meta` files, cleanup after a source is deleted, material, bone mask and ragdoll files compiling into assets of their own, image files compiling into textures with the color space and mipmaps their `.meta` gives (and guessed from their names), textures compressed as their names, contents and settings say, models sharing image files' textures where the color space suits them and compiling copies where it does not, until correcting the image's settings recompiles them to share it, the same results, records and log on any number of threads, and compiles in the background: collected once done and matching a blocking compile, refusing new settings for a source being compiled, and stopped without a commit when the database is destroyed.
 
 ## Not yet
 
-- **Texture compression and mesh optimisation** at compile time (KTX-Software, meshoptimizer). Textures are compiled as uncompressed RGBA8 mip chains for now.
+- **BC6H** for HDR panoramas, which are compiled as uncompressed floats.
+- **Smaller meshes**: quantised vertices and 16-bit indices, and levels of detail, which meshoptimizer can make.
 - **More asset types**: streamed audio (see [Audio.md](Audio.md#assets)).
 - **More dependencies**: recorded for scenes only so far (see [Scenes](#scenes)). A binary form for compiled scenes, and data baked from them, are what compiling a scene would add next.
 - **Moving sources between folders in the asset browser**, which would move each `.meta` with its source, as renaming already does.

@@ -11,7 +11,7 @@ This document describes how source models get into the engine: the glTF and FBX 
 | `GenerateTangents` | `Asset/Tangents.h` | MikkTSpace tangents for an indexed triangle list, shared by both importers. |
 | `ModelData`, `MeshData`, `SubmeshData`, `MeshVertex`, `MaterialData`, `NodeData` | `Asset/ModelData.h` | The engine's in-memory model: geometry, materials, images and node hierarchy. |
 | `ComputeWorldTransforms` | `Asset/ModelData.h` | Each node's transform into model space, from the hierarchy. |
-| `ImageData`, `ColorSpace`, `ImageFormat` | `Asset/Image.h` | A decoded image (RGBA8, or block-compressed from a DDS file) with its mip chain. |
+| `ImageData`, `ColorSpace`, `ImageFormat` | `Asset/Image.h` | An image (RGBA8, or block-compressed) with its mip chain. |
 | `DecodeImage`, `GenerateMipChain` | `Asset/Image.h` | PNG/JPEG/TGA decoding, DDS reading, and mip generation in the image's color space. |
 
 ## Three representations, kept apart
@@ -24,7 +24,7 @@ A model passes through three forms:
 
 The importers turn (1) into (2) and need no GPU, so they run in tests and in the command-line asset compiler. The renderer never sees glTF or FBX, and fastgltf, ufbx, stb_image and dds-ktx are linked to the engine `PRIVATE`, so no engine header exposes them.
 
-The asset database (see [AssetSystem.md](AssetSystem.md)) runs the importer once per source, when the source changes, does the expensive processing (decoding, mip generation, and later texture compression and mesh optimisation), and saves the result in a form that loads without parsing. `ModelData` is the input to that step, so the importer knows nothing about compiled assets, and the renderer nothing about glTF. ModelViewer, which shows any glTF or FBX file without a project, still imports directly when it starts.
+The asset database (see [AssetSystem.md](AssetSystem.md)) runs the importer once per source, when the source changes, does the expensive processing (decoding, mip generation, [texture compression](AssetSystem.md#texture-compression) and [mesh optimisation](AssetSystem.md#mesh-optimisation)), and saves the result in a form that loads without parsing. `ModelData` is the input to that step, so the importer knows nothing about compiled assets, and the renderer nothing about glTF. ModelViewer, which shows any glTF or FBX file without a project, still imports directly when it starts, so it shows textures uncompressed and meshes as the file orders them.
 
 ## The glTF importer
 
@@ -165,7 +165,7 @@ FBX files exported from game pipelines often use **DDS** files instead: the Dire
 
 Blocks are 4x4 texels, and D3D12 requires the full-size level of a block-compressed texture to be a whole number of blocks. Images smaller than that with no further levels (Bistro has 1x1 placeholder normal maps) are a single block either way, and are treated as 4x4. Larger images that are not whole blocks are rejected.
 
-Block-compressed images cannot be changed on the CPU without decompressing them, so they are used with the mip levels their file has (a warning reports a large image with none), and the FBX importer cannot pack separate DDS roughness and metalness images into one. Producing block-compressed textures from PNG or JPEG sources is the job of an encoder, which the asset compiler can gain later through KTX-Software.
+Block-compressed images cannot be changed on the CPU without decompressing them, so they are used with the mip levels their file has (a warning reports a large image with none), and the FBX importer cannot pack separate DDS roughness and metalness images into one. Images from PNG, JPEG and TGA files are compressed by the asset compiler, after the importer (see [Texture compression](AssetSystem.md#texture-compression)).
 
 Images are independent of each other, and decoding plus mip generation dominates import time, so images are processed in parallel with `std::for_each(std::execution::par, ...)`. Image sizes vary a lot within a model, which dynamic scheduling handles well. An exception escaping a parallel algorithm terminates the program, so each image catches its own errors, and the first is rethrown once all are done. Warnings are kept per image too, and logged after the loop in the images' order, from the importing thread, so that they come out in the same order every time and the asset database can hold them back with the rest of the import's messages (see [AssetSystem.md](AssetSystem.md#compiling-in-parallel)). The asset database runs several imports at once on its job pool, so the parallel algorithm's threads run beside the pool's while a model with many images imports.
 

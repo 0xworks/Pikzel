@@ -37,11 +37,13 @@ target_sources(
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
       Asset/MaterialFileTests.cpp
+      Asset/MeshOptimizationTests.cpp
       Asset/ModelSplitterTests.cpp
       Asset/PrimitiveMeshesTests.cpp
       Asset/ProjectSettingsTests.cpp
       Asset/RagdollFileTests.cpp
       Asset/RagdollFittingTests.cpp
+      Asset/TextureCompressionTests.cpp
       Audio/AudioImportTests.cpp
       Audio/MixerTests.cpp
       Audio/SpatialisationTests.cpp
@@ -146,7 +148,8 @@ target_sources(
 target_include_directories(PikzelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/examples/NodeGraph")
 
 # The graph migration tests write migrations, which work on saved JSON (see GraphMigration.h).
-target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
+# bc7decomp and meshoptimizer are for checking compiled textures and meshes.
+target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain nlohmann_json::nlohmann_json bc7enc::bc7decomp meshoptimizer::meshoptimizer)
 
 # The generated C# component wrappers are checked against a fresh generation (see
 # ScriptComponentTests.cpp), so the test reads the checked-in file from the source tree.

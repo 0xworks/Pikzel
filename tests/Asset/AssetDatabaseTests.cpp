@@ -494,12 +494,13 @@ TEST_CASE("HDR panoramas compile into environment assets", "[asset][database]") 
 }
 
 
-// A 2x2 uncompressed TGA, 32 bits a texel, top row first, every texel mid grey and opaque.
+// A square uncompressed TGA, 32 bits a texel, top row first, every texel opaque with red and green
+// 128 and the given blue: mid grey, or with blue 255 a flat normal map.
 void
-WriteTga(const std::filesystem::path& path) {
-   std::string file = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 0x28};
-   for (int texel = 0; texel < 4; ++texel) {
-      file += {static_cast<char>(128), static_cast<char>(128), static_cast<char>(128), static_cast<char>(255)};
+WriteTga(const std::filesystem::path& path, const char size = 2, const uint8_t blue = 128) {
+   std::string file = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, size, 0, size, 0, 32, 0x28};
+   for (int texel = 0; texel < size * size; ++texel) {
+      file += {static_cast<char>(blue), static_cast<char>(128), static_cast<char>(128), static_cast<char>(255)};
    }
    WriteText(path, file);
 }
@@ -575,6 +576,61 @@ TEST_CASE("Image files compile into textures with the settings in their .meta", 
    REQUIRE(reopenedNormal != nullptr);
    CHECK(reopenedNormal->textureSettings == pk::TextureImportSettings{.colorSpace = pk::ColorSpace::Srgb, .isMipmapped = false});
    CHECK(reopenedNormal->state == pk::AssetSourceState::Compiled);
+}
+
+
+TEST_CASE("Textures are compressed as their name, contents and settings say", "[asset][database][texture]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
+   const TestProject project("DatabaseTextureCompression");
+   const std::filesystem::path textures = project.directory.GetPath() / "Assets" / "Textures";
+   WriteTga(textures / "Brick.tga", 8);
+   WriteTga(textures / "Brick_Normal.tga", 8, 255);
+   WriteTga(textures / "Packed_Normal.tga", 8, 0); // named as a normal map, but with no z in blue
+   WriteTga(textures / "Small.tga", 2);
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+
+   const auto findId = [&](const std::string_view fileName) {
+      const auto found = std::ranges::find(database.GetSources(), std::filesystem::path(fileName), [](const pk::AssetSource& source) {
+         return source.path.filename();
+      });
+      REQUIRE(found != database.GetSources().end());
+      return found->id;
+   };
+   const auto getFormat = [&](const std::string_view fileName) {
+      return pk::ReadAssetFile<pk::TextureAsset>(database.GetCompiledDirectory(), findId(fileName)).format;
+   };
+
+   CHECK(database.CompileStale(jobs).failedCount == 0);
+   CHECK(getFormat("Brick.tga") == pk::ImageFormat::BC7);
+   CHECK(getFormat("Brick_Normal.tga") == pk::ImageFormat::BC5);
+   CHECK(getFormat("Packed_Normal.tga") == pk::ImageFormat::BC7);
+   CHECK(getFormat("Small.tga") == pk::ImageFormat::RGBA8);
+
+   // Settings overrule what Automatic chooses, and are saved.
+   database.SetImportSettings(findId("Brick.tga"), pk::TextureImportSettings{.compression = pk::TextureCompression::None});
+   database.SetImportSettings(findId("Brick_Normal.tga"), pk::TextureImportSettings{.colorSpace = pk::ColorSpace::Linear, .compression = pk::TextureCompression::Standard});
+   database.SetImportSettings(findId("Packed_Normal.tga"), pk::TextureImportSettings{.colorSpace = pk::ColorSpace::Linear, .compression = pk::TextureCompression::NormalMap});
+   CHECK(ReadText(textures / "Packed_Normal.tga.meta").find(R"("compression": "normalMap")") != std::string::npos);
+   database.Refresh();
+   CHECK(database.CompileStale(jobs).compiledCount == 3);
+   CHECK(getFormat("Brick.tga") == pk::ImageFormat::RGBA8);
+   CHECK(getFormat("Brick_Normal.tga") == pk::ImageFormat::BC7);
+   CHECK(getFormat("Packed_Normal.tga") == pk::ImageFormat::BC5);
+
+   // A .meta from before there was a setting is Automatic, and an unknown word is an error.
+   const std::string meta = ReadText(textures / "Brick.tga.meta");
+   WriteText(textures / "Brick.tga.meta", std::regex_replace(meta, std::regex(R"(,\s*"compression": "none")"), ""));
+   database.Refresh();
+   CHECK(database.FindSource(findId("Brick.tga"))->textureSettings.compression == pk::TextureCompression::Automatic);
+   CHECK(database.CompileStale(jobs).compiledCount == 1);
+   CHECK(getFormat("Brick.tga") == pk::ImageFormat::BC7);
+   WriteText(textures / "Brick.tga.meta", std::regex_replace(meta, std::regex("\"none\""), "\"zip\""));
+   database.Refresh();
+   CHECK_FALSE(std::ranges::contains(database.GetSources(), std::filesystem::path("Brick.tga"), [](const pk::AssetSource& source) {
+      return source.path.filename();
+   }));
 }
 
 

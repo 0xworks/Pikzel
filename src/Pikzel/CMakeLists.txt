@@ -71,6 +71,8 @@ target_sources(
       Asset/LightType.h
       Asset/MaterialFile.h
       Asset/MaterialFile.cpp
+      Asset/MeshOptimization.h
+      Asset/MeshOptimization.cpp
       Asset/ModelData.h
       Asset/ModelData.cpp
       Asset/ModelSplitter.h
@@ -85,6 +87,8 @@ target_sources(
       Asset/RagdollFitting.cpp
       Asset/Tangents.h
       Asset/Tangents.cpp
+      Asset/TextureCompression.h
+      Asset/TextureCompression.cpp
 
       Audio/AudioClip.h
       Audio/AudioDevice.h
@@ -400,7 +404,8 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # NRI and GLFW are PRIVATE: they are implementation details of the renderer and Window,
 # and the engine's public headers do not include them (see Renderer/Nri.h). Likewise
 # fastgltf, ufbx, stb_image, stb_truetype, dds-ktx and MikkTSpace are details of the asset importers, which produce
-# engine types, nlohmann/json is a detail of the serializers (see
+# engine types, meshoptimizer, bc7enc and stb_dxt are details of what the asset database does to
+# them, nlohmann/json is a detail of the serializers (see
 # Core/FieldSerialization.h), and Box3D is a detail of the physics subsystem (see
 # Physics/PhysicsWorld.h). nethost, which finds the .NET runtime, is a detail of the script host
 # (see Scripting/ScriptHost.h). miniaudio is a detail of the audio device and the audio importer
@@ -419,6 +424,8 @@ target_link_libraries(
       stb::stb
       ddsktx::ddsktx
       mikktspace::mikktspace
+      meshoptimizer::meshoptimizer
+      bc7enc::bc7enc
       nlohmann_json::nlohmann_json
       box3d::box3d
       Dotnet::nethost
