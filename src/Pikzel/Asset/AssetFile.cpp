@@ -265,7 +265,7 @@ ReadHeader(BinaryReader& reader, const AssetType expectedType, const AssetId exp
    if (version != s_AssetFileVersion) {
       throw std::runtime_error(std::format("The file is compiled asset format version {}, but this engine reads version {}", version, s_AssetFileVersion));
    }
-   const AssetType type = ReadEnum(reader, AssetType::Font, "The asset type");
+   const AssetType type = ReadEnum(reader, AssetType::CollisionMesh, "The asset type");
    if (type != expectedType) {
       throw std::runtime_error(std::format("The file holds a {}, not a {}", GetAssetTypeName(type), GetAssetTypeName(expectedType)));
    }
@@ -1379,6 +1379,29 @@ ReadData(BinaryReader& reader, FontAsset& asset) {
 }
 
 
+// The hull and triangles are Box3D's own blocks, written as they are (see CollisionMesh), so loading
+// is two copies.
+void
+WriteData(BinaryWriter& writer, const CollisionMeshAsset& asset) {
+   writer.WriteString(asset.name);
+   writer.Write(asset.mesh.boundsMin);
+   writer.Write(asset.mesh.boundsMax);
+   writer.WriteVector(asset.mesh.hull);
+   writer.WriteVector(asset.mesh.triangles);
+}
+
+
+void
+ReadData(BinaryReader& reader, CollisionMeshAsset& asset) {
+   asset.name = reader.ReadString();
+   asset.mesh.boundsMin = reader.Read<std::array<float, 3>>();
+   asset.mesh.boundsMax = reader.Read<std::array<float, 3>>();
+   asset.mesh.hull = reader.ReadVector<std::byte>();
+   asset.mesh.triangles = reader.ReadVector<std::byte>();
+   CheckCollisionMesh(asset.mesh);
+}
+
+
 template<typename T>
 std::vector<std::byte>
 Serialize(const AssetId id, const T& asset) {
@@ -1494,6 +1517,12 @@ SerializeAsset(const AssetId id, const FontAsset& asset) {
 }
 
 
+std::vector<std::byte>
+SerializeAsset(const AssetId id, const CollisionMeshAsset& asset) {
+   return Serialize(id, asset);
+}
+
+
 template<typename T>
 T
 DeserializeAsset(const std::span<const std::byte> data, const AssetId id) {
@@ -1584,6 +1613,7 @@ template SceneAsset DeserializeAsset<SceneAsset>(std::span<const std::byte>, Ass
 template PrefabAsset DeserializeAsset<PrefabAsset>(std::span<const std::byte>, AssetId);
 template AudioClipAsset DeserializeAsset<AudioClipAsset>(std::span<const std::byte>, AssetId);
 template FontAsset DeserializeAsset<FontAsset>(std::span<const std::byte>, AssetId);
+template CollisionMeshAsset DeserializeAsset<CollisionMeshAsset>(std::span<const std::byte>, AssetId);
 
 template void WriteAssetFile<TextureAsset>(const std::filesystem::path&, AssetId, const TextureAsset&);
 template void WriteAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId, const MaterialAsset&);
@@ -1599,6 +1629,7 @@ template void WriteAssetFile<SceneAsset>(const std::filesystem::path&, AssetId, 
 template void WriteAssetFile<PrefabAsset>(const std::filesystem::path&, AssetId, const PrefabAsset&);
 template void WriteAssetFile<AudioClipAsset>(const std::filesystem::path&, AssetId, const AudioClipAsset&);
 template void WriteAssetFile<FontAsset>(const std::filesystem::path&, AssetId, const FontAsset&);
+template void WriteAssetFile<CollisionMeshAsset>(const std::filesystem::path&, AssetId, const CollisionMeshAsset&);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const std::filesystem::path&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const std::filesystem::path&, AssetId);
@@ -1614,6 +1645,7 @@ template SceneAsset ReadAssetFile<SceneAsset>(const std::filesystem::path&, Asse
 template PrefabAsset ReadAssetFile<PrefabAsset>(const std::filesystem::path&, AssetId);
 template AudioClipAsset ReadAssetFile<AudioClipAsset>(const std::filesystem::path&, AssetId);
 template FontAsset ReadAssetFile<FontAsset>(const std::filesystem::path&, AssetId);
+template CollisionMeshAsset ReadAssetFile<CollisionMeshAsset>(const std::filesystem::path&, AssetId);
 
 template TextureAsset ReadAssetFile<TextureAsset>(const PackFile&, AssetId);
 template MaterialAsset ReadAssetFile<MaterialAsset>(const PackFile&, AssetId);
@@ -1629,5 +1661,6 @@ template SceneAsset ReadAssetFile<SceneAsset>(const PackFile&, AssetId);
 template PrefabAsset ReadAssetFile<PrefabAsset>(const PackFile&, AssetId);
 template AudioClipAsset ReadAssetFile<AudioClipAsset>(const PackFile&, AssetId);
 template FontAsset ReadAssetFile<FontAsset>(const PackFile&, AssetId);
+template CollisionMeshAsset ReadAssetFile<CollisionMeshAsset>(const PackFile&, AssetId);
 
 }

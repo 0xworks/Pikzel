@@ -58,6 +58,8 @@ target_sources(
       Asset/AssetTypes.cpp
       Asset/AudioImport.h
       Asset/AudioImport.cpp
+      Asset/CollisionCooking.h
+      Asset/CollisionCooking.cpp
       Asset/FontImport.h
       Asset/FontImport.cpp
       Asset/BoneMaskFile.h
@@ -186,6 +188,8 @@ target_sources(
       Physics/CollisionFilters.h
       Physics/CollisionLayers.h
       Physics/CollisionLayers.cpp
+      Physics/CollisionMesh.h
+      Physics/CollisionMesh.cpp
       Physics/KinematicCharacterMover.h
       Physics/KinematicCharacterMover.cpp
       Physics/CharacterGround.h
@@ -296,6 +300,8 @@ target_sources(
       Scene/EntitySnapshot.h
       Scene/EntitySnapshot.cpp
       Scene/GameplaySystem.h
+      Scene/CollisionMeshSystem.h
+      Scene/CollisionMeshSystem.cpp
       Scene/MeshBounds.h
       Scene/MeshBounds.cpp
       Scene/ModelInstantiation.h

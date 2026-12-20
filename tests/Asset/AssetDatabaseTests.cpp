@@ -173,15 +173,17 @@ TEST_CASE("Sources get .meta files and compile into assets", "[asset][database]"
    CHECK(result.failedCount == 0);
    CHECK(source.state == pk::AssetSourceState::Compiled);
 
-   // A model, a mesh and a material; no textures.
-   REQUIRE(source.assets.size() == 3);
+   // A model, a mesh, a material and two collision meshes, the model's and the mesh's; no textures.
+   REQUIRE(source.assets.size() == 5);
    CHECK(source.assets[0].id == source.id);
    CHECK(source.assets[0].type == pk::AssetType::Model);
    CHECK(source.assets[0].name == "Triangle");
    CHECK(source.assets[1].type == pk::AssetType::Mesh);
    CHECK(source.assets[1].name == "Tri");
    CHECK(source.assets[2].type == pk::AssetType::Material);
-   CHECK(result.changedAssets.size() == 3);
+   CHECK(source.assets[3].type == pk::AssetType::CollisionMesh);
+   CHECK(source.assets[4].type == pk::AssetType::CollisionMesh);
+   CHECK(result.changedAssets.size() == 5);
    for (const pk::AssetInfo& asset : source.assets) {
       CHECK(std::filesystem::exists(pk::GetCompiledAssetPath(database.GetCompiledDirectory(), asset.id)));
       CHECK(database.FindAsset(asset.id) != nullptr);

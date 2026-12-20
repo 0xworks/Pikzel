@@ -33,6 +33,7 @@ target_sources(
       Asset/AssetFileTests.cpp
       Asset/AssetManagerTests.cpp
       Asset/BoneMaskFileTests.cpp
+      Asset/CollisionCookingTests.cpp
       Asset/FbxImporterTests.cpp
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
@@ -80,6 +81,7 @@ target_sources(
       Physics/DynamicCharacterTests.cpp
       Physics/CharacterMovementComparisonTests.cpp
       Physics/CollisionLayerTests.cpp
+      Physics/CollisionMeshTests.cpp
       Physics/FitColliderTests.cpp
       Physics/JointTests.cpp
       Physics/PhysicsTestUtils.h

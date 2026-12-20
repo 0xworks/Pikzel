@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Core/Id.h"
 #include "Pikzel/Physics/CollisionLayers.h"
 
@@ -73,12 +74,21 @@ enum class ColliderShape {
    // A wedge in the box HalfExtents describes: full height along its back (local -Z), sloping
    // down to the bottom at its front (+Z). A convex hull of six corners.
    Ramp,
+   // The convex hull of the model Mesh was cooked from: the shape it would have shrink-wrapped, with
+   // hollows and holes filled in. Right for most props that move: a rock, a barrel, a chair if
+   // nothing needs to go under it. At most CollisionHullMaxVertices corners.
+   ConvexHull,
+   // The triangles of the model Mesh was cooked from, exactly, for scenery: terrain, a building with
+   // rooms to walk into. Triangles are a surface with no inside, so they have no volume to take a
+   // mass from, and nothing pushes out something that gets behind them: only static bodies can use
+   // them. On any other body this is the same as ConvexHull, and the log says so.
+   Mesh,
 };
 
 // The collision shape of an entity, in its local space: it moves, turns and scales with the
 // entity's world transform. The shape's size is taken from the fields its kind uses (HalfExtents
 // for a box or ramp, Radius for a sphere, Radius and Height for a capsule, cylinder or cone, Radius and
-// TubeRadius for a torus); the others are kept, so that changing the kind and back does not lose
+// TubeRadius for a torus, Mesh for a convex hull or mesh); the others are kept, so that changing the kind and back does not lose
 // them.
 //
 // Scale: the entity's world scale is applied when the body is built. Boxes, ramps, cylinders and
@@ -86,7 +96,8 @@ enum class ColliderShape {
 // oval cross-section). Spheres and capsules stay round, so they take the largest axis of the
 // scale; so does a torus's tube, though its ring scales along each axis. A rotated child of a
 // non-uniformly scaled parent gets the scale along its own axes (see CombineTransforms), so its
-// box stays a box.
+// box stays a box. Convex hulls and meshes scale along each axis too, and may be mirrored; Box3D
+// does not scale them to less than a hundredth of their size.
 //
 // Mass comes from Density and the shape's volume, as in reality: a 1 m box of water (the
 // default density) weighs a tonne.
@@ -94,10 +105,15 @@ enum class ColliderShape {
 // The vectors come first so that the struct has no padding between its fields (rtm::vector4f is
 // aligned to 16 bytes).
 struct Collider {
-   // The middle of the shape, from the entity's origin, in its local space.
+   // The middle of the shape, from the entity's origin, in its local space. Not used by a convex hull
+   // or mesh, which is where the model it was cooked from has it.
    rtm::vector4f Center = rtm::vector_zero();
    // Half the box's size along each local axis, in metres.
    rtm::vector4f HalfExtents = rtm::vector_set(0.5f);
+   // The collision mesh (a CollisionMeshAsset) of a convex hull or mesh. Every model has one for each
+   // of its meshes, and one for the whole of it (see Asset/CollisionCooking.h). Without one, those
+   // shapes collide with nothing.
+   AssetId Mesh;
    ColliderShape Shape = ColliderShape::Box;
    // The radius of the sphere, capsule, cylinder or cone (at its base). For a torus, the radius
    // of its ring: from its centre to the middle of its tube.
@@ -123,6 +139,9 @@ struct Collider {
    bool IsSensor = false;
 };
 
+// Whether the collider's shape comes from its collision mesh, and it has one.
+bool UsesCollisionMesh(const Collider& collider);
+
 // Sizes and centres collider to fit around a box, keeping its Shape: the box around an entity's
 // meshes, say, so that a collider added to a model starts out around it. boundsMin and boundsMax
 // are the box's corners in the entity's local space, and scale is the entity's world scale, which
@@ -134,6 +153,7 @@ struct Collider {
 //  - A capsule, cylinder or cone stands along Y, as tall as the box, with the radius of the
 //    wider of its X and Z half extents.
 //  - A torus lies in XZ: its tube as thick as the box's height, its ring as wide as the box.
+//  - A convex hull or mesh is left as it is: its collision mesh has its size.
 //
 // The round shapes take in all of the box's width, rather than a part of it, so a model with its
 // arms out gets a wide capsule; it is a starting point to adjust. A zero scale leaves the collider

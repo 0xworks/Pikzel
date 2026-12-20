@@ -1,6 +1,7 @@
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Asset/AssetDatabase.h"
+#include "Pikzel/Asset/CollisionCooking.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Reflection.h"
@@ -39,6 +40,7 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -52,6 +54,12 @@ namespace Pikzel {
 
 namespace {
 
+rtm::vector4f
+ToVector(const std::array<float, 3>& value) {
+   return rtm::vector_load3(value.data());
+}
+
+
 // Whether a field is a reading of runtime state, such as a joint's current length or a foot's
 // ground contact, that is hidden while the scene is edited rather than played. Such a field is
 // neither saved nor edited, so outside play it only ever shows its default, which tells nothing.
@@ -61,13 +69,67 @@ IsHiddenReading(const FieldDescription& field, const EditorContext& context) {
 }
 
 
+// The collision mesh made from what the selected entity draws: its own mesh's or, if the entities
+// below it draw a whole model, the model's. Null if there is none, as for a built-in primitive, a
+// skinned mesh, or the meshes of several models. meshBounds is the box around what it draws.
+AssetId
+FindCollisionMesh(const EditorContext& context, const BoundingBox& meshBounds) {
+   const Scene& scene = context.scene;
+   const AssetDatabase& assets = context.assetDatabase;
+   if (const MeshInstance* instance = scene.TryGet<MeshInstance>(context.selection)) {
+      const AssetId id = GetCollisionMeshId(instance->Mesh);
+      return assets.FindAsset(id) != nullptr ? id : AssetId{};
+   }
+
+   AssetId model;
+   bool isOneModel = true;
+   const auto visit = [&](this const auto& self, const Entity entity) -> void {
+      if (const MeshInstance* instance = scene.TryGet<MeshInstance>(entity)) {
+         const AssetInfo* mesh = assets.FindAsset(instance->Mesh);
+         const AssetId source = mesh != nullptr ? mesh->sourceId : AssetId{};
+         isOneModel = isOneModel && !source.IsNull() && (model.IsNull() || model == source);
+         model = source;
+      }
+      scene.ForEachChild(entity, self);
+   };
+   visit(context.selection);
+   const AssetId id = GetCollisionMeshId(model);
+   if (!isOneModel || model.IsNull() || assets.FindAsset(id) == nullptr) {
+      return {};
+   }
+
+   // The whole model's collision mesh is in the model's space, so it fits only the entity the model
+   // was placed as, with its parts where they were: not a part of it, nor a model that has been
+   // rearranged. Comparing the boxes around the two tells.
+   try {
+      const AssetHandle<CollisionMeshAsset> handle = context.assetManager.Load<CollisionMeshAsset>(id);
+      const CollisionMesh& mesh = handle.Wait().mesh;
+      const float tolerance = 0.02f * rtm::vector_distance3(meshBounds.min, meshBounds.max);
+      const bool isFitting = rtm::vector_distance3(meshBounds.min, ToVector(mesh.boundsMin)) <= tolerance && rtm::vector_distance3(meshBounds.max, ToVector(mesh.boundsMax)) <= tolerance;
+      return isFitting ? id : AssetId{};
+   } catch (const std::exception&) {
+      // Logged by the manager.
+      return {};
+   }
+}
+
+
 // Fits collider around the meshes of the selected entity and its descendants, in their bind pose
-// (see ComputeMeshBounds and FitCollider). Returns whether there were any to fit it to.
+// (see ComputeMeshBounds and FitCollider), or, for a convex hull or mesh, gives it the collision mesh
+// made from them. Returns whether there were any to fit it to.
 bool
 FitColliderToMeshes(const EditorContext& context, Collider& collider) {
    const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection, context.assetManager);
    if (!bounds) {
       return false;
+   }
+   if (collider.Shape == ColliderShape::ConvexHull || collider.Shape == ColliderShape::Mesh) {
+      const AssetId mesh = FindCollisionMesh(context, *bounds);
+      if (mesh.IsNull()) {
+         return false;
+      }
+      collider.Mesh = mesh;
+      return true;
    }
    FitCollider(collider, bounds->min, bounds->max, context.scene.ComputeWorldTransform(context.selection).Scale);
    return true;
@@ -79,12 +141,6 @@ ToArray(const rtm::vector4f& vector) {
    std::array<float, 3> result = {};
    rtm::vector_store3(vector, result.data());
    return result;
-}
-
-
-rtm::vector4f
-ToVector(const std::array<float, 3>& value) {
-   return rtm::vector_load3(value.data());
 }
 
 
@@ -1145,7 +1201,16 @@ PropertiesPanel::DrawCollider(const ComponentDescription& description, Collider&
    if (ImGui::Button("Fit to Meshes", {ImGui::GetContentRegionAvail().x, 0.0f}) && FitColliderToMeshes(context, collider)) {
       result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
    }
-   ImGui::SetItemTooltip("Sizes and centres the shape around the meshes of this entity and the entities below it, in their bind pose.");
+   ImGui::SetItemTooltip("Sizes and centres the shape around the meshes of this entity and the entities below it, in their bind pose. For a convex hull or mesh, chooses the collision mesh made from them.");
+   if (collider.Shape == ColliderShape::ConvexHull || collider.Shape == ColliderShape::Mesh) {
+      const RigidBody* body = context.scene.TryGet<RigidBody>(context.selection);
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      if (collider.Mesh.IsNull()) {
+         ImGui::TextWrapped("Nothing collides with this until it has a collision mesh. Every imported model has one for each of its meshes that is not skinned, and one for the whole model.");
+      } else if (collider.Shape == ColliderShape::Mesh && body != nullptr && body->Type != BodyType::Static) {
+         ImGui::TextWrapped("Only static bodies can collide as a mesh. This one moves, so its convex hull is used instead.");
+      }
+   }
    return result;
 }
 

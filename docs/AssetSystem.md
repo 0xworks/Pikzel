@@ -8,7 +8,7 @@ This document describes how a project's source files become assets that the engi
 |---|---|---|
 | `Guid`, `GenerateGuid`, `DeriveGuid` | `Core/Guid.h` | A 128-bit globally unique id, random or derived from another and a name. |
 | `AssetId` | `Asset/AssetId.h` | An asset's identity: an alias of `Guid`. |
-| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `ClipAsset`, `RagdollAsset`, `SceneAsset`, `PrefabAsset`, `AudioClipAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
+| `TextureAsset`, `MaterialAsset`, `MeshAsset`, `ModelAsset`, `EnvironmentAsset`, `SkeletonAsset`, `ClipAsset`, `RagdollAsset`, `SceneAsset`, `PrefabAsset`, `AudioClipAsset`, `CollisionMeshAsset`, `AssetType` | `Asset/AssetTypes.h` | What each kind of asset holds once loaded. |
 | `SplitModel`, `ModelImportSettings` | `Asset/ModelSplitter.h` | Turns an imported `ModelData` into one model asset plus a mesh, material, texture, skeleton and clip asset per part. |
 | `WriteMaterialSource`, `ParseMaterialSource`, `CreateNewMaterial` | `Asset/MaterialFile.h` | Material files (`.pkmat`): materials authored in the editor rather than imported with a model. |
 | `WriteRagdollSource`, `ParseRagdollSource` | `Asset/RagdollFile.h` | Ragdoll files (`.pkragdoll`): a skeleton's ragdoll, its bodies, shapes, joint limits, relaxed pose and soft limits (see `Physics/RagdollDefinition.h`). |
@@ -97,7 +97,7 @@ The cost is that the `.meta` must move with its source. One left behind is repor
 
 ### Sub-asset ids are derived
 
-One glTF file becomes many assets: one **model** (its node hierarchy), a **mesh**, **material** and **texture** asset for each of its meshes, materials and images, a **skeleton** for each connected set of joints, and a **clip** for each animation of each skeleton (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
+One glTF file becomes many assets: one **model** (its node hierarchy), a **mesh**, **material** and **texture** asset for each of its meshes, materials and images, a **skeleton** for each connected set of joints, a **clip** for each animation of each skeleton, and a **collision mesh** for each mesh that is not skinned and one for the whole model (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
 
 ```
 DeriveGuid(sourceId, "Mesh/Body")
@@ -125,7 +125,7 @@ const Pikzel::CompileResult result = database.CompileStale(jobs);
 
 Compiling a source runs its importer, chosen by the file's extension and named in its `.meta` (`"importer"`), so that a `.meta` copied beside the wrong kind of file is reported rather than misread:
 
-- **gltf** (`.gltf`, `.glb`) runs `ImportGltf` with the source's settings and splits the result into assets (`SplitModel`, which also applies the import scale and drops lights if asked to).
+- **gltf** (`.gltf`, `.glb`) runs `ImportGltf` with the source's settings and splits the result into assets (`SplitModel`, which also applies the import scale and drops lights if asked to), then cooks their collision meshes (`CookModelCollision`; see [Physics.md](Physics.md#collision-meshes)).
 - **fbx** (`.fbx`) runs `ImportFbx` and splits the result in the same way, with the same settings. FBX files are converted to metres on import, so the import scale is only needed for a file whose declared unit is wrong.
 - **texture** (`.png`, `.jpg`, `.jpeg`, `.tga`, `.dds`) decodes an image into one `TextureAsset`, whose id is the source's own, in the color space its settings give, and makes its mip levels unless told not to (see [Textures](#textures)).
 - **hdr** (`.hdr`) decodes a Radiance HDR panorama into one `EnvironmentAsset`, whose id is the source's own. Panoramas wider than 2048 texels are scaled down (`ShrinkHdrImage`): the renderer resamples them into a cube of 512² per face, about 2048 texels around the horizon, so anything finer is never seen, and an 8192-wide panorama would otherwise compile to half a gigabyte. It has no import settings, so its `.meta` holds only its id. Preparing the panorama for image-based lighting needs the GPU, which the asset compiler must not, so that stays at load time (see [Lighting.md](Lighting.md#precomputation)).
@@ -138,7 +138,7 @@ Compiling a source runs its importer, chosen by the file's extension and named i
 
 Each asset's file is written into `Library/Assets`, followed by an import record. Files are written through `Filesystem::WriteFile`, which replaces a file in one step, so a crash mid-compile never leaves a half-written asset behind.
 
-Compiling does all the expensive work once: parsing glTF, decoding PNG and JPEG, generating mip chains, compressing textures and reordering meshes for the GPU. Loading a compiled asset is reading a file and copying its contents into place.
+Compiling does all the expensive work once: parsing glTF, decoding PNG and JPEG, generating mip chains, compressing textures, reordering meshes for the GPU and cooking collision meshes. Loading a compiled asset is reading a file and copying its contents into place.
 
 ### Texture compression
 
@@ -404,6 +404,7 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 - `tests/Core/GuidTests.cpp`: formatting and parsing, and that derived ids are stable (a fixed source and key must always give the same id, since changing the derivation would break every saved reference).
 - `AssetFileTests.cpp`: every asset type survives writing and reading, a texture's description is read without its texels, and truncated files, wrong magic, wrong type, wrong id, out-of-range indices and trailing bytes are all rejected, and a compiled prefab cannot be read as a scene.
 - `ModelSplitterTests.cpp`: references by index become references by id, keys for unnamed and duplicate names, the import scale and light settings, skins becoming skeletons, parents first, joined across nodes that are not joints, and animations becoming clips: frame counts from the sample rate, constant tracks collapsed, the import scale on a root joint, channels on other nodes skipped, root motion extracted from the joint named, overridden or discarded per clip, and events added and kept inside their clip.
+- `CollisionCookingTests.cpp`: a model gets a collision mesh for each mesh and one for the whole of it, with mirrored nodes still facing outwards and skinned meshes left out, they are read back as cooked, and a world loads them before its first physics step.
 - `AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation, and holding the end keys beyond them.
 - `AssetManagerTests.cpp`: concurrent requests share one load, the last handle frees the asset, failures are reported, invalidation reloads.
 - `TextureCompressionTests.cpp`: BC7 and BC5 blocks decoded again and compared with the original, every mip level compressed down to those smaller than a block, which images can be compressed, and normal maps told from other data.

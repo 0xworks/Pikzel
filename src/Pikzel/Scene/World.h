@@ -6,6 +6,7 @@
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/AudioSystem.h"
 #include "Pikzel/Scene/CameraSystem.h"
+#include "Pikzel/Scene/CollisionMeshSystem.h"
 #include "Pikzel/Scene/FootPlacementSystem.h"
 #include "Pikzel/Scene/GameplaySystem.h"
 #include "Pikzel/Scene/JiggleSystem.h"
@@ -49,7 +50,8 @@ class JobPool;
 // 6a. Ragdolls, before physics. Ragdolls are switched on and off, built at the animated pose,
 //     given the animated pose to follow while animated, and given their relaxed springs and soft
 //     limits while simulated (see RagdollSystem::UpdateBeforePhysics).
-//  6. Physics. The physics world catches up with the scene, characters with a CharacterController
+//  6. Physics. The physics world is given the collision meshes colliders use (see
+//     CollisionMeshSystem), and catches up with the scene, characters with a CharacterController
 //     are moved as far as the world lets them towards where steps 3 and 5 put them, and the
 //     simulation advances, moving dynamic bodies and ragdolls (see Physics/PhysicsWorld.h). After
 //     root motion, so that physics has the final say on where characters go; before late
@@ -300,6 +302,7 @@ public:
    const CameraSystem& GetCameras() const;
    RagdollSystem& GetRagdolls();
    const RagdollSystem& GetRagdolls() const;
+   CollisionMeshSystem& GetCollisionMeshes();
    FootPlacementSystem& GetFootPlacement();
    const FootPlacementSystem& GetFootPlacement() const;
    JiggleSystem& GetJiggle();
@@ -326,6 +329,7 @@ private:
    Scene m_Scene;
    AnimationSystem m_Animation;
    RagdollSystem m_Ragdolls;
+   CollisionMeshSystem m_CollisionMeshes;
    FootPlacementSystem m_FootPlacement;
    JiggleSystem m_Jiggle;
    CameraSystem m_Cameras;

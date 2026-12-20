@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Physics/CollisionLayers.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Physics/PhysicsEvents.h"
@@ -20,6 +21,7 @@ namespace Pikzel {
 
 class JobPool;
 class Scene;
+struct CollisionMesh;
 
 // What a query hit: the entity whose collider it hit, where, and how far along the query that
 // was.
@@ -316,6 +318,14 @@ public:
    // rebuilt by the next Update.
    void SetCollisionLayers(CollisionLayers layers);
    const CollisionLayers& GetCollisionLayers() const;
+
+   // Gives the world the collision mesh that Colliders naming id use (see Collider::Mesh). The world
+   // does not load assets: the CollisionMeshSystem (Scene) does, and calls this before each Update.
+   // Giving it the same one again does nothing; a different one rebuilds the bodies that use it
+   // at the next Update. Null for one that could not be loaded. The world, and every body made from
+   // the mesh, share ownership of it: Box3D copies a hull, but refers to a mesh's triangles where
+   // they are. Forgotten by Clear.
+   void SetCollisionMesh(AssetId id, std::shared_ptr<const CollisionMesh> mesh);
 
    // What happened in the last Update (see "Events" above). Valid until the next Update or Clear.
    const PhysicsEvents& GetEvents() const;

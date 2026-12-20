@@ -143,7 +143,7 @@ AddViewportDebugLines(const ViewportPanel& viewport, World& world, const ScriptS
       AddJiggleLines(world.GetScene(), world.GetJiggle(), lines);
    }
    if (viewport.IsPhysicsViewEnabled()) {
-      AddPhysicsLines(world.GetScene(), world.GetPhysics(), lines);
+      AddPhysicsLines(world.GetScene(), world.GetPhysics(), world.GetCollisionMeshes(), lines);
       AddRagdollLines(world.GetScene(), world.GetRagdolls(), lines);
    }
    if (viewport.IsScriptViewEnabled() && scripts != nullptr) {

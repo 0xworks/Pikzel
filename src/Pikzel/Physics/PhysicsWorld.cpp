@@ -6,6 +6,7 @@
 #include "Pikzel/Physics/Box3DConversions.h"
 #include "Pikzel/Physics/Box3DJoints.h"
 #include "Pikzel/Physics/CollisionFilters.h"
+#include "Pikzel/Physics/CollisionMesh.h"
 #include "Pikzel/Physics/KinematicCharacterMover.h"
 #include "Pikzel/Physics/DynamicCharacterMover.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
@@ -53,6 +54,9 @@ struct BodySettings {
    // The collider's layer as Box3D's filter bits, which also change when the project's collision
    // layers do (see SetCollisionLayers).
    b3Filter filter = b3DefaultFilter();
+   // The collider's collision mesh, if it uses one. Held here as Box3D does not copy a mesh's
+   // triangles, so they must outlive the body's shape.
+   std::shared_ptr<const CollisionMesh> mesh;
 };
 
 
@@ -64,7 +68,7 @@ AreEqual(const rtm::vector4f a, const rtm::vector4f b) {
 
 bool
 AreEqual(const Collider& a, const Collider& b) {
-   return a.Shape == b.Shape && AreEqual(a.Center, b.Center) && AreEqual(a.HalfExtents, b.HalfExtents) && a.Radius == b.Radius && a.Height == b.Height && a.TubeRadius == b.TubeRadius && a.Density == b.Density && a.Friction == b.Friction && a.Restitution == b.Restitution && a.Layer == b.Layer && a.IsSensor == b.IsSensor;
+   return a.Shape == b.Shape && a.Mesh == b.Mesh && AreEqual(a.Center, b.Center) && AreEqual(a.HalfExtents, b.HalfExtents) && a.Radius == b.Radius && a.Height == b.Height && a.TubeRadius == b.TubeRadius && a.Density == b.Density && a.Friction == b.Friction && a.Restitution == b.Restitution && a.Layer == b.Layer && a.IsSensor == b.IsSensor;
 }
 
 
@@ -82,7 +86,7 @@ AreEqual(const RigidBody& a, const RigidBody& b) {
 
 bool
 AreEqual(const BodySettings& a, const BodySettings& b) {
-   if (!AreEqual(a.collider, b.collider) || !AreEqual(a.scale, b.scale) || !AreEqual(a.filter, b.filter) || a.body.has_value() != b.body.has_value()) {
+   if (!AreEqual(a.collider, b.collider) || !AreEqual(a.scale, b.scale) || !AreEqual(a.filter, b.filter) || a.mesh != b.mesh || a.body.has_value() != b.body.has_value()) {
       return false;
    }
    return !a.body || AreEqual(*a.body, *b.body);
@@ -191,10 +195,41 @@ MakeShapeDef(void* userData, const b3Filter& filter, const bool isSensor, const 
 }
 
 
+// Adds the shape of a ConvexHull or Mesh collider to body, from its collision mesh.
+void
+CreateCollisionMeshShape(const b3BodyId body, const BodySettings& settings, const b3ShapeDef& shapeDef) {
+   const Collider& collider = settings.collider;
+   if (!settings.mesh) {
+      PKZL_CORE_LOG_WARN("A {} collider has no collision mesh, so nothing collides with it", collider.Shape == ColliderShape::Mesh ? "mesh" : "convex hull");
+      return;
+   }
+   // Box3D mirrors the shape for a negative scale, and cannot use one near zero.
+   const b3Vec3 scale = b3SafeScale(ToB3Vector(settings.scale));
+   if (collider.Shape == ColliderShape::Mesh && GetSettingsBodyType(settings) == BodyType::Static) {
+      if (settings.mesh->triangles.empty()) {
+         PKZL_CORE_LOG_WARN("Collision mesh {} has no triangles big enough to collide with", collider.Mesh);
+         return;
+      }
+      b3CreateMeshShape(body, &shapeDef, reinterpret_cast<const b3MeshData*>(settings.mesh->triangles.data()), scale);
+      return;
+   }
+   if (collider.Shape == ColliderShape::Mesh) {
+      PKZL_CORE_LOG_WARN("Collision mesh {} is on a body that moves, where triangles cannot be used, so its convex hull is used instead", collider.Mesh);
+   }
+   if (settings.mesh->hull.empty()) {
+      PKZL_CORE_LOG_WARN("Collision mesh {} is flat, so it has no convex hull to collide with", collider.Mesh);
+      return;
+   }
+   b3CreateTransformedHullShape(body, &shapeDef, reinterpret_cast<const b3HullData*>(settings.mesh->hull.data()), b3Transform_identity, scale);
+}
+
+
 // Adds the collider's shape to body, sized by the entity's world scale (see Collider), starting
 // from shapeDef (see MakeShapeDef).
 void
-CreateShape(const b3BodyId body, const Collider& collider, const rtm::vector4f scale, b3ShapeDef shapeDef) {
+CreateShape(const b3BodyId body, const BodySettings& settings, b3ShapeDef shapeDef) {
+   const Collider& collider = settings.collider;
+   const rtm::vector4f scale = settings.scale;
    shapeDef.density = collider.Density;
    shapeDef.baseMaterial.friction = collider.Friction;
    shapeDef.baseMaterial.restitution = collider.Restitution;
@@ -267,6 +302,10 @@ CreateShape(const b3BodyId body, const Collider& collider, const rtm::vector4f s
          }
          break;
       }
+      case ColliderShape::ConvexHull:
+      case ColliderShape::Mesh:
+         CreateCollisionMeshShape(body, settings, shapeDef);
+         break;
    }
 }
 
@@ -680,6 +719,8 @@ struct PhysicsWorld::Impl {
    b3BodyId groundId = b3_nullBodyId;
    // Settings, not runtime state: kept when the simulation is thrown away.
    CollisionLayers layers = CollisionLayers::MakeDefault();
+   // See PhysicsWorld::SetCollisionMesh.
+   std::unordered_map<AssetId, std::shared_ptr<const CollisionMesh>> collisionMeshes;
    std::unordered_map<Entity, PhysicsBody> bodies;
    std::unordered_map<Entity, KinematicCharacter> characters;
    // Node based, as bodies is: each shape's user data points at its character's PhysicsBody.
@@ -757,6 +798,7 @@ struct PhysicsWorld::Impl {
       worldId = b3_nullWorldId;
       groundId = b3_nullBodyId;
       bodies.clear();
+      collisionMeshes.clear();
       joints.clear();
       characters.clear();
       dynamicCharacters.clear();
@@ -817,7 +859,7 @@ struct PhysicsWorld::Impl {
       bodyDef.userData = &body;
       body.id = b3CreateBody(worldId, &bodyDef);
       const Collider& collider = body.settings.collider;
-      CreateShape(body.id, collider, body.settings.scale, MakeShapeDef(&body, body.settings.filter, collider.IsSensor, body.type == BodyType::Static));
+      CreateShape(body.id, body.settings, MakeShapeDef(&body, body.settings.filter, collider.IsSensor, body.type == BodyType::Static));
       RegisterShapes(body.id, body.entity);
       body.currentPose = b3Body_GetTransform(body.id);
       body.previousPose = body.currentPose;
@@ -840,6 +882,11 @@ struct PhysicsWorld::Impl {
          const Transform world = scene.ComputeWorldTransform(entity);
          const RigidBody* rigidBody = scene.TryGet<RigidBody>(entity);
          BodySettings settings{.scale = world.Scale, .collider = collider, .body = rigidBody ? std::optional(*rigidBody) : std::nullopt, .filter = MakeShapeFilter(layers, collider.Layer, collider.IsSensor)};
+         if (UsesCollisionMesh(collider)) {
+            if (const auto mesh = collisionMeshes.find(collider.Mesh); mesh != collisionMeshes.end()) {
+               settings.mesh = mesh->second;
+            }
+         }
 
          auto [found, isNew] = bodies.try_emplace(entity);
          PhysicsBody& body = found->second;
@@ -1784,6 +1831,12 @@ PhysicsWorld::Update(Scene& scene, const float deltaTime) {
 void
 PhysicsWorld::Clear() {
    m_Impl->Destroy();
+}
+
+
+void
+PhysicsWorld::SetCollisionMesh(const AssetId id, std::shared_ptr<const CollisionMesh> mesh) {
+   m_Impl->collisionMeshes.insert_or_assign(id, std::move(mesh));
 }
 
 

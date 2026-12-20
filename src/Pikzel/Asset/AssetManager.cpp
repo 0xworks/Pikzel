@@ -47,6 +47,7 @@ template struct Slot<SceneAsset>;
 template struct Slot<PrefabAsset>;
 template struct Slot<AudioClipAsset>;
 template struct Slot<FontAsset>;
+template struct Slot<CollisionMeshAsset>;
 
 }
 

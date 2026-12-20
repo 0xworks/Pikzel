@@ -33,6 +33,8 @@ GetAssetTypeName(const AssetType type) {
          return "audio clip";
       case AssetType::Font:
          return "font";
+      case AssetType::CollisionMesh:
+         return "collision mesh";
    }
    return "unknown asset type";
 }

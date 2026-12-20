@@ -8,6 +8,7 @@
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ModelData.h"
 #include "Pikzel/Audio/AudioClip.h"
+#include "Pikzel/Physics/CollisionMesh.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
 #include "Pikzel/UI/Font.h"
 
@@ -49,6 +50,7 @@ enum class AssetType : uint8_t {
    Prefab,
    AudioClip,
    Font,
+   CollisionMesh,
 };
 
 std::string_view GetAssetTypeName(AssetType type);
@@ -380,6 +382,15 @@ struct FontAsset {
    Font font;
 };
 
+// A collision mesh (see Physics/CollisionMesh.h) as an asset: cooked from a model's mesh, or from
+// the whole model, when the model is compiled (see CollisionCooking.h), and used by Colliders. It is
+// apart from the MeshAsset so that a game running headlessly loads no vertices to draw, and one with
+// no mesh colliders loads, and packages, no collision.
+struct CollisionMeshAsset {
+   std::string name;
+   CollisionMesh mesh;
+};
+
 // The AssetType of each asset type, for code that is written once for all of them, such as
 // AssetManager::Load<T>. Only the asset types have one, so using any other type with such
 // code fails to compile.
@@ -454,6 +465,11 @@ struct AssetTraits<AudioClipAsset> {
 template<>
 struct AssetTraits<FontAsset> {
    static constexpr AssetType Type = AssetType::Font;
+};
+
+template<>
+struct AssetTraits<CollisionMeshAsset> {
+   static constexpr AssetType Type = AssetType::CollisionMesh;
 };
 
 }

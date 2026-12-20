@@ -1494,6 +1494,7 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
    m_SceneDocument.world.GetUi().InvalidateAssets(result.changedAssets);
    m_SceneDocument.world.GetAnimation().InvalidateAssets(result.changedAssets);
    m_SceneDocument.world.GetRagdolls().InvalidateAssets(result.changedAssets);
+   m_SceneDocument.world.GetCollisionMeshes().InvalidateAssets(result.changedAssets);
    m_AssetBrowser->InvalidateAssets(result.changedAssets);
    m_ClipViewer->InvalidateAssets(result.changedAssets);
    m_MaterialEditor->InvalidateAssets(result.changedAssets);

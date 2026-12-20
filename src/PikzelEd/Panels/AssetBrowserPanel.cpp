@@ -142,6 +142,8 @@ GetAssetTypeIcon(const AssetType type) {
          return DuotoneIcons::Waveform;
       case AssetType::Font:
          return DuotoneIcons::TextAa;
+      case AssetType::CollisionMesh:
+         return DuotoneIcons::Polygon;
    }
    return DuotoneIcons::File;
 }
@@ -295,6 +297,8 @@ GetOpenHint(const AssetBrowserPanel::Item& item) {
                return "Double-click to look at it in the asset viewer.";
             case AssetType::Material:
                return "Double-click to look at it in the material editor, read only: a model's materials are compiled from the model. To edit a copy, use New Material From This on its menu.";
+            case AssetType::CollisionMesh:
+               return "Drag it onto a Collider's Collision Mesh, to collide as its convex hull or its triangles.";
             default:
                return std::nullopt;
          }

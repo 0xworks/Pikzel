@@ -12,6 +12,7 @@ namespace Pikzel {
 World::World(AssetManager& assets, JobPool& jobs, std::vector<InputAction> actions)
 : m_Animation(assets, jobs)
 , m_Ragdolls(assets)
+, m_CollisionMeshes(assets)
 , m_FootPlacement(jobs)
 , m_Jiggle(jobs)
 , m_Physics(jobs)
@@ -31,10 +32,12 @@ World::SetScene(Scene scene) {
    // loaded alongside the new scene's while it loads.
    m_Animation.ReleaseAssets();
    m_Ragdolls.ReleaseAssets();
+   m_CollisionMeshes.ReleaseAssets();
    m_Audio.ReleaseAssets();
    m_Scene = std::move(scene);
    m_Animation.LoadAssets(m_Scene);
    m_Ragdolls.LoadAssets(m_Scene);
+   m_CollisionMeshes.LoadAssets(m_Scene);
    m_Audio.LoadAssets(m_Scene);
    m_Animation.Update(m_Scene, 0.0f, false);
    m_Scene.UpdateWorldTransforms();
@@ -136,6 +139,7 @@ World::Update(InputFrame input, const float deltaTime) {
    // World.h). Ragdolls are runtime state, so previewing builds none.
    if (m_IsSimulating) {
       m_Ragdolls.UpdateBeforePhysics(m_Scene, m_Physics, m_DeltaTime);
+      m_CollisionMeshes.Update(m_Scene, m_Physics);
       m_Physics.Update(m_Scene, m_DeltaTime);
       // Sockets follow joints, and the ragdolls may have moved some since animation placed them.
       const bool isRagdollPosed = m_Ragdolls.UpdateAfterPhysics(m_Scene, m_Physics, m_DeltaTime);
@@ -385,6 +389,12 @@ World::GetRagdolls() {
 const RagdollSystem&
 World::GetRagdolls() const {
    return m_Ragdolls;
+}
+
+
+CollisionMeshSystem&
+World::GetCollisionMeshes() {
+   return m_CollisionMeshes;
 }
 
 

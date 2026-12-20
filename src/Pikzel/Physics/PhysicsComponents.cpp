@@ -36,6 +36,8 @@ constexpr std::array s_ColliderShapeValues = {
    EnumValue{"Cone", static_cast<int64_t>(ColliderShape::Cone)},
    EnumValue{"Torus", static_cast<int64_t>(ColliderShape::Torus)},
    EnumValue{"Ramp", static_cast<int64_t>(ColliderShape::Ramp)},
+   EnumValue{"ConvexHull", static_cast<int64_t>(ColliderShape::ConvexHull)},
+   EnumValue{"Mesh", static_cast<int64_t>(ColliderShape::Mesh)},
 };
 
 constexpr float Pi = std::numbers::pi_v<float>;
@@ -103,8 +105,17 @@ constexpr FieldSettings s_HalfTurnAngle = {.hint = FieldHint::Angle, .min = -0.9
 }
 
 
+bool
+UsesCollisionMesh(const Collider& collider) {
+   return (collider.Shape == ColliderShape::ConvexHull || collider.Shape == ColliderShape::Mesh) && !collider.Mesh.IsNull();
+}
+
+
 void
 FitCollider(Collider& collider, const rtm::vector4f boundsMin, const rtm::vector4f boundsMax, const rtm::vector4f scale) {
+   if (collider.Shape == ColliderShape::ConvexHull || collider.Shape == ColliderShape::Mesh) {
+      return;
+   }
    const rtm::vector4f absScale = rtm::vector_abs(scale);
    const float sx = rtm::vector_get_x(absScale);
    const float sy = rtm::vector_get_y(absScale);
@@ -154,6 +165,10 @@ FitCollider(Collider& collider, const rtm::vector4f boundsMin, const rtm::vector
          collider.Radius = std::max(std::max(worldX, worldZ) - tube, 0.0f) / std::max(sx, sz);
          break;
       }
+      case ColliderShape::ConvexHull:
+      case ColliderShape::Mesh:
+         // Returned above.
+         break;
    }
 }
 
@@ -243,6 +258,7 @@ RegisterPhysicsComponents(ComponentRegistry& registry) {
 
    registry.Register<Collider>("Collider")
       .Field<&Collider::Shape>("shape", {.enumValues = s_ColliderShapeValues})
+      .Field<&Collider::Mesh>("mesh", {.label = "Collision Mesh", .hint = FieldHint::Asset, .assetType = "collision mesh"})
       .Vector3Field<&Collider::Center>("center", {.unit = "m"})
       .Vector3Field<&Collider::HalfExtents>("halfExtents", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})
       .Field<&Collider::Radius>("radius", {.min = 0.001f, .max = 1e4f, .speed = 0.01f, .unit = "m"})

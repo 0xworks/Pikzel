@@ -12,6 +12,7 @@
 
 namespace Pikzel {
 
+class CollisionMeshSystem;
 class PhysicsWorld;
 class RagdollSystem;
 class Scene;
@@ -26,8 +27,9 @@ struct RagdollDefinition;
 //
 // The shapes are drawn from the components, sized as PhysicsWorld sizes them, rather than from the
 // physics world's bodies. That way they show while the scene is being edited, when there is no
-// physics world, and change as a collider's fields are dragged.
-void AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vector<DebugLine>& lines);
+// physics world, and change as a collider's fields are dragged. Convex hulls and meshes are drawn
+// from meshes, once loaded. A mesh with a great many triangles is drawn as the box around it.
+void AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, CollisionMeshSystem& meshes, std::vector<DebugLine>& lines);
 
 
 // A ragdoll placed on a posed skeleton: each bone's frame in the world, as the RagdollSystem places

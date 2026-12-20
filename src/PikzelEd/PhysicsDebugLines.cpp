@@ -1,9 +1,11 @@
 #include "PikzelEd/PhysicsDebugLines.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Physics/CollisionMesh.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
+#include "Pikzel/Scene/CollisionMeshSystem.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Ragdoll.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
@@ -19,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <exception>
 #include <numbers>
 #include <optional>
@@ -55,6 +58,10 @@ constexpr float s_JointSize = 0.3f;
 
 // Line segments in a whole circle.
 constexpr int s_CircleSegments = 32;
+
+// The most triangles of a collision mesh drawn. Lines are gathered anew each frame, so a level's
+// hundreds of thousands would cost more to draw than the level, and show nothing but color.
+constexpr std::size_t s_MaxDrawnTriangles = 20'000;
 
 constexpr float Pi = std::numbers::pi_v<float>;
 
@@ -401,6 +408,31 @@ AddJoint(std::vector<DebugLine>& lines, const Scene& scene, const PhysicsWorld& 
 }
 
 
+// Adds a collision mesh's hull or triangles, scaled as PhysicsWorld scales them.
+void
+AddCollisionMesh(std::vector<DebugLine>& lines, const Frame& frame, const CollisionMesh& mesh, const bool isHull, const rtm::vector4f scale, const std::array<float, 4>& color) {
+   if (!isHull && GetTriangleCount(mesh) > s_MaxDrawnTriangles) {
+      const rtm::vector4f boundsMin = rtm::vector_load3(mesh.boundsMin.data());
+      const rtm::vector4f boundsMax = rtm::vector_load3(mesh.boundsMax.data());
+      const rtm::vector4f halfScale = rtm::vector_mul(scale, 0.5f);
+      AddBox(lines, frame, rtm::vector_mul(rtm::vector_add(boundsMin, boundsMax), halfScale), rtm::vector_mul(rtm::vector_sub(boundsMax, boundsMin), halfScale), color);
+      return;
+   }
+   std::vector<CollisionMeshEdge> edges;
+   if (isHull) {
+      ListHullEdges(mesh, edges);
+   } else {
+      ListTriangleEdges(mesh, edges);
+   }
+   const auto place = [&](const std::array<float, 3>& point) {
+      return frame.ToWorld(rtm::vector_mul(rtm::vector_load3(point.data()), scale));
+   };
+   for (const CollisionMeshEdge& edge : edges) {
+      lines.push_back({.from = place(edge.from), .to = place(edge.to), .color = color});
+   }
+}
+
+
 template<typename T>
 void
 AddJointsOf(std::vector<DebugLine>& lines, const Scene& scene, const PhysicsWorld& physics, const JointType type) {
@@ -430,7 +462,7 @@ GetColor(const RigidBody* body) {
 
 
 void
-AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vector<DebugLine>& lines) {
+AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, CollisionMeshSystem& meshes, std::vector<DebugLine>& lines) {
    // Sized as PhysicsWorld sizes the shapes it builds (see Collider): the box scales along each
    // axis, and spheres and capsules stay round.
    scene.Each<const Collider>([&](const Entity entity, const Collider& collider) {
@@ -465,6 +497,15 @@ AddPhysicsLines(const Scene& scene, const PhysicsWorld& physics, std::vector<Deb
          }
          case ColliderShape::Torus:
             AddTorus(lines, frame, collider.Center, collider.Radius, collider.TubeRadius * GetLargestAxis(world.Scale), world.Scale, color);
+            break;
+         case ColliderShape::ConvexHull:
+         case ColliderShape::Mesh:
+            if (const CollisionMesh* mesh = meshes.Find(collider.Mesh)) {
+               // A mesh on a body that moves collides as its hull.
+               const RigidBody* body = scene.TryGet<RigidBody>(entity);
+               const bool isHull = collider.Shape == ColliderShape::ConvexHull || (body != nullptr && body->Type != BodyType::Static);
+               AddCollisionMesh(lines, frame, *mesh, isHull, world.Scale, color);
+            }
             break;
       }
    });

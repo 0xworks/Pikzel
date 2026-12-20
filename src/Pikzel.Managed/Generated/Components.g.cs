@@ -449,6 +449,8 @@ public enum ColliderShape {
    Cone = 4,
    Torus = 5,
    Ramp = 6,
+   ConvexHull = 7,
+   Mesh = 8,
 }
 
 // The Collider component.
@@ -471,63 +473,69 @@ public readonly partial struct Collider : IComponent<Collider> {
       set => ComponentAccess.SetEnum(Entity, ComponentIndex, 0, (long)value);
    }
 
-   // In m.
-   public Vector3 Center {
-      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 1);
-      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 1, value);
+   // A collision mesh asset.
+   public AssetId Mesh {
+      get => ComponentAccess.GetAsset(Entity, ComponentIndex, 1);
+      set => ComponentAccess.SetAsset(Entity, ComponentIndex, 1, value);
    }
 
-   // In m. Edited from 0.001 to 10000.
-   public Vector3 HalfExtents {
+   // In m.
+   public Vector3 Center {
       get => ComponentAccess.GetVector3(Entity, ComponentIndex, 2);
       set => ComponentAccess.SetVector3(Entity, ComponentIndex, 2, value);
    }
 
    // In m. Edited from 0.001 to 10000.
-   public float Radius {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 3);
-      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 3, value);
+   public Vector3 HalfExtents {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 3);
+      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 3, value);
    }
 
    // In m. Edited from 0.001 to 10000.
-   public float Height {
+   public float Radius {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 4);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 4, value);
    }
 
    // In m. Edited from 0.001 to 10000.
-   public float TubeRadius {
+   public float Height {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 5);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 5, value);
    }
 
-   // In kg/m³. Edited from 0.001 to 1e+05.
-   public float Density {
+   // In m. Edited from 0.001 to 10000.
+   public float TubeRadius {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 6);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 6, value);
    }
 
-   // Edited from 0 to 2.
-   public float Friction {
+   // In kg/m³. Edited from 0.001 to 1e+05.
+   public float Density {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 7, value);
    }
 
-   // Edited from 0 to 1.
-   public float Restitution {
+   // Edited from 0 to 2.
+   public float Friction {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 8);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
    }
 
+   // Edited from 0 to 1.
+   public float Restitution {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 9);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 9, value);
+   }
+
    // A collision layer, by its index (see Physics.GetLayer).
    public uint Layer {
-      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 9);
-      set => ComponentAccess.SetUint32(Entity, ComponentIndex, 9, value);
+      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 10);
+      set => ComponentAccess.SetUint32(Entity, ComponentIndex, 10, value);
    }
 
    public bool IsSensor {
-      get => ComponentAccess.GetBool(Entity, ComponentIndex, 10);
-      set => ComponentAccess.SetBool(Entity, ComponentIndex, 10, value);
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 11);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 11, value);
    }
 }
 
@@ -1887,7 +1895,8 @@ internal static class ComponentTable {
             {"name":"volume","type":"Float","isEditable":true}
          ]},
          {"name": "Collider", "fields": [
-            {"name":"shape","type":"Enum(Box=0,Sphere=1,Capsule=2,Cylinder=3,Cone=4,Torus=5,Ramp=6)","isEditable":true},
+            {"name":"shape","type":"Enum(Box=0,Sphere=1,Capsule=2,Cylinder=3,Cone=4,Torus=5,Ramp=6,ConvexHull=7,Mesh=8)","isEditable":true},
+            {"name":"mesh","type":"Guid(Asset)","isEditable":true},
             {"name":"center","type":"Vector3","isEditable":true},
             {"name":"halfExtents","type":"Vector3","isEditable":true},
             {"name":"radius","type":"Float","isEditable":true},

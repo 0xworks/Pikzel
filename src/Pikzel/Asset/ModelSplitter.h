@@ -109,6 +109,8 @@ struct ImportedModel {
    std::vector<ImportedAsset<TextureAsset>> textures;
    std::vector<ImportedAsset<SkeletonAsset>> skeletons;
    std::vector<ImportedAsset<ClipAsset>> clips;
+   // Left empty by SplitModel, and filled in by CookModelCollision (see CollisionCooking.h).
+   std::vector<ImportedAsset<CollisionMeshAsset>> collisionMeshes;
 };
 
 // Splits an imported model into stand-alone assets: a ModelAsset, whose id is sourceId,

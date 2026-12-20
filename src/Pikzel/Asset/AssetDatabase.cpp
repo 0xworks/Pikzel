@@ -5,6 +5,7 @@
 #include "Pikzel/Asset/AudioImport.h"
 #include "Pikzel/Asset/FontImport.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
+#include "Pikzel/Asset/CollisionCooking.h"
 #include "Pikzel/Asset/FbxImporter.h"
 #include "Pikzel/Asset/GltfImporter.h"
 #include "Pikzel/Asset/Image.h"
@@ -59,9 +60,9 @@ constexpr int64_t s_RecordVersion = 1;
 // that importer produces different output for the same input, so that every source it
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
-constexpr uint32_t s_GltfImporterVersion = 9; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips; 7: tangents for every textured mesh; 8: image files' textures shared; 9: meshes optimised, textures compressed
+constexpr uint32_t s_GltfImporterVersion = 10; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips; 7: tangents for every textured mesh; 8: image files' textures shared; 9: meshes optimised, textures compressed; 10: collision meshes
 constexpr std::string_view s_FbxImporter = "fbx";
-constexpr uint32_t s_FbxImporterVersion = 6; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips; 4: tangents for every textured mesh; 5: image files' textures shared; 6: meshes optimised, textures compressed
+constexpr uint32_t s_FbxImporterVersion = 7; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips; 4: tangents for every textured mesh; 5: image files' textures shared; 6: meshes optimised, textures compressed; 7: collision meshes
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 constexpr std::string_view s_GraphImporter = "graph";
@@ -700,7 +701,7 @@ WriteRecord(const ImportRecord& record) {
 
 std::optional<AssetType>
 ParseAssetType(const std::string_view name) {
-   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll, AssetType::Scene, AssetType::Prefab, AssetType::AudioClip, AssetType::Font}) {
+   for (const AssetType type : {AssetType::Texture, AssetType::Material, AssetType::Mesh, AssetType::Model, AssetType::Environment, AssetType::Skeleton, AssetType::Clip, AssetType::AnimationGraph, AssetType::BoneMask, AssetType::Ragdoll, AssetType::Scene, AssetType::Prefab, AssetType::AudioClip, AssetType::Font, AssetType::CollisionMesh}) {
       if (GetAssetTypeName(type) == name) {
          return type;
       }
@@ -1217,6 +1218,7 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
             return FindTextureSource(assetsDirectory, file, colorSpace, inputs);
          };
          ImportedModel imported = SplitModel(isGltf ? ImportGltf(sourcePath, findTexture) : ImportFbx(sourcePath, findTexture), source.id, Filesystem::ToUtf8(source.path.stem()), *outcome.settings);
+         CookModelCollision(imported);
          OptimizeModel(imported);
          for (std::filesystem::path& dependency : isGltf ? ListGltfDependencies(sourcePath) : ListFbxDependencies(sourcePath)) {
             inputs.push_back(std::move(dependency));
@@ -1243,6 +1245,10 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
          for (const auto& clip : imported.clips) {
             WriteAssetFile(compiledDirectory, clip.id, clip.asset);
             record.assets.push_back(Describe(clip, source.id));
+         }
+         for (const auto& collisionMesh : imported.collisionMeshes) {
+            WriteAssetFile(compiledDirectory, collisionMesh.id, collisionMesh.asset);
+            record.assets.push_back(Describe(collisionMesh, source.id));
          }
       } else if (source.importer == AssetImporter::Graph) {
          // A graph is a single asset, whose id is the source's own.
