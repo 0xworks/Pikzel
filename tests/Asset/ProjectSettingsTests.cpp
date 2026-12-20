@@ -204,3 +204,24 @@ TEST_CASE("Paths are found relative to the Assets folder only if they are inside
    CHECK(database.GetAssetsRelativePath(project / "ASSETS" / "scenes" / "Main.pkscene") == (std::filesystem::path("Scenes") / "Main.pkscene"));
 #endif
 }
+
+
+TEST_CASE("The audio mix is saved by bus name, and left out while it is the default", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsMix");
+   const std::filesystem::path file = directory.GetPath() / pk::ProjectSettingsFileName;
+   pk::ProjectSettings settings;
+   pk::SaveProjectSettings(directory.GetPath(), settings);
+   CHECK_FALSE(ReadText(file).contains("audioBuses"));
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).audioMix == pk::AudioMix{});
+
+   settings.audioMix.volumes[pk::GetBusIndex(pk::AudioBus::Music)] = 0.7f;
+   pk::SaveProjectSettings(directory.GetPath(), settings);
+   CHECK(ReadText(file).contains(R"("Music": 0.7)"));
+   CHECK_FALSE(ReadText(file).contains("Effects"));
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).audioMix == settings.audioMix);
+
+   WriteText(file, R"({"format": "Pikzel Project", "version": 2, "audioBuses": {"Musik": 0.7}})");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+   WriteText(file, R"({"format": "Pikzel Project", "version": 2, "audioBuses": {"Music": -1}})");
+   CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+}

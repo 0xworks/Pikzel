@@ -102,7 +102,9 @@ class JobPool;
 //
 // Runtime state is what the world keeps outside the scene's entities: the camera stack, the
 // physics simulation and its ragdolls, the sounds playing, the clock's pause, and anything gameplay systems keep (see
-// GameplaySystem::Reset). It is not saved with the scene. Stopping the simulation clears it, so that an editor that restores a played
+// GameplaySystem::Reset). It is not saved with the scene. Changing the scene clears it, all but the
+// volumes gameplay has given the audio buses, which are the player's choice and outlast a level.
+// Stopping the simulation clears it all, so that an editor that restores a played
 // scene's entities gets back a world that matches them. State that gameplay keeps in components
 // (a camera's orbit, say) is part of the entities, and comes back with them.
 //

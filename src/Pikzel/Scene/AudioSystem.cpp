@@ -11,6 +11,8 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <memory>
 
 namespace Pikzel {
@@ -29,6 +31,7 @@ AudioSystem::SetMixer(Mixer* mixer) {
    if (mixer != m_Mixer) {
       StopAll();
       m_Mixer = mixer;
+      ApplyBuses();
    }
 }
 
@@ -95,12 +98,82 @@ AudioSystem::IsPlaying(const Entity emitter) const {
 
 
 void
+AudioSystem::SetMix(const AudioMix& mix) {
+   m_Mix = mix;
+   ApplyBuses();
+}
+
+
+void
+AudioSystem::SetBusVolume(const AudioBus bus, const float volume) {
+   m_Buses[GetBusIndex(bus)].volume = std::isfinite(volume) ? std::max(volume, 0.0f) : 0.0f;
+   ApplyBuses();
+}
+
+
+float
+AudioSystem::GetBusVolume(const AudioBus bus) const {
+   return m_Buses[GetBusIndex(bus)].volume;
+}
+
+
+void
+AudioSystem::SetBusMuted(const AudioBus bus, const bool isMuted) {
+   m_Buses[GetBusIndex(bus)].isMuted = isMuted;
+   ApplyBuses();
+}
+
+
+bool
+AudioSystem::IsBusMuted(const AudioBus bus) const {
+   return m_Buses[GetBusIndex(bus)].isMuted;
+}
+
+
+void
+AudioSystem::ResetBuses() {
+   m_Buses = {};
+   ApplyBuses();
+}
+
+
+void
+AudioSystem::ApplyBuses() {
+   if (m_Mixer == nullptr) {
+      return;
+   }
+   for (std::size_t index = 0; index < AudioBusCount; ++index) {
+      const BusState& bus = m_Buses[index];
+      m_Mixer->SetBusGain(static_cast<AudioBus>(index), bus.isMuted ? 0.0f : m_Mix.volumes[index] * bus.volume);
+   }
+}
+
+
+std::vector<AudioVoiceInfo>
+AudioSystem::ListVoices() const {
+   std::vector<AudioVoiceInfo> voices;
+   if (m_Mixer != nullptr) {
+      for (const auto& [entity, state] : m_Emitters) {
+         for (const PlayingVoice& voice : state.voices) {
+            const float gain = ScaleParameters(state.parameters, voice).gain;
+            voices.push_back({.emitter = entity, .clip = voice.clip, .bus = voice.bus, .gain = gain, .isVirtual = m_Mixer->IsInaudible(voice.bus, gain)});
+         }
+      }
+   }
+   return voices;
+}
+
+
+void
 AudioSystem::Update(Scene& scene, const CameraSystem& cameras, const float deltaTime, const bool isRunning) {
    PKZL_PROFILE_SCOPE("AudioSystem::Update");
    if (m_Mixer == nullptr) {
       m_Pending.clear();
       return;
    }
+
+   // Sent when they change, and again here in case the mixer's queue was full.
+   ApplyBuses();
 
    // Voices the mixer has finished are no longer the emitters' to stop or change.
    m_Finished.clear();
@@ -151,12 +224,14 @@ AudioSystem::Update(Scene& scene, const CameraSystem& cameras, const float delta
       it = state.voices.empty() ? m_Emitters.erase(it) : std::next(it);
    }
 
-   // Paused, voices hold where they are, to carry on when the game resumes.
+   // Paused, voices hold where they are, to carry on when the game resumes, all but the interface's.
    if (const bool isPaused = !isRunning; isPaused != m_IsPaused) {
       m_IsPaused = isPaused;
       for (const auto& [entity, state] : m_Emitters) {
          for (const PlayingVoice& voice : state.voices) {
-            m_Mixer->SetVoicePaused(voice.id, isPaused);
+            if (voice.bus != AudioBus::Interface) {
+               m_Mixer->SetVoicePaused(voice.id, isPaused);
+            }
          }
       }
    }
@@ -288,7 +363,7 @@ AudioSystem::StartPending(Scene& scene) {
       }
       const PlayingVoice playing{.volume = request.volume, .pitch = request.pitch};
       const VoiceParameters parameters = ScaleParameters(state.parameters, playing);
-      const std::optional<VoiceId> voice = m_Mixer->StartVoice({.clip = std::move(samples), .gain = parameters.gain, .pan = parameters.pan, .pitch = parameters.pitch, .priority = emitter->Priority, .isLooping = !isOneShot && emitter->IsLooping, .isSpatial = emitter->IsSpatial});
+      const std::optional<VoiceId> voice = m_Mixer->StartVoice({.clip = std::move(samples), .gain = parameters.gain, .pan = parameters.pan, .pitch = parameters.pitch, .priority = emitter->Priority, .isLooping = !isOneShot && emitter->IsLooping, .isSpatial = emitter->IsSpatial, .bus = emitter->Bus});
       if (!voice) {
          // Outranked by every voice playing (see "Stealing" in Mixer.h): with too many sounds, the
          // least important are not heard, which is the point, so this is not worth a warning.
@@ -297,7 +372,7 @@ AudioSystem::StartPending(Scene& scene) {
          }
          return true;
       }
-      state.voices.push_back({.id = *voice, .volume = request.volume, .pitch = request.pitch});
+      state.voices.push_back({.id = *voice, .volume = request.volume, .pitch = request.pitch, .clip = clipId, .bus = emitter->Bus});
       return true;
    });
 }

@@ -3,6 +3,7 @@
 #include "Pikzel/Audio/Spatialisation.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -409,4 +410,139 @@ TEST_CASE("Past the voice limit, the lowest-ranked voice is stolen", "[audio][mi
       Render(mixer, 1024);
       CHECK(CollectFinished(mixer) == std::vector{voices[40]});
    }
+}
+
+
+TEST_CASE("A bus's gain applies to its own voices, and the Master's to all", "[audio][mixer][bus]") {
+   pk::Mixer mixer;
+   const auto clip = MakeConstantClip(8192, 4096); // 0.25
+   REQUIRE(mixer.StartVoice({.clip = clip, .bus = pk::AudioBus::Music}));
+   REQUIRE(mixer.StartVoice({.clip = clip, .bus = pk::AudioBus::Effects}));
+   REQUIRE(mixer.StartVoice({.clip = clip, .bus = pk::AudioBus::Master}));
+   CHECK_THAT(Render(mixer, 8)[0], WithinAbs(0.75f, s_Tolerance));
+
+   mixer.SetBusGain(pk::AudioBus::Music, 0.5f);
+   Render(mixer, 8);
+   CHECK_THAT(Render(mixer, 8)[0], WithinAbs(0.625f, s_Tolerance));
+
+   mixer.SetBusGain(pk::AudioBus::Master, 0.5f);
+   Render(mixer, 8);
+   CHECK_THAT(Render(mixer, 8)[0], WithinAbs(0.3125f, s_Tolerance));
+}
+
+
+TEST_CASE("A bus's gain is ramped while it plays, and set at once while it does not", "[audio][mixer][bus]") {
+   pk::Mixer mixer;
+   mixer.SetBusGain(pk::AudioBus::Music, 0.5f);
+   REQUIRE(mixer.StartVoice({.clip = MakeConstantClip(16384, 4096), .bus = pk::AudioBus::Music}));
+   // Set before the voice began, so the voice begins at it.
+   CHECK_THAT(Render(mixer, 10)[0], WithinAbs(0.25f, s_Tolerance));
+
+   mixer.SetBusGain(pk::AudioBus::Music, 1.0f);
+   const std::vector<float> output = Render(mixer, 10);
+   for (uint32_t frame = 0; frame < 10; ++frame) {
+      CHECK_THAT(output[frame * 2], WithinAbs(0.25f + 0.025f * static_cast<float>(frame), s_Tolerance));
+   }
+   CHECK_THAT(Render(mixer, 10)[0], WithinAbs(0.5f, s_Tolerance));
+}
+
+
+TEST_CASE("Voices on a muted bus are virtual: they keep time, and can be stopped", "[audio][mixer][bus]") {
+   constexpr float unit = 1.0f / 32768.0f;
+   pk::Mixer mixer;
+   const std::optional<pk::VoiceId> voice = mixer.StartVoice({.clip = MakeRampClip(4096), .isLooping = true, .bus = pk::AudioBus::Music});
+   REQUIRE(voice);
+   Render(mixer, 8);
+
+   // Muted by its own bus, or by the Master above it.
+   const pk::AudioBus muted = GENERATE(pk::AudioBus::Music, pk::AudioBus::Master);
+   mixer.SetBusGain(muted, 0.0f);
+   CHECK(mixer.IsInaudible(pk::AudioBus::Music, 1.0f));
+   Render(mixer, 8); // ramps down
+   CHECK(std::ranges::all_of(Render(mixer, 100), [](const float sample) {
+      return sample == 0.0f;
+   }));
+
+   SECTION("Unmuted, it is where it would have been") {
+      mixer.SetBusGain(muted, 1.0f);
+      Render(mixer, 8); // ramps up
+      CHECK_THAT(Render(mixer, 1)[0], WithinAbs(124.0f * unit, 1e-7f));
+   }
+   SECTION("Stopped while silent, it finishes") {
+      mixer.StopVoice(*voice);
+      Render(mixer, 8);
+      CHECK(CollectFinished(mixer) == std::vector{*voice});
+   }
+}
+
+
+TEST_CASE("A looping voice still fading out when its bus falls silent finishes", "[audio][mixer][bus]") {
+   pk::Mixer mixer;
+   const std::optional<pk::VoiceId> voice = mixer.StartVoice({.clip = MakeConstantClip(16384, 64), .isLooping = true});
+   REQUIRE(voice);
+   Render(mixer, 8);
+   mixer.StopVoice(*voice);
+   mixer.SetBusGain(pk::AudioBus::Effects, 0.0f);
+   Render(mixer, 8); // far shorter than the fade
+   CHECK(CollectFinished(mixer).empty());
+   Render(mixer, 8);
+   CHECK(CollectFinished(mixer) == std::vector{*voice});
+}
+
+
+TEST_CASE("Voices on a quiet bus are stolen first", "[audio][mixer][bus]") {
+   pk::Mixer mixer;
+   const auto clip = MakeConstantClip(16, 48000);
+   mixer.SetBusGain(pk::AudioBus::Music, 0.1f);
+   // The loudest voice as played, but the quietest as heard.
+   const std::optional<pk::VoiceId> music = mixer.StartVoice({.clip = clip, .gain = 2.0f, .bus = pk::AudioBus::Music});
+   for (uint32_t i = 1; i < pk::Mixer::MaxVoices; ++i) {
+      REQUIRE(mixer.StartVoice({.clip = clip}));
+   }
+   Render(mixer, 8);
+   REQUIRE(mixer.StartVoice({.clip = clip}));
+   Render(mixer, 1024);
+   CHECK(CollectFinished(mixer) == std::vector{*music});
+}
+
+
+TEST_CASE("Buses report their peaks since last asked, after their gain", "[audio][mixer][bus]") {
+   pk::Mixer mixer;
+   mixer.SetBusGain(pk::AudioBus::Music, 0.5f);
+   REQUIRE(mixer.StartVoice({.clip = MakeConstantClip(-16384, 16), .pan = -1.0f, .bus = pk::AudioBus::Music}));
+   Render(mixer, 8);
+   Render(mixer, 64); // the clip ends, and the rest is silent
+
+   const std::array<float, 2> peaks = mixer.TakeBusPeaks(pk::AudioBus::Music);
+   CHECK_THAT(peaks[0], WithinAbs(0.25f * std::numbers::sqrt2_v<float>, s_Tolerance));
+   CHECK_THAT(peaks[1], WithinAbs(0.0f, s_Tolerance));
+   CHECK(mixer.TakeBusPeaks(pk::AudioBus::Master) == peaks);
+   CHECK(mixer.TakeBusPeaks(pk::AudioBus::Effects) == std::array{0.0f, 0.0f});
+
+   Render(mixer, 8);
+   CHECK(mixer.TakeBusPeaks(pk::AudioBus::Music) == std::array{0.0f, 0.0f});
+}
+
+
+TEST_CASE("The Master's peak shows how far over full scale a clipped mix is", "[audio][mixer][bus]") {
+   pk::Mixer mixer;
+   for (int i = 0; i < 4; ++i) {
+      REQUIRE(mixer.StartVoice({.clip = MakeConstantClip(16384, 64)}));
+   }
+   CHECK(Render(mixer, 8)[0] == 1.0f);
+   CHECK_THAT(mixer.TakeBusPeaks(pk::AudioBus::Master)[0], WithinAbs(2.0f, s_Tolerance));
+}
+
+
+TEST_CASE("A buffer longer than a block is mixed without a seam", "[audio][mixer][bus]") {
+   constexpr float unit = 1.0f / 32768.0f;
+   constexpr uint32_t frameCount = pk::Mixer::MaxBlockFrames * 2 + 100;
+   pk::Mixer mixer;
+   REQUIRE(mixer.StartVoice({.clip = MakeRampClip(frameCount)}));
+   const std::vector<float> output = Render(mixer, frameCount);
+   bool isContinuous = true;
+   for (uint32_t frame = 0; frame < frameCount; ++frame) {
+      isContinuous = isContinuous && std::abs(output[frame * 2] - static_cast<float>(frame) * unit) < 1e-7f;
+   }
+   CHECK(isContinuous);
 }

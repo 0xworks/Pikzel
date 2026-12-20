@@ -85,4 +85,16 @@ public class AudioScript : Script {
    }
 }
 
+
+// Sets the Music bus's volume and mutes it, as an options screen would, tries to set a volume below
+// zero, and logs what the Music and Effects buses are left at.
+public class AudioBusScript : Script {
+   protected override void OnCreate() {
+      Audio.Music.Volume = 0.5f;
+      Audio.Music.IsMuted = true;
+      Audio.Music.Volume = -1.0f;
+      Log.Info($"Bus volume={Audio.Music.Volume} muted={Audio.Music.IsMuted} effects={Audio.Effects.Volume} {Audio.Effects.IsMuted}");
+   }
+}
+
 }

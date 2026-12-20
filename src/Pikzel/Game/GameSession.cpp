@@ -65,6 +65,7 @@ GameSession::GameSession(AssetManager& assets, JobPool& frameJobs, const Project
 
    AddGameplaySystems(m_World);
    m_World.GetPhysics().SetCollisionLayers(settings.collisionLayers);
+   m_World.GetAudio().SetMix(settings.audioMix);
    m_World.SetFixedDeltaTime(1.0f / settings.fixedUpdateRate);
 
    // As in the editor, scripts run after the engine's own gameplay.

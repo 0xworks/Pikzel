@@ -32,6 +32,7 @@ pikzel_add_dotnet_project(
    SOURCES
       "${CMAKE_CURRENT_SOURCE_DIR}/Application.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Cameras.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Audio.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/AudioClip.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Color.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/DebugDraw.cs"

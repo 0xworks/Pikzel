@@ -4,6 +4,8 @@
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Input/InputSerialization.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <format>
@@ -105,6 +107,39 @@ WriteGameWindow(const GameWindowSettings& window) {
 }
 
 
+// Reads "audioBuses" (see ProjectSettings.h). An unknown name is an error, as a misspelt one would
+// otherwise leave the bus it meant at full volume.
+AudioMix
+ReadAudioMix(const Json& json) {
+   RequireObject(json, "audioBuses");
+   AudioMix mix;
+   for (const auto& [name, value] : json.items()) {
+      const auto found = std::ranges::find(AudioBusNames, name);
+      if (found == AudioBusNames.end()) {
+         throw std::runtime_error(std::format("audioBuses has '{}', which is not a bus", name));
+      }
+      const float volume = ReadFloat(value, std::format("audioBuses.{}", name));
+      if (!(volume >= 0.0f && volume <= MaxAudioBusVolume)) {
+         throw std::runtime_error(std::format("audioBuses.{} must be between 0 and {}", name, MaxAudioBusVolume));
+      }
+      mix.volumes[static_cast<std::size_t>(found - AudioBusNames.begin())] = volume;
+   }
+   return mix;
+}
+
+
+Json
+WriteAudioMix(const AudioMix& mix) {
+   Json json = Json::object();
+   for (std::size_t bus = 0; bus < AudioBusCount; ++bus) {
+      if (mix.volumes[bus] != 1.0f) {
+         json[std::string(AudioBusNames[bus])] = mix.volumes[bus];
+      }
+   }
+   return json;
+}
+
+
 Json
 WriteCollisionLayers(const CollisionLayers& layers) {
    Json json = Json::array();
@@ -162,6 +197,9 @@ LoadProjectSettings(const std::filesystem::path& projectDirectory) {
       if (const auto it = json.find("collisionLayers"); it != json.end()) {
          settings.collisionLayers = ReadCollisionLayers(*it);
       }
+      if (const auto it = json.find("audioBuses"); it != json.end()) {
+         settings.audioMix = ReadAudioMix(*it);
+      }
       if (const auto it = json.find("window"); it != json.end()) {
          settings.window = ReadGameWindow(*it);
       }
@@ -191,6 +229,9 @@ SaveProjectSettings(const std::filesystem::path& projectDirectory, const Project
    }
    if (settings.collisionLayers != CollisionLayers::MakeDefault()) {
       json["collisionLayers"] = WriteCollisionLayers(settings.collisionLayers);
+   }
+   if (settings.audioMix != AudioMix{}) {
+      json["audioBuses"] = WriteAudioMix(settings.audioMix);
    }
    if (settings.window != GameWindowSettings{}) {
       json["window"] = WriteGameWindow(settings.window);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstddef>
 
 namespace Pikzel {
 
@@ -34,6 +35,13 @@ ClampPan(const float pan) {
 }
 
 
+Mixer::Mixer() {
+   for (std::size_t bus = GetBusIndex(AudioBus::Master) + 1; bus < AudioBusCount; ++bus) {
+      m_Buses[bus].buffer.resize(static_cast<std::size_t>(MaxBlockFrames) * ChannelCount);
+   }
+}
+
+
 std::optional<VoiceId>
 Mixer::StartVoice(VoiceSettings settings) {
    if (!settings.clip || settings.clip->GetFrameCount() == 0 || settings.clip->sampleRate == 0 || settings.clip->channelCount < 1 || settings.clip->channelCount > 2) {
@@ -44,7 +52,7 @@ Mixer::StartVoice(VoiceSettings settings) {
    // With every voice playing, one must make way, or the new one is not played.
    uint32_t stolen = SlotCount;
    if (m_PlayingCount >= MaxVoices) {
-      stolen = FindVoiceToSteal(settings.priority, gain);
+      stolen = FindVoiceToSteal(settings.priority, gain * GetBusGain(settings.bus));
       if (stolen == SlotCount) {
          return std::nullopt;
       }
@@ -55,7 +63,7 @@ Mixer::StartVoice(VoiceSettings settings) {
       return std::nullopt;
    }
    const uint32_t slot = static_cast<uint32_t>(free - m_Slots.begin());
-   const Command command{.type = CommandType::Start, .slot = slot, .clip = settings.clip.get(), .gain = gain, .pan = ClampPan(settings.pan), .pitch = ClampPitch(settings.pitch), .flag = settings.isLooping, .isSpatial = settings.isSpatial};
+   const Command command{.type = CommandType::Start, .slot = slot, .clip = settings.clip.get(), .gain = gain, .pan = ClampPan(settings.pan), .pitch = ClampPitch(settings.pitch), .flag = settings.isLooping, .isSpatial = settings.isSpatial, .bus = settings.bus};
    if (!m_Commands.Push(command)) {
       PKZL_CORE_LOG_WARN("The mixer's command queue is full, so a voice was not started");
       return std::nullopt;
@@ -63,7 +71,7 @@ Mixer::StartVoice(VoiceSettings settings) {
    if (stolen != SlotCount) {
       Stop(stolen);
    }
-   *free = {.clip = std::move(settings.clip), .generation = free->generation + 1, .priority = settings.priority, .gain = gain, .startOrder = m_StartCount++, .isUsed = true};
+   *free = {.clip = std::move(settings.clip), .generation = free->generation + 1, .priority = settings.priority, .gain = gain, .startOrder = m_StartCount++, .isUsed = true, .bus = settings.bus};
    ++m_PlayingCount;
    ++m_UsedCount;
    return VoiceId{.slot = slot, .generation = free->generation};
@@ -94,6 +102,39 @@ Mixer::SetVoicePaused(const VoiceId voice, const bool isPaused) {
    if (IsCurrent(voice)) {
       m_Commands.Push({.type = CommandType::SetPaused, .slot = voice.slot, .flag = isPaused});
    }
+}
+
+
+void
+Mixer::SetBusGain(const AudioBus bus, const float gain) {
+   const float clamped = ClampGain(gain);
+   float& current = m_BusGains[GetBusIndex(bus)];
+   if (clamped != current && m_Commands.Push({.type = CommandType::SetBusGain, .gain = clamped, .bus = bus})) {
+      current = clamped;
+   }
+}
+
+
+float
+Mixer::GetBusGain(const AudioBus bus) const {
+   return m_BusGains[GetBusIndex(bus)];
+}
+
+
+bool
+Mixer::IsInaudible(const AudioBus bus, const float gain) const {
+   const float masterGain = GetBusGain(AudioBus::Master);
+   return gain * masterGain * (bus != AudioBus::Master ? GetBusGain(bus) : 1.0f) < InaudibleGain;
+}
+
+
+std::array<float, Mixer::ChannelCount>
+Mixer::TakeBusPeaks(const AudioBus bus) {
+   std::array<float, ChannelCount> result = {};
+   for (uint32_t channel = 0; channel < ChannelCount; ++channel) {
+      result[channel] = m_Buses[GetBusIndex(bus)].peaks[channel].exchange(0.0f, std::memory_order_relaxed);
+   }
+   return result;
 }
 
 
@@ -140,11 +181,15 @@ Mixer::IsCurrent(const VoiceId voice) const {
 }
 
 
-// The lowest-ranked voice playing: the lowest priority, then the quietest, then the oldest. The
+// The lowest-ranked voice playing: the lowest priority, then the quietest on its bus, then the
+// oldest. The Master's gain scales every voice alike, so it does not change which is quietest. The
 // new voice takes its place if it ranks at least as high, so that among equals the newest sound
 // is heard: the latest footstep, not the one before last.
 uint32_t
 Mixer::FindVoiceToSteal(const uint32_t priority, const float gain) const {
+   const auto getGain = [this](const Slot& slot) {
+      return slot.gain * GetBusGain(slot.bus);
+   };
    uint32_t lowest = SlotCount;
    for (uint32_t slot = 0; slot < SlotCount; ++slot) {
       const Slot& candidate = m_Slots[slot];
@@ -160,8 +205,8 @@ Mixer::FindVoiceToSteal(const uint32_t priority, const float gain) const {
          if (candidate.priority < current.priority) {
             lowest = slot;
          }
-      } else if (candidate.gain != current.gain) {
-         if (candidate.gain < current.gain) {
+      } else if (getGain(candidate) != getGain(current)) {
+         if (getGain(candidate) < getGain(current)) {
             lowest = slot;
          }
       } else if (candidate.startOrder < current.startOrder) {
@@ -172,7 +217,7 @@ Mixer::FindVoiceToSteal(const uint32_t priority, const float gain) const {
       return SlotCount;
    }
    const Slot& victim = m_Slots[lowest];
-   const bool isOutranked = priority > victim.priority || (priority == victim.priority && gain >= victim.gain);
+   const bool isOutranked = priority > victim.priority || (priority == victim.priority && gain >= getGain(victim));
    return isOutranked ? lowest : SlotCount;
 }
 
@@ -198,29 +243,71 @@ Mixer::Stop(const uint32_t slot) {
 void
 Mixer::Render(const std::span<float> output) {
    assert(output.size() % ChannelCount == 0 && "Render's output must be whole stereo frames");
-   std::ranges::fill(output, 0.0f);
 
-   // Commands are applied at the start of the block, so a block is the finest timing the game
+   // Commands are applied at the start of the buffer, so a buffer is the finest timing the game
    // has: about 10 ms at the usual device period, finer than a frame.
    while (const std::optional<Command> command = m_Commands.Pop()) {
       Apply(*command);
    }
 
+   constexpr std::size_t maxBlockSamples = static_cast<std::size_t>(MaxBlockFrames) * ChannelCount;
+   for (std::size_t offset = 0; offset < output.size(); offset += maxBlockSamples) {
+      RenderBlock(output.subspan(offset, std::min(maxBlockSamples, output.size() - offset)));
+   }
+}
+
+
+// Mixes at most MaxBlockFrames: each voice into its bus, the buses into the Master, which is output
+// itself, and the Master's gain last.
+void
+Mixer::RenderBlock(const std::span<float> output) {
    const uint32_t frameCount = static_cast<uint32_t>(output.size() / ChannelCount);
+   std::array<std::span<float>, AudioBusCount> samples;
+   std::array<bool, AudioBusCount> isMixed = {};
+   for (std::size_t bus = 0; bus < AudioBusCount; ++bus) {
+      samples[bus] = bus == GetBusIndex(AudioBus::Master) ? output : std::span(m_Buses[bus].buffer).first(output.size());
+      std::ranges::fill(samples[bus], 0.0f);
+      m_Buses[bus].hasVoices = false;
+   }
+
+   Bus& master = m_Buses[GetBusIndex(AudioBus::Master)];
    for (Voice& voice : m_Voices) {
-      if (!voice.isActive || voice.isPaused) {
+      if (!voice.isActive) {
          continue;
       }
-      if (voice.IsVirtual()) {
+      const std::size_t bus = GetBusIndex(voice.bus);
+      m_Buses[bus].hasVoices = true;
+      master.hasVoices = true;
+      if (voice.isPaused) {
+         continue;
+      }
+      if (IsVirtual(voice)) {
          AdvanceVirtualVoice(voice, frameCount);
       } else {
-         MixVoice(voice, output, frameCount);
+         MixVoice(voice, samples[bus], frameCount);
+         isMixed[bus] = true;
       }
    }
 
+   for (std::size_t bus = 0; bus < AudioBusCount; ++bus) {
+      if (bus == GetBusIndex(AudioBus::Master)) {
+         continue;
+      }
+      if (!isMixed[bus]) {
+         // Nothing to scale or add, but a change of gain has still had its block to take effect.
+         m_Buses[bus].gain = m_Buses[bus].targetGain;
+         continue;
+      }
+      ApplyBusGain(m_Buses[bus], samples[bus]);
+      for (std::size_t i = 0; i < output.size(); ++i) {
+         output[i] += samples[bus][i];
+      }
+   }
+   ApplyBusGain(master, output);
+
    // Several loud voices can add up to more than full scale. Clamping keeps the output within
-   // what the device accepts; a limiter on the master bus, which turns the whole mix down
-   // smoothly instead, is the better fix once buses exist.
+   // what the device accepts; a limiter, which turns the whole mix down smoothly instead, would be
+   // the better fix. The Master's peaks were taken first, so a meter shows that it is happening.
    for (float& sample : output) {
       sample = std::clamp(sample, -1.0f, 1.0f);
    }
@@ -228,12 +315,55 @@ Mixer::Render(const std::span<float> output) {
 
 
 void
+Mixer::ApplyBusGain(Bus& bus, const std::span<float> samples) {
+   const float gainStep = (bus.targetGain - bus.gain) / static_cast<float>(samples.size() / ChannelCount);
+   std::array<float, ChannelCount> peaks = {};
+   for (std::size_t i = 0; i < samples.size(); ++i) {
+      const std::size_t channel = i % ChannelCount;
+      samples[i] *= bus.gain + gainStep * static_cast<float>(i / ChannelCount);
+      peaks[channel] = std::max(peaks[channel], std::abs(samples[i]));
+   }
+   bus.gain = bus.targetGain;
+
+   // Raised to the new peak, unless it is higher already. The game thread may set it to 0 between
+   // the load and the exchange, and then the exchange fails and is tried again: it only ever does
+   // so once a frame, so this does not keep the audio thread waiting.
+   for (std::size_t channel = 0; channel < ChannelCount; ++channel) {
+      float current = bus.peaks[channel].load(std::memory_order_relaxed);
+      while (peaks[channel] > current && !bus.peaks[channel].compare_exchange_weak(current, peaks[channel], std::memory_order_relaxed)) {
+      }
+   }
+}
+
+
+bool
+Mixer::IsVirtual(const Voice& voice) const {
+   const auto getLoudest = [](const auto& ramped) {
+      return std::max(ramped.gain, ramped.targetGain);
+   };
+   float loudest = getLoudest(voice) * getLoudest(m_Buses[GetBusIndex(AudioBus::Master)]);
+   if (voice.bus != AudioBus::Master) {
+      loudest *= getLoudest(m_Buses[GetBusIndex(voice.bus)]);
+   }
+   return loudest < InaudibleGain;
+}
+
+
+void
 Mixer::Apply(const Command& command) {
+   if (command.type == CommandType::SetBusGain) {
+      Bus& bus = m_Buses[GetBusIndex(command.bus)];
+      bus.targetGain = command.gain;
+      if (!bus.hasVoices) {
+         bus.gain = command.gain;
+      }
+      return;
+   }
    Voice& voice = m_Voices[command.slot];
    switch (command.type) {
       case CommandType::Start: {
          const std::array<float, 2> panGains = ComputePanGains(command.pan);
-         voice = {.clip = command.clip, .gain = command.gain, .targetGain = command.gain, .panGains = panGains, .targetPanGains = panGains, .pitch = command.pitch, .isActive = true, .isLooping = command.flag, .isSpatial = command.isSpatial};
+         voice = {.clip = command.clip, .gain = command.gain, .targetGain = command.gain, .panGains = panGains, .targetPanGains = panGains, .pitch = command.pitch, .isActive = true, .isLooping = command.flag, .isSpatial = command.isSpatial, .bus = command.bus};
          break;
       }
       case CommandType::Stop:
@@ -242,7 +372,7 @@ Mixer::Apply(const Command& command) {
          if (voice.isActive) {
             voice.isStopping = true;
             // A paused or virtual voice has nothing audible to fade, so it ends at once.
-            if (voice.isPaused || voice.IsVirtual()) {
+            if (voice.isPaused || IsVirtual(voice)) {
                voice.isActive = false;
                Finish(command.slot);
             }
@@ -255,6 +385,9 @@ Mixer::Apply(const Command& command) {
          break;
       case CommandType::SetPaused:
          voice.isPaused = command.flag;
+         break;
+      case CommandType::SetBusGain:
+         // Handled above: it is for no voice.
          break;
    }
 }
@@ -328,16 +461,18 @@ Mixer::MixVoice(Voice& voice, const std::span<float> output, const uint32_t fram
 
 
 // A virtual voice moves through its clip as if it were playing, without reading it: a block's
-// worth of frames in one step. One that does not loop ends where it would have ended.
+// worth of frames in one step. One that does not loop ends where it would have ended, and one that
+// was fading out when its bus fell silent ends now, with nothing left to fade.
 void
 Mixer::AdvanceVirtualVoice(Voice& voice, const uint32_t frameCount) {
    const AudioClip& clip = *voice.clip;
    const double clipFrameCount = static_cast<double>(clip.GetFrameCount());
    const double step = static_cast<double>(voice.pitch) * clip.sampleRate / SampleRate;
    voice.position += step * frameCount;
+   voice.gain = voice.targetGain;
    voice.panGains = voice.targetPanGains;
-   if (voice.position >= clipFrameCount) {
-      if (voice.isLooping) {
+   if (voice.isStopping || voice.position >= clipFrameCount) {
+      if (voice.isLooping && !voice.isStopping) {
          voice.position = std::fmod(voice.position, clipFrameCount);
       } else {
          voice.isActive = false;

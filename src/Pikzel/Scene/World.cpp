@@ -178,6 +178,9 @@ void
 World::SetSimulating(const bool isSimulating) {
    if (!isSimulating) {
       ClearRuntimeState();
+      // Kept by ClearRuntimeState, which changing scene during play does too: the player's volumes
+      // should outlast a level.
+      m_Audio.ResetBuses();
    }
    m_IsSimulating = isSimulating;
 }

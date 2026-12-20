@@ -489,6 +489,12 @@ struct NativeApi {
    int32_t (*playAudioOneShot)(ScriptContext* context, uint64_t entity, const ScriptGuid* clip, float volume, float pitch);
    int32_t (*stopAudio)(ScriptContext* context, uint64_t entity);
    int32_t (*isAudioPlaying)(ScriptContext* context, uint64_t entity, int32_t* isPlaying);
+   // The game's volume for an audio bus (an AudioBus), and whether it is muted (Pikzel.Audio, see
+   // Audio/AudioBus.h). A bus that does not exist is refused, as is a volume that is negative or
+   // not finite.
+   int32_t (*getAudioBus)(ScriptContext* context, int32_t bus, float* volume, int32_t* isMuted);
+   int32_t (*setAudioBusVolume)(ScriptContext* context, int32_t bus, float volume);
+   int32_t (*setAudioBusMuted)(ScriptContext* context, int32_t bus, int32_t isMuted);
 
    // Feet (Pikzel.FootPlacement, see "Gameplay targets" in Scene/FootPlacementSystem.h). Plants
    // leg (an index into the component's legs) at a world position and rotation, by weight (0 to 1;

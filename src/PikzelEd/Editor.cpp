@@ -28,6 +28,7 @@
 #include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/HierarchyPanel.h"
 #include "PikzelEd/Panels/InputPanel.h"
+#include "PikzelEd/Panels/MixerPanel.h"
 #include "PikzelEd/Panels/AssetViewerPanel.h"
 #include "PikzelEd/Panels/MaterialEditorPanel.h"
 #include "PikzelEd/Panels/PrefabEditorPanel.h"
@@ -214,6 +215,7 @@ Editor::Editor(const EditorSettings& settings)
    AddGameplaySystems(m_SceneDocument.world);
    m_SceneDocument.world.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
    m_SceneDocument.world.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
+   m_SceneDocument.world.GetAudio().SetMix(m_ProjectSettings.audioMix);
    try {
       m_AudioDevice = std::make_unique<AudioDevice>(m_Mixer);
       m_SceneDocument.world.GetAudio().SetMixer(&m_Mixer);
@@ -252,6 +254,9 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::make_unique<InputPanel>(m_SceneDocument.world));
    m_Panels.push_back(std::make_unique<CollisionLayersPanel>([this](const CollisionLayers& layers) {
       SetCollisionLayers(layers);
+   }));
+   m_Panels.push_back(std::make_unique<MixerPanel>(m_SceneDocument.world.GetAudio(), m_Mixer, m_ProjectSettings.audioMix, [this](const AudioMix& mix, const bool isFinished) {
+      SetAudioMix(mix, isFinished);
    }));
    // A saved graph is a changed source: compiling it reloads it into the scene.
    auto graphPanel = std::make_unique<GraphPanel>(m_GraphNodes, s_NewGraphKinds, m_AssetDatabase, m_SceneDocument.world.GetAnimation(), m_FileDialogs, m_Autosave, m_Toasts, [this] {
@@ -1018,6 +1023,7 @@ Editor::ReloadProjectSettings() {
       m_SceneDocument.world.SetInputActions(m_ProjectSettings.inputActions);
       m_SceneDocument.world.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
       m_SceneDocument.world.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
+      m_SceneDocument.world.GetAudio().SetMix(m_ProjectSettings.audioMix);
       m_PrefabEditor->SetCollisionLayers(m_ProjectSettings.collisionLayers);
    } catch (const std::exception& e) {
       m_Toasts.Show(std::format("{} The settings loaded before are still in use.", e.what()), ToastKind::Error);
@@ -1041,6 +1047,23 @@ Editor::SetCollisionLayers(const CollisionLayers& layers) {
    m_ProjectSettings = std::move(settings);
    m_SceneDocument.world.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
    m_PrefabEditor->SetCollisionLayers(m_ProjectSettings.collisionLayers);
+}
+
+
+void
+Editor::SetAudioMix(const AudioMix& mix, const bool isFinished) {
+   // Used while it is dragged, to be heard, so unlike the collision layers it changes before it is
+   // saved. If saving fails, the mix stays for this session, and is saved with the next change.
+   m_ProjectSettings.audioMix = mix;
+   m_SceneDocument.world.GetAudio().SetMix(mix);
+   if (!isFinished) {
+      return;
+   }
+   try {
+      SaveProjectSettings(m_AssetDatabase.GetProjectDirectory(), m_ProjectSettings);
+   } catch (const std::exception& e) {
+      m_Toasts.Show(std::format("The audio mix was not saved: {}", e.what()), ToastKind::Error);
+   }
 }
 
 

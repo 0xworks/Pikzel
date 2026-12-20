@@ -346,6 +346,15 @@ public readonly partial struct SkyLight : IComponent<SkyLight> {
    }
 }
 
+// The values of AudioEmitter.bus.
+public enum AudioEmitterBus {
+   Master = 0,
+   Music = 1,
+   Effects = 2,
+   Voice = 3,
+   Interface = 4,
+}
+
 // The AudioEmitter component.
 public readonly partial struct AudioEmitter : IComponent<AudioEmitter> {
    private const int ComponentIndex = 8;
@@ -412,9 +421,14 @@ public readonly partial struct AudioEmitter : IComponent<AudioEmitter> {
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
    }
 
+   public AudioEmitterBus Bus {
+      get => (AudioEmitterBus)ComponentAccess.GetEnum(Entity, ComponentIndex, 9);
+      set => ComponentAccess.SetEnum(Entity, ComponentIndex, 9, (long)value);
+   }
+
    public uint Priority {
-      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 9);
-      set => ComponentAccess.SetUint32(Entity, ComponentIndex, 9, value);
+      get => ComponentAccess.GetUint32(Entity, ComponentIndex, 10);
+      set => ComponentAccess.SetUint32(Entity, ComponentIndex, 10, value);
    }
 }
 
@@ -1889,6 +1903,7 @@ internal static class ComponentTable {
             {"name":"minDistance","type":"Float","isEditable":true},
             {"name":"maxDistance","type":"Float","isEditable":true},
             {"name":"dopplerFactor","type":"Float","isEditable":true},
+            {"name":"bus","type":"Enum(Master=0,Music=1,Effects=2,Voice=3,Interface=4)","isEditable":true},
             {"name":"priority","type":"Uint32","isEditable":true}
          ]},
          {"name": "AudioListener", "fields": [

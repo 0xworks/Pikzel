@@ -92,6 +92,7 @@ target_sources(
       Asset/TextureCompression.h
       Asset/TextureCompression.cpp
 
+      Audio/AudioBus.h
       Audio/AudioClip.h
       Audio/AudioDevice.h
       Audio/AudioDevice.cpp

@@ -80,6 +80,8 @@ target_sources(
       Panels/HierarchyPanel.cpp
       Panels/InputPanel.h
       Panels/InputPanel.cpp
+      Panels/MixerPanel.h
+      Panels/MixerPanel.cpp
       Panels/MaterialEditorPanel.h
       Panels/MaterialEditorPanel.cpp
       Panels/PrefabEditorPanel.h

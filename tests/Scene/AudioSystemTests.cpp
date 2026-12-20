@@ -370,3 +370,73 @@ TEST_CASE("An emitter moving towards the listener is doppler-shifted up", "[audi
    const float after = fixture.RenderFirstSample();
    CHECK_THAT((after - before) / s_Unit / 64.0f, WithinAbs(1.0f / 0.9f, 0.01f));
 }
+
+
+TEST_CASE("A bus plays at the project's volume times the game's", "[audio][scene][bus]") {
+   AudioFixture fixture;
+   pk::AudioSystem& audio = fixture.world.GetAudio();
+   pk::AudioMix mix;
+   mix.volumes[pk::GetBusIndex(pk::AudioBus::Music)] = 0.5f;
+   audio.SetMix(mix);
+   audio.SetBusVolume(pk::AudioBus::Music, 0.5f);
+   fixture.AddEmitter({.Clip = s_ClipId, .IsLooping = true, .Bus = pk::AudioBus::Music});
+   fixture.world.Update({}, s_FrameTime);
+   CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.125f, 1e-4f));
+
+   // Muted, it keeps its volume for later, and its voice is virtual.
+   audio.SetBusMuted(pk::AudioBus::Music, true);
+   fixture.RenderFirstSample(); // ramps down
+   CHECK(fixture.RenderFirstSample() == 0.0f);
+   CHECK(audio.GetBusVolume(pk::AudioBus::Music) == 0.5f);
+   const std::vector<pk::AudioVoiceInfo> voices = audio.ListVoices();
+   REQUIRE(voices.size() == 1);
+   CHECK(voices[0].clip == s_ClipId);
+   CHECK(voices[0].bus == pk::AudioBus::Music);
+   CHECK(voices[0].isVirtual);
+
+   audio.SetBusMuted(pk::AudioBus::Music, false);
+   fixture.RenderFirstSample(); // ramps up
+   CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.125f, 1e-4f));
+   CHECK_FALSE(audio.ListVoices()[0].isVirtual);
+}
+
+
+TEST_CASE("The game's bus volumes outlast a scene, but not play", "[audio][scene][bus]") {
+   AudioFixture fixture;
+   pk::AudioSystem& audio = fixture.world.GetAudio();
+   audio.SetBusVolume(pk::AudioBus::Master, 0.5f);
+   audio.SetBusMuted(pk::AudioBus::Music, true);
+
+   fixture.world.SetScene(pk::Scene());
+   CHECK(audio.GetBusVolume(pk::AudioBus::Master) == 0.5f);
+   CHECK(audio.IsBusMuted(pk::AudioBus::Music));
+
+   fixture.world.SetSimulating(false);
+   CHECK(audio.GetBusVolume(pk::AudioBus::Master) == 1.0f);
+   CHECK_FALSE(audio.IsBusMuted(pk::AudioBus::Music));
+   CHECK(fixture.mixer.GetBusGain(pk::AudioBus::Master) == 1.0f);
+}
+
+
+TEST_CASE("Bus volumes set before there is a mixer apply once there is", "[audio][scene][bus]") {
+   AudioFixture fixture;
+   pk::AudioSystem& audio = fixture.world.GetAudio();
+   audio.SetMixer(nullptr);
+   audio.SetBusVolume(pk::AudioBus::Voice, 0.25f);
+   CHECK(fixture.mixer.GetBusGain(pk::AudioBus::Voice) == 1.0f);
+   audio.SetMixer(&fixture.mixer);
+   CHECK(fixture.mixer.GetBusGain(pk::AudioBus::Voice) == 0.25f);
+}
+
+
+TEST_CASE("Interface sounds play on while the world is paused", "[audio][scene][bus]") {
+   AudioFixture fixture;
+   fixture.AddEmitter({.Clip = s_ClipId, .Volume = 0.5f, .IsLooping = true, .IsSpatial = false, .Bus = pk::AudioBus::Interface});
+   fixture.AddEmitter({.Clip = s_ClipId, .IsLooping = true, .IsSpatial = false});
+   fixture.world.Update({}, s_FrameTime);
+   CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.75f, 1e-4f));
+
+   fixture.world.SetPaused(true);
+   fixture.world.Update({}, s_FrameTime);
+   CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.25f, 1e-4f));
+}

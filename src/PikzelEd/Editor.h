@@ -367,6 +367,8 @@ private:
    void ReloadProjectSettings();
    // Saves the project's collision layers, and has the world use them.
    void SetCollisionLayers(const CollisionLayers& layers);
+   // Has the world use the project's audio mix, and saves it unless it is still being changed.
+   void SetAudioMix(const AudioMix& mix, bool isFinished);
    // Follows a file or folder in the Assets folder that the asset browser renamed: the scene
    // being edited, and the project's startup scene, are kept by path.
    void OnAssetFileRenamed(const std::filesystem::path& from, const std::filesystem::path& to);

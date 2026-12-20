@@ -3,12 +3,14 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Audio/AudioBus.h"
 #include "Pikzel/Audio/Mixer.h"
 #include "Pikzel/Audio/Spatialisation.h"
 #include "Pikzel/Scene/Entity.h"
 
 #include <rtm/types.h>
 
+#include <array>
 #include <unordered_map>
 #include <vector>
 
@@ -17,6 +19,17 @@ namespace Pikzel {
 class CameraSystem;
 class Scene;
 struct AudioEmitter;
+
+// A voice playing, for tools to list.
+struct AudioVoiceInfo {
+   Entity emitter;
+   AssetId clip;
+   AudioBus bus = AudioBus::Effects;
+   // Its gain, with its emitter's and the listener's, distance and all, but not its bus's.
+   float gain = 0.0f;
+   // Too quiet to be mixed, its buses' gains included (see "Virtual voices" in Audio/Mixer.h).
+   bool isVirtual = false;
+};
 
 // Plays a scene's AudioEmitters through a mixer: the bridge between the scene, on the game thread,
 // and the mixer, whose voices play on the audio thread (see Audio/Mixer.h and docs/Audio.md).
@@ -32,7 +45,8 @@ struct AudioEmitter;
 //  - works out each emitter's gain, pan and pitch, from its Volume and Pitch and, if it is
 //    spatial, from where it is relative to the listener and how the two are moving (see
 //    Audio/Spatialisation.h), and sends them to its voices when they change;
-//  - pauses or resumes every voice with the world.
+//  - pauses or resumes every voice with the world, but for those on the Interface bus, as an
+//    interface is used while the game behind it is paused.
 //
 // Spatialisation is worked out here, once a frame per emitter, rather than on the audio thread:
 // it needs the scene's transforms, which belong to the game thread, and once a frame is often
@@ -58,6 +72,11 @@ struct AudioEmitter;
 // again. A voice asked for while its clip is loading starts once it has loaded. The mixer holds
 // each playing clip itself until its voice has finished (see "Voices and their clips" in
 // Mixer.h), so letting go here never frees samples the audio thread is reading.
+//
+// Buses (see Audio/AudioBus.h) have the project's volumes (SetMix) multiplied by the game's
+// (SetBusVolume), or none if the game has muted them. The game's are its player's options, so
+// changing scene, which is part of playing, keeps them (as Clear does); they go back to 1 when play
+// stops (ResetBuses).
 class AudioSystem {
 public:
    // assets must outlive the system.
@@ -92,6 +111,21 @@ public:
    // Whether the emitter has a voice playing, or asked for and not yet started.
    bool IsPlaying(Entity emitter) const;
 
+   // The project's volume for each bus. Takes effect at once, as do the functions below.
+   void SetMix(const AudioMix& mix);
+   // The game's volume for a bus, 1 until it is set. A volume that is negative or not finite is
+   // taken as 0.
+   void SetBusVolume(AudioBus bus, float volume);
+   float GetBusVolume(AudioBus bus) const;
+   // Silences a bus, keeping its volume for when it is heard again.
+   void SetBusMuted(AudioBus bus, bool isMuted);
+   bool IsBusMuted(AudioBus bus) const;
+   // Puts every bus's game volume back to 1, unmuted.
+   void ResetBuses();
+
+   // The voices playing, as of the last Update, for tools.
+   std::vector<AudioVoiceInfo> ListVoices() const;
+
    // See above. deltaTime is the frame's scaled time, which velocities are measured in, so that
    // slow motion does not change pitch. isRunning is whether the game is running (simulating, and
    // not paused); emitters start, and voices play, only while it is. While paused, voices hold
@@ -99,7 +133,7 @@ public:
    void Update(Scene& scene, const CameraSystem& cameras, float deltaTime, bool isRunning);
 
    // Stops every voice, forgets every request and lets go of the clips: what playing a scene
-   // started is over.
+   // started is over. The buses keep their volumes (see above).
    void Clear();
 
    // The entity whose AudioListener hears the scene: the active camera's, if it has one, or else
@@ -120,6 +154,8 @@ private:
       VoiceId id;
       float volume = 1.0f;
       float pitch = 1.0f;
+      AssetId clip;
+      AudioBus bus = AudioBus::Effects;
    };
 
    struct EmitterVoices {
@@ -138,6 +174,8 @@ private:
    static VoiceParameters ScaleParameters(VoiceParameters parameters, const PlayingVoice& voice);
    void StartPending(Scene& scene);
    void StopAll();
+   // Sends the buses' gains to the mixer, which ignores those that have not changed.
+   void ApplyBuses();
 
    AssetManager& m_Assets;
    Mixer* m_Mixer = nullptr;
@@ -153,6 +191,13 @@ private:
    float m_ListenerVolume = 1.0f;
    bool m_IsListenerWarned = false;
    bool m_IsPaused = false;
+
+   struct BusState {
+      float volume = 1.0f;
+      bool isMuted = false;
+   };
+   AudioMix m_Mix;
+   std::array<BusState, AudioBusCount> m_Buses;
 };
 
 }

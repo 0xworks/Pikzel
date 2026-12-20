@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Audio/AudioBus.h"
 
 #include <cstdint>
 
@@ -21,7 +22,7 @@ namespace Pikzel {
 // sound, plays as recorded wherever it is.
 //
 // Volume, Pitch and the spatial settings apply to every voice the emitter is playing, as they
-// change. IsLooping, IsSpatial and Priority apply to voices started after they change.
+// change. IsLooping, IsSpatial, Bus and Priority apply to voices started after they change.
 struct AudioEmitter {
    // The sound to play (an AudioClipAsset). Null for none.
    AssetId Clip;
@@ -42,6 +43,8 @@ struct AudioEmitter {
    // Scales the doppler shift: 0 for none, 1 for what physics says. A shift can be distracting on
    // sounds that move fast but are not meant to sound it, such as a camera-mounted ambience.
    float DopplerFactor = 1.0f;
+   // The group the sound is mixed in, whose volume applies to it (see Audio/AudioBus.h).
+   AudioBus Bus = AudioBus::Effects;
    // When too many voices play, those of higher-priority emitters are kept and lower ones stolen
    // (see "Stealing" in Audio/Mixer.h).
    uint32_t Priority = 0;

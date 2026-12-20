@@ -21,6 +21,15 @@ namespace Pikzel {
 
 namespace {
 
+constexpr std::array s_AudioBusValues = {
+   EnumValue{AudioBusNames[0], static_cast<int64_t>(AudioBus::Master)},
+   EnumValue{AudioBusNames[1], static_cast<int64_t>(AudioBus::Music)},
+   EnumValue{AudioBusNames[2], static_cast<int64_t>(AudioBus::Effects)},
+   EnumValue{AudioBusNames[3], static_cast<int64_t>(AudioBus::Voice)},
+   EnumValue{AudioBusNames[4], static_cast<int64_t>(AudioBus::Interface)},
+};
+static_assert(s_AudioBusValues.size() == AudioBusCount);
+
 constexpr std::array s_LightTypeValues = {
    EnumValue{"Directional", static_cast<int64_t>(LightType::Directional)},
    EnumValue{"Point", static_cast<int64_t>(LightType::Point)},
@@ -143,6 +152,7 @@ RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&AudioEmitter::MinDistance>("minDistance", {.min = 0.01f, .max = 1e4f, .speed = 0.002f, .unit = "m", .isLogarithmic = true})
       .Field<&AudioEmitter::MaxDistance>("maxDistance", {.min = 0.01f, .max = 1e4f, .speed = 0.002f, .unit = "m", .isLogarithmic = true})
       .Field<&AudioEmitter::DopplerFactor>("dopplerFactor", {.min = 0.0f, .max = 4.0f, .speed = 0.01f})
+      .Field<&AudioEmitter::Bus>("bus", {.tooltip = "The group the sound is mixed in, with a volume of its own: the project's, in the Mixer panel, and the game's, such as from its options.", .enumValues = s_AudioBusValues})
       .Field<&AudioEmitter::Priority>("priority");
 
    registry.Register<AudioListener>("AudioListener")

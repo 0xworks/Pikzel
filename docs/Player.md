@@ -16,7 +16,7 @@ It is the first half of shipping a game. The second half, packaging, collects wh
 
 The player reads only what a project compiles to, never its sources:
 
-- `Project.json`, for the startup scene, input actions, collision layers and fixed update rate (see `Asset/ProjectSettings.h`).
+- `Project.json`, for the startup scene, input actions, collision layers, audio mix and fixed update rate (see `Asset/ProjectSettings.h`).
 - The compiled assets, through the asset manager. The startup scene is loaded by its id: a scene's compiled asset has the same id as its source, so the id in the project file names both.
 - The built assembly of the project's scripts, if it has any.
 

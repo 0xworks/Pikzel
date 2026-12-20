@@ -295,6 +295,9 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, AssetId*, float, float, int> PlayAudioOneShot;
    public delegate* unmanaged<void*, ulong, int> StopAudio;
    public delegate* unmanaged<void*, ulong, int*, int> IsAudioPlaying;
+   public delegate* unmanaged<void*, int, float*, int*, int> GetAudioBus;
+   public delegate* unmanaged<void*, int, float, int> SetAudioBusVolume;
+   public delegate* unmanaged<void*, int, int, int> SetAudioBusMuted;
 
    public delegate* unmanaged<void*, ulong, int, Vector3*, Quaternion*, float, int> SetFootPlacementTarget;
 

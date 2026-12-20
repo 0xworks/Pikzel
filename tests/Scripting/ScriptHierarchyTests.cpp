@@ -216,3 +216,15 @@ TEST_CASE("Scripts play AudioEmitters", "[Scripting][Audio]") {
    // A one-shot of no clip is refused, each time.
    CHECK(capture.GetMessages("names no clip").size() == 2);
 }
+
+
+TEST_CASE("Scripts set the audio buses' volumes", "[Scripting][Audio]") {
+   HierarchyFixture fixture;
+   const LogCapture capture;
+   fixture.AddScripted("Options", "Tests.AudioBusScript");
+
+   fixture.Frame();
+   CHECK_THAT(capture.GetMessages("Bus "), Equals(std::vector<std::string>{"Bus volume=0.5 muted=True effects=1 False"}));
+   // A volume below zero is refused.
+   CHECK(capture.GetMessages("negative or not finite").size() == 1);
+}

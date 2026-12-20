@@ -58,7 +58,7 @@ The device calls the mixer from a thread the platform owns, every few millisecon
 - **No locks**, for the same reason, and no waiting on anything: no file I/O, no logging that might block.
 - **Bounded work.** The number of voices mixed is capped (see [Voices](#voices)).
 
-The game thread talks to it through two **lock-free single-producer single-consumer queues**: commands one way (start a voice, stop one, set its gain, pan and pitch, pause it), notifications the other (a voice finished, a stream ran dry). Each side owns its end, and nothing else is shared. A single producer and consumer is the simplest lock-free queue there is, a ring buffer with two atomic indices, and is all this needs.
+The game thread talks to it through two **lock-free single-producer single-consumer queues**: commands one way (start a voice, stop one, set its gain, pan and pitch, pause it), notifications the other (a voice finished, a stream ran dry). Each side owns its end, and nothing else is shared. The one other thing they share is the level each bus has reached, for meters, as atomics. A single producer and consumer is the simplest lock-free queue there is, a ring buffer with two atomic indices, and is all this needs.
 
 **Asset lifetimes.** A voice reads a clip's samples on the audio thread, which must not be the one to free them. So the mixer itself holds each playing clip's `shared_ptr`, on the game thread, and lets it go only once the audio thread has reported the voice finished (`Mixer::CollectFinishedVoices`); the audio thread sees a plain pointer. The `AudioSystem` hands the mixer a `shared_ptr` that owns a copy of the clip's asset handle and points at the samples inside it (`shared_ptr`'s aliasing constructor), so the mixer keeps the asset loaded without knowing what an asset is. Because the mixer, not the world, holds the clips, a world can stop or be destroyed while its last sounds fade out.
 
@@ -68,7 +68,7 @@ The game thread talks to it through two **lock-free single-producer single-consu
 
 ### Emitters
 
-The component as planned. Built so far: `Clip`, `Volume`, `Pitch`, `IsLooping`, `IsPlayingOnStart`, and the spatial fields `IsSpatial`, `MinDistance`, `MaxDistance`, `DopplerFactor` and `Priority` (`Scene/Components/AudioEmitter.h`).
+The component as planned. Built so far: `Clip`, `Volume`, `Pitch`, `IsLooping`, `IsPlayingOnStart`, and the spatial fields `IsSpatial`, `MinDistance`, `MaxDistance`, `DopplerFactor`, `Bus` and `Priority` (`Scene/Components/AudioEmitter.h`).
 
 ```cpp
 struct AudioEmitter {
@@ -111,7 +111,7 @@ Each voice follows its emitter: an emitter that moves takes its sounds with it, 
 
 `AudioListener` (`Scene/Components/AudioListener.h`) goes on the entity that hears, usually the camera. There is one active listener; if a scene has several, the one on the active camera's entity (see `CameraSystem`), or else the first found (`AudioSystem::FindListener`). Without one, spatial sounds are heard from the origin, facing down -Z: the system logs a warning when the first spatial voice starts, and the editor warns above a spatial emitter's fields.
 
-The listener has one field, `Volume`, applied to everything the world plays, to fade a scene out and in without touching every emitter. (It needs a field in any case: EnTT stores a component with no data as a tag, which cannot be fetched or edited as the others are.) Volumes per kind of sound will be the buses' job.
+The listener has one field, `Volume`, applied to everything the world plays, to fade a scene out and in without touching every emitter. (It needs a field in any case: EnTT stores a component with no data as a tag, which cannot be fetched or edited as the others are.) Volumes per kind of sound are the [buses'](#buses) job.
 
 ### Events reach audio through gameplay
 
@@ -123,8 +123,8 @@ A component that plays a sound for an event by name, so that every character doe
 
 `AudioSystem::Update` runs after the world's last step, once world transforms are final (see [Scene.md](Scene.md#the-world-running-a-scene)), so that each sound plays from where its entity is drawn. It finds the listener, measures its velocity and each playing emitter's, works out each emitter's gain, pan and pitch (see [Spatial audio](#spatial-audio)), and sends them to the emitter's voices when they change, with the frame's other commands. A voice starts with its emitter's parameters as they are, so a distant sound does not begin at full volume and ramp down.
 
-- **Paused**, the world pauses every voice on the game's buses, and resumes them after. Interface sounds play on.
-- **Time scale** does not change pitch by default: slow motion with everything an octave down is a choice, not a consequence. A bus can opt in. Velocities for doppler are measured in the world's scaled time, so slow motion does not change doppler shifts either: a car passing at 30 m/s of game time sounds the same at any time scale.
+- **Paused**, the world pauses every voice but those on the Interface bus, and resumes them after. Interface sounds play on. (A game that pauses itself with a time scale of 0 is still running, so its sounds play on too; it can mute or lower the buses it wants quiet.)
+- **Time scale** does not change pitch by default: slow motion with everything an octave down is a choice, not a consequence. A bus that opts in to it is a possible addition. Velocities for doppler are measured in the world's scaled time, so slow motion does not change doppler shifts either: a car passing at 30 m/s of game time sounds the same at any time scale.
 - **Previewing** in the editor (a world that is not simulating) plays nothing: there is no gameplay to play anything. Sounds are auditioned in their own editors (see [Editor](#editor)).
 
 ## Sound graphs
@@ -203,7 +203,17 @@ Opus would compress better than Vorbis, but needs another library; Vorbis is in 
 
 ## Buses
 
-Voices mix into buses, and buses into the master: to begin with a fixed set, **Music**, **Effects**, **Voice** and **Interface**, each with a volume and a mute, which is what a game's options screen needs. A bus is also where effects will go (a reverb send, ducking music under dialogue), and where the mixer panel shows levels.
+Voices mix into buses, and buses into the **Master** (`Audio/AudioBus.h`). The set is fixed: **Music**, **Effects** (an emitter's default), **Voice** and **Interface**, which is what a game's options screen offers. An emitter chooses one with its `Bus`, and may play straight into the Master. A fixed set can be named in code and scripts without looking anything up, and held in arrays by the mixer; buses a project defines, and buses within buses, can come when a game needs them.
+
+**Two volumes multiply.** The project's (`AudioMix`, "audioBuses" in `Project.json`) is the designer's balance of one bus against another, set in the mixer panel. The game's (`AudioSystem::SetBusVolume`, `Audio.Music.Volume` in a script) is set while it plays, and starts at 1. Were there one, an options slider would have to know the designer's value to go back to, and changing the mix would change what every player's saved setting means. With two, a slider at full is the mix as designed. A mute is separate from the volume, so that unmuting restores it.
+
+**The game's volumes outlast a scene.** Changing scene clears the world's other runtime state, but a volume is the player's choice, not the level's. They go back to 1 when play stops, so that the editor is left as it was. The engine does not save them: a game saves its options with the rest (`SaveData`), and sets the volumes when it starts.
+
+**In the mixer** each bus has a buffer. A voice is added to its bus's, each bus's is scaled by its gain and added to the output, and the Master's gain is applied last. Multiplying each voice's gain by its bus's would sound the same and need no buffers, but then there would be no signal to measure, or to put effects on later (reverb, or music ducking under speech). The buffers hold 1024 frames (`Mixer::MaxBlockFrames`), and a longer request is mixed in several blocks.
+
+- **Gains are ramped**, as a voice's is, but a bus in which nothing plays takes a new gain at once. Otherwise a volume set before the first sound would be heard as that sound fading down from full.
+- **A quiet bus's voices go first.** Its gain counts towards whether its voices are virtual, and so are not mixed, and which voice is stolen.
+- **Levels** are each bus's highest samples since last asked (`Mixer::TakeBusPeaks`), after its gain. Keeping the highest, rather than the latest block's, means a meter drawn 60 times a second misses nothing that came between. The Master's is measured before the output is clamped to full scale, so it shows by how much the mix is too loud.
 
 ## Headless and tests
 
@@ -217,6 +227,7 @@ Because the mixer renders into any buffer, tests drive it directly, block by blo
 - doppler raises an approaching sound and lowers a receding one, and a teleport is not a velocity;
 - a loop has no seam, and a loop with an intro plays the intro once;
 - a gain change is ramped, never a step;
+- a bus's gain applies to its own voices, the Master's to all, and voices on a muted bus keep time;
 - voices are stolen and made virtual in the order described above;
 - a sound graph with a seed makes the same choices every time.
 
@@ -231,20 +242,20 @@ build/windows-x64-debug/bin/PikzelRun path/to/MyGame Level.pkscene --frames 600 
 - **Clip viewer**: the waveform, a play button, and the import settings.
 - **Sound graph editor**: the node graph editor, with a play button and the graph's inputs as sliders, to hear the graph respond while editing it.
 - **Emitter gizmos**: spheres at `MinDistance` and `MaxDistance` around the selected emitter.
-- **Mixer panel**: bus volumes and level meters, and the playing voices, real and virtual, with what each is playing and from where.
+- **Mixer panel** (built; `PikzelEd/Panels/MixerPanel.h`, in the View menu): each bus's project volume, level meters and a mute, and the voices playing, real and virtual, with what each is playing, on which bus, how loud and from which entity, which a click selects. A volume is heard as it is dragged and saved to the project when it is let go. The mute is for listening while playing: it is the game's own, so a script's shows there too, and it ends with play.
 
 Auditioning in these plays through the mixer directly, on the Interface bus, not through a scene.
 
 ## Scripting
 
-`AudioEmitter` gets a wrapper generated from the component registry, as other components do (see [Scripting.md](Scripting.md)), plus `Play()`, `Stop()`, `IsPlaying` and `PlayOneShot(clip, volume, pitch)` (built), with a clip named by an `AudioClip` script field; and, to come, inputs set by name and a static `Audio.PlayOneShotAt(sound, position)`. As elsewhere, only plain data crosses: a sound is an asset id.
+`AudioEmitter` gets a wrapper generated from the component registry, as other components do (see [Scripting.md](Scripting.md)), plus `Play()`, `Stop()`, `IsPlaying` and `PlayOneShot(clip, volume, pitch)` (built), with a clip named by an `AudioClip` script field, and `Audio.Master`, `Audio.Music` and the other buses, each with a `Volume` and `IsMuted` (built); and, to come, inputs set by name and a static `Audio.PlayOneShotAt(sound, position)`. As elsewhere, only plain data crosses: a sound is an asset id.
 
 ## Build order
 
 1. **Playback** (built): `AudioDevice`, `Mixer` with resident clips and voices, audio clip assets and their import, `AudioEmitter` playing a clip, `AudioSystem` in the world (step 9 of its frame) and given to gameplay (`GameplayContext::audio`), pausing with the world, the editor playing through its own device, and tests of the mixer, the import and the system.
 2. **Spatial** (built): `AudioListener`, the emitter's spatial fields, attenuation, panning and doppler worked out by `AudioSystem` (`Audio/Spatialisation.h`), pan ramped in the mixer, virtual voices and stealing by priority and loudness, the editor's warning for a scene with no listener, and tests of each.
 3. **Streaming**: streamed clips, from Ogg Vorbis, decoded on the job system.
-4. **Buses**, and the mixer panel.
+4. **Buses** (built): the fixed set, with the project's and the game's volumes, mixed through buffers with peak levels, the emitter's `Bus`, the scripts' `Audio`, and the mixer panel.
 5. **Sound graphs**: the compiler, the game-thread instantiation, the audio-thread program, and the editor.
 6. **Scripting**: the emitter API and one-shots. `Play`, `Stop`, `IsPlaying` and one-shots of clips are built (one-shots carry a volume and pitch of their own, which multiply the emitter's, for that voice only); one-shots at a point and graph inputs are not.
 
@@ -257,5 +268,6 @@ Beyond the build order:
 - **HRTF**: spatialisation for headphones, through Steam Audio, which also does occlusion and reverb from geometry.
 - **Surround output**: more than two channels, with panning across them.
 - **Ducking**: music lowered under dialogue, by a bus following another's level.
+- **A limiter** on the Master, turning a mix that is too loud down smoothly, where it is now clipped.
 - **DSP nodes** in sound graphs: oscillators, envelopes, more filters.
 - **An event-to-sound component** in gameplay, if footstep scripts turn out to be boilerplate (see [Events reach audio through gameplay](#events-reach-audio-through-gameplay)).

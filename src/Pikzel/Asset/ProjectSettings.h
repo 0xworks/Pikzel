@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Audio/AudioBus.h"
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Physics/CollisionLayers.h"
 
@@ -24,6 +25,7 @@
 //          { "name": "Default", "collidesWith": ["Default", "Static", "Player"] },
 //          ...
 //       ],
+//       "audioBuses": { "Music": 0.7 },
 //       "window": { "title": "My Game", "width": 1920, "height": 1080, "isFullscreen": false }
 //    }
 //
@@ -45,6 +47,9 @@
 // by name so that the file can be read and edited by hand (see Physics/CollisionLayers.h). A pair
 // collides if either layer lists the other, since collision goes both ways. It is left out while
 // the layers are the defaults.
+//
+// "audioBuses" is the volume of each audio bus, by name, between 0 and MaxAudioBusVolume (see
+// Audio/AudioBus.h). Buses at 1, the default, are left out, and the whole object while all are.
 //
 // "window" is how the game's window opens when it is played outside the editor (see
 // GameWindowSettings): its title, its size, and whether it fills the screen. Each field is left
@@ -98,6 +103,9 @@ struct ProjectSettings {
 
    // The game's collision layers: what the physics world filters collisions by.
    CollisionLayers collisionLayers = CollisionLayers::MakeDefault();
+
+   // The balance of the game's audio buses, which the game's own volumes multiply.
+   AudioMix audioMix;
 
    // How the game's window opens outside the editor.
    GameWindowSettings window;

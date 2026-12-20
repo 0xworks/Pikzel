@@ -18,8 +18,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <exception>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -608,6 +610,69 @@ IsAudioPlaying(ScriptContext* context, const uint64_t entity, int32_t* isPlaying
 }
 
 
+// The bus of that number, if there is one and there is an AudioSystem to set it on, having reported
+// whichever is missing.
+std::optional<AudioBus>
+ResolveAudioBus(ScriptContext* context, const int32_t bus) {
+   if (!IsScriptContextValid(context)) {
+      return std::nullopt;
+   }
+   if (!context->audio) {
+      PKZL_LOG_ERROR("A script used an audio bus where there is no sound (outside a world). It was ignored.");
+      return std::nullopt;
+   }
+   if (bus < 0 || static_cast<std::size_t>(bus) >= AudioBusCount) {
+      PKZL_LOG_ERROR("A script used audio bus {}, which does not exist. It was ignored.", bus);
+      return std::nullopt;
+   }
+   return static_cast<AudioBus>(bus);
+}
+
+
+int32_t
+GetAudioBus(ScriptContext* context, const int32_t bus, float* volume, int32_t* isMuted) {
+   return CallSafely("GetAudioBus", 0, [&] {
+      const std::optional<AudioBus> resolved = volume && isMuted ? ResolveAudioBus(context, bus) : std::nullopt;
+      if (!resolved) {
+         return 0;
+      }
+      *volume = context->audio->GetBusVolume(*resolved);
+      *isMuted = context->audio->IsBusMuted(*resolved) ? 1 : 0;
+      return 1;
+   });
+}
+
+
+int32_t
+SetAudioBusVolume(ScriptContext* context, const int32_t bus, const float volume) {
+   return CallSafely("SetAudioBusVolume", 0, [&] {
+      const std::optional<AudioBus> resolved = ResolveAudioBus(context, bus);
+      if (!resolved) {
+         return 0;
+      }
+      if (!std::isfinite(volume) || volume < 0.0f) {
+         PKZL_LOG_ERROR("A script set the {} bus's volume to {}, which is negative or not finite. It was ignored.", AudioBusNames[GetBusIndex(*resolved)], volume);
+         return 0;
+      }
+      context->audio->SetBusVolume(*resolved, volume);
+      return 1;
+   });
+}
+
+
+int32_t
+SetAudioBusMuted(ScriptContext* context, const int32_t bus, const int32_t isMuted) {
+   return CallSafely("SetAudioBusMuted", 0, [&] {
+      const std::optional<AudioBus> resolved = ResolveAudioBus(context, bus);
+      if (!resolved) {
+         return 0;
+      }
+      context->audio->SetBusMuted(*resolved, isMuted != 0);
+      return 1;
+   });
+}
+
+
 // Time
 
 int32_t
@@ -816,6 +881,9 @@ SetScriptApiFunctions(NativeApi& api) {
    api.playAudioOneShot = &PlayAudioOneShot;
    api.stopAudio = &StopAudio;
    api.isAudioPlaying = &IsAudioPlaying;
+   api.getAudioBus = &GetAudioBus;
+   api.setAudioBusVolume = &SetAudioBusVolume;
+   api.setAudioBusMuted = &SetAudioBusMuted;
 }
 
 }
