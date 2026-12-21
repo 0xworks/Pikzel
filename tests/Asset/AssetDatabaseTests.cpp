@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/BoneMaskFile.h"
+#include "Pikzel/Asset/CollisionCooking.h"
 #include "Pikzel/Asset/MaterialFile.h"
 #include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Audio/Mixer.h"
@@ -284,6 +285,38 @@ TEST_CASE("Import settings are saved in the .meta file and used when compiling",
    const pk::ModelAsset model = pk::ReadAssetFile<pk::ModelAsset>(database.GetCompiledDirectory(), id);
    CHECK(rtm::vector_get_x(model.nodes[0].localTransform.translation) == 2.0f);
    CHECK_FALSE(model.nodes[1].light);
+}
+
+
+TEST_CASE("Collision meshes are cooked for a model unless its settings say not to", "[asset][database][physics]") {
+   pk::JobPool jobs;
+   const TestProject project("DatabaseCookCollision");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   database.CompileStale(jobs);
+   const pk::AssetId id = database.GetSources()[0].id;
+   const pk::AssetId collisionId = pk::GetCollisionMeshId(id);
+   const auto countCollisionMeshes = [&] {
+      return std::ranges::count(database.GetSources()[0].assets, pk::AssetType::CollisionMesh, &pk::AssetInfo::type);
+   };
+
+   // On unless turned off: one for the mesh, and one for the whole model.
+   CHECK(countCollisionMeshes() == 2);
+   CHECK(database.FindAsset(collisionId) != nullptr);
+   CHECK_NOTHROW(pk::ReadAssetFile<pk::CollisionMeshAsset>(database.GetCompiledDirectory(), collisionId));
+
+   // Turned off, the ones cooked before go too, and the rest of the model stays.
+   database.SetImportSettings(id, {.isCollisionCookingEnabled = false});
+   CHECK(database.GetSources()[0].state == pk::AssetSourceState::Stale);
+   database.CompileStale(jobs);
+   CHECK(countCollisionMeshes() == 0);
+   CHECK(database.FindAsset(collisionId) == nullptr);
+   CHECK_THROWS(pk::ReadAssetFile<pk::CollisionMeshAsset>(database.GetCompiledDirectory(), collisionId));
+   CHECK_NOTHROW(pk::ReadAssetFile<pk::ModelAsset>(database.GetCompiledDirectory(), id));
+
+   pk::AssetDatabase reopened(project.directory.GetPath());
+   reopened.Refresh();
+   CHECK_FALSE(reopened.GetSources()[0].settings.isCollisionCookingEnabled);
 }
 
 

@@ -10,7 +10,8 @@ struct ImportedModel;
 
 // The id of the collision mesh cooked from a mesh, or from a whole model, given its id. Derived
 // from it, so that a tool can go from what an entity draws to what it should collide as without
-// looking anything up. There may be no such asset: see CookModelCollision.
+// looking anything up. There may be no such asset: see CookModelCollision,
+// and ModelImportSettings::isCollisionCookingEnabled.
 AssetId GetCollisionMeshId(AssetId meshOrModel);
 
 // Fills in model.collisionMeshes:

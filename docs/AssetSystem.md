@@ -65,6 +65,7 @@ Each source file has a `.meta` file beside it, named after it (`Robot.glb.meta`)
    "settings": {
       "scale": 1.0,
       "importLights": true,
+      "cookCollision": true,
       "clipSampleRate": 30.0
    }
 }
@@ -76,6 +77,7 @@ A model with animations can also say how root motion is taken out of its clips, 
 "settings": {
    "scale": 1.0,
    "importLights": true,
+   "cookCollision": true,
    "clipSampleRate": 30.0,
    "rootMotion": {"joint": "root", "translation": "xz", "rotation": "yaw", "discard": false},
    "clips": {
@@ -97,7 +99,7 @@ The cost is that the `.meta` must move with its source. One left behind is repor
 
 ### Sub-asset ids are derived
 
-One glTF file becomes many assets: one **model** (its node hierarchy), a **mesh**, **material** and **texture** asset for each of its meshes, materials and images, a **skeleton** for each connected set of joints, a **clip** for each animation of each skeleton, and a **collision mesh** for each mesh that is not skinned and one for the whole model (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
+One glTF file becomes many assets: one **model** (its node hierarchy), a **mesh**, **material** and **texture** asset for each of its meshes, materials and images, a **skeleton** for each connected set of joints, a **clip** for each animation of each skeleton, and, unless its settings say not to, a **collision mesh** for each mesh that is not skinned and one for the whole model (see [Why split a model](#why-split-a-model)). Only the source's id is stored. The model asset takes the source's id, and every other asset's id is derived from it and a key naming the part:
 
 ```
 DeriveGuid(sourceId, "Mesh/Body")
@@ -125,7 +127,7 @@ const Pikzel::CompileResult result = database.CompileStale(jobs);
 
 Compiling a source runs its importer, chosen by the file's extension and named in its `.meta` (`"importer"`), so that a `.meta` copied beside the wrong kind of file is reported rather than misread:
 
-- **gltf** (`.gltf`, `.glb`) runs `ImportGltf` with the source's settings and splits the result into assets (`SplitModel`, which also applies the import scale and drops lights if asked to), then cooks their collision meshes (`CookModelCollision`; see [Physics.md](Physics.md#collision-meshes)).
+- **gltf** (`.gltf`, `.glb`) runs `ImportGltf` with the source's settings and splits the result into assets (`SplitModel`, which also applies the import scale and drops lights if asked to), then cooks their collision meshes, unless `cookCollision` is off (`CookModelCollision`; see [Physics.md](Physics.md#collision-meshes)).
 - **fbx** (`.fbx`) runs `ImportFbx` and splits the result in the same way, with the same settings. FBX files are converted to metres on import, so the import scale is only needed for a file whose declared unit is wrong.
 - **texture** (`.png`, `.jpg`, `.jpeg`, `.tga`, `.dds`) decodes an image into one `TextureAsset`, whose id is the source's own, in the color space its settings give, and makes its mip levels unless told not to (see [Textures](#textures)).
 - **hdr** (`.hdr`) decodes a Radiance HDR panorama into one `EnvironmentAsset`, whose id is the source's own. Panoramas wider than 2048 texels are scaled down (`ShrinkHdrImage`): the renderer resamples them into a cube of 512² per face, about 2048 texels around the horizon, so anything finer is never seen, and an 8192-wide panorama would otherwise compile to half a gigabyte. It has no import settings, so its `.meta` holds only its id. Preparing the panorama for image-based lighting needs the GPU, which the asset compiler must not, so that stays at load time (see [Lighting.md](Lighting.md#precomputation)).

@@ -41,7 +41,7 @@
 //       "version": 1,
 //       "id": "3fa2c0ffee0123456789abcdef0123e1",
 //       "importer": "gltf",
-//       "settings": {"scale": 1.0, "importLights": true}
+//       "settings": {"scale": 1.0, "importLights": true, "cookCollision": true}
 //    }
 //
 // The id lives here, rather than being derived from the source's path, so that renaming or

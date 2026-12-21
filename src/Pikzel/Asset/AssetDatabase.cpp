@@ -506,6 +506,7 @@ WriteMeta(const MetaFile& meta) {
       json["settings"] = {
          {"scale", meta.settings.scale},
          {"importLights", meta.settings.isLightImportEnabled},
+         {"cookCollision", meta.settings.isCollisionCookingEnabled},
          {"clipSampleRate", meta.settings.clipSampleRate},
       };
       // Root motion and clips are written only when there is something to say, so that the
@@ -573,6 +574,7 @@ ReadMeta(const std::string_view text, const AssetImporter expectedImporter) {
    if (settings != json.end() && settings->is_object()) {
       meta.settings.scale = GetOr<float>(*settings, "scale", meta.settings.scale);
       meta.settings.isLightImportEnabled = GetOr<bool>(*settings, "importLights", meta.settings.isLightImportEnabled);
+      meta.settings.isCollisionCookingEnabled = GetOr<bool>(*settings, "cookCollision", meta.settings.isCollisionCookingEnabled);
       meta.settings.clipSampleRate = GetOr<float>(*settings, "clipSampleRate", meta.settings.clipSampleRate);
       if (const auto rootMotion = settings->find("rootMotion"); rootMotion != settings->end()) {
          meta.settings.rootMotion = ReadRootMotion(*rootMotion);
@@ -1218,7 +1220,9 @@ AssetDatabase::ImportSource(const AssetSource source, const std::filesystem::pat
             return FindTextureSource(assetsDirectory, file, colorSpace, inputs);
          };
          ImportedModel imported = SplitModel(isGltf ? ImportGltf(sourcePath, findTexture) : ImportFbx(sourcePath, findTexture), source.id, Filesystem::ToUtf8(source.path.stem()), *outcome.settings);
-         CookModelCollision(imported);
+         if (outcome.settings->isCollisionCookingEnabled) {
+            CookModelCollision(imported);
+         }
          OptimizeModel(imported);
          for (std::filesystem::path& dependency : isGltf ? ListGltfDependencies(sourcePath) : ListFbxDependencies(sourcePath)) {
             inputs.push_back(std::move(dependency));

@@ -1498,6 +1498,8 @@ AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
    if (const PropertyTable table("ImportSettings"); table) {
       Widgets::Float("Scale", m_EditedSettings.scale, {.speed = 0.002f, .min = 0.0001f, .max = 10000.0f, .isLogarithmic = true});
       Widgets::Checkbox("Import Lights", m_EditedSettings.isLightImportEnabled);
+      Widgets::Checkbox("Cook Collision", m_EditedSettings.isCollisionCookingEnabled);
+      ImGui::SetItemTooltip("Make collision meshes from the model, which Convex Hull and Mesh colliders need. Turn off for a detailed model that collides as simple shapes, or not at all, to save compile time and package size. Colliders already using them stop colliding.");
       Widgets::Float("Clip Sample Rate", m_EditedSettings.clipSampleRate, {.speed = 0.5f, .min = 1.0f, .max = 1000.0f, .format = "%.0f fps"});
       ImGui::SetItemTooltip("How many frames a second animations are resampled at to make clips.");
    }

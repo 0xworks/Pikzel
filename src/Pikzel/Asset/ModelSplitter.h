@@ -77,6 +77,11 @@ struct ModelImportSettings {
    // Whether the model's lights become part of it. Lights placed in a modelling tool are
    // often only for previewing the model there.
    bool isLightImportEnabled = true;
+   // Whether collision meshes are cooked for the model (see CollisionCooking.h), for ConvexHull and
+   // Mesh colliders to use. They can take as much room as the meshes themselves, and packages hold
+   // them whether or not a scene uses them, so turn this off for a detailed model that collides as
+   // boxes, or not at all.
+   bool isCollisionCookingEnabled = true;
    // How many frames a second animations are resampled at to make clips (see SplitModel).
    // Keys between frames are smoothed over: a sharp movement authored at 60 Hz loses detail
    // at 30.

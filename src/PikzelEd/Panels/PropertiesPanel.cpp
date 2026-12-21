@@ -1206,7 +1206,7 @@ PropertiesPanel::DrawCollider(const ComponentDescription& description, Collider&
       const RigidBody* body = context.scene.TryGet<RigidBody>(context.selection);
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       if (collider.Mesh.IsNull()) {
-         ImGui::TextWrapped("Nothing collides with this until it has a collision mesh. Every imported model has one for each of its meshes that is not skinned, and one for the whole model.");
+         ImGui::TextWrapped("Nothing collides with this until it has a collision mesh. Every imported model has one for each of its meshes that is not skinned, and one for the whole model, unless Cook Collision is off in its import settings.");
       } else if (collider.Shape == ColliderShape::Mesh && body != nullptr && body->Type != BodyType::Static) {
          ImGui::TextWrapped("Only static bodies can collide as a mesh. This one moves, so its convex hull is used instead.");
       }
