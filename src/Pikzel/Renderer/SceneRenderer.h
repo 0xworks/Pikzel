@@ -77,12 +77,11 @@ struct ScissorRect;
 //     of the scene's bounds (see ShadowCascades.h);
 //  2. shadow maps for the brightest spot lights (one perspective map each) and point lights
 //     (a cube of six maps each);
-//  3. opaque and alpha-tested surfaces, sorted to minimise state changes, into the view's
+//  3. opaque and alpha-tested surfaces in the camera's view, nearest first, into the view's
 //     HDR target (see below);
 //  4. the environment, as a skybox behind them (unless the SkyLight hides it);
 //  5. the scene colour copy: the HDR target as it now is, copied with a chain of blurrier mip
-//     levels for transmissive surfaces to read (see below), if the view has any transparent
-//     surfaces;
+//     levels for transmissive surfaces to read (see below), if the view has any;
 //  6. transparent surfaces, back to front: blended ones, and transmissive ones, which refract
 //     the copy;
 //  7. the HDR target's histogram of luminance, if the view exposes automatically (see
@@ -129,8 +128,8 @@ struct ScissorRect;
 // writing depth: its shader's output already includes what is seen through it, and writing
 // depth keeps the nearest face of a double-sided glass in front of its far side.
 //
-// A view with no transparent surfaces skips the copy, the chain and the split, since nothing
-// would read them. The copy is of opaque surfaces only: a transmissive surface does not see
+// A view with no transmissive surfaces in sight skips the copy, the chain and the split, since
+// nothing would read them, and draws any blended surfaces in the first pass. The copy is of opaque surfaces only: a transmissive surface does not see
 // other transparent surfaces behind it, nor anything off screen. See docs/SceneRenderer.md.
 //
 // Multisampling
@@ -275,6 +274,11 @@ public:
 
 private:
    struct DrawItem;
+   // An opaque draw the camera can see, and how far its centre is from the camera.
+   struct VisibleItem {
+      const DrawItem* item = nullptr;
+      float distance = 0.0f;
+   };
 
    // What one Render call writes for the GPU to read when it runs the frame: the frame
    // constants and the main pipelines' frame set, the constants and frame set of every shadow
@@ -341,6 +345,7 @@ private:
 
    static ScenePipelines CreateScenePipelines(GraphicsDevice& device, Format depthFormat, uint32_t sampleCount);
    const ScenePipelines& GetScenePipelines(uint32_t sampleCount);
+
    // The sample count a view asking for requested is drawn with (see SceneView::sampleCount).
    uint32_t ChooseSampleCount(uint32_t requested) const;
 
@@ -391,6 +396,7 @@ private:
    // loaded and prepared, or else the simple sky in its colors. Prepares whichever is needed
    // and not ready yet, except that the atmosphere's are filled by BeginFrame.
    const EnvironmentMaps& PrepareEnvironment(const SkyLight& skyLight);
+
    // Points the frame and skybox descriptor sets at maps, if they point elsewhere.
    void BindEnvironment(const EnvironmentMaps& maps);
 
@@ -407,6 +413,7 @@ private:
    // instance's overrides) are ready to draw, else null. A mesh or material not seen before
    // starts loading.
    const GpuMesh* FindDrawableMesh(const MeshInstance& instance);
+
    // The material the instance draws a submesh, its index-th, with: the instance's override,
    // the mesh's own, or the default if it has neither or the one it has failed to load. Only
    // valid once FindDrawableMesh has accepted the instance.
@@ -424,6 +431,12 @@ private:
    // m_TransparentItems, sorted for drawing, and returns the box around them all. Skinned meshes
    // are drawn as SkinMeshes left them for the frame.
    std::optional<BoundingBox> GatherDraws(const Scene& scene, const rtm::vector4f& eye);
+
+   // Fills m_VisibleOpaqueItems with the opaque draws inside the camera's frustum, nearest first,
+   // so that the depth test rejects most hidden pixels before they are shaded: shading costs far
+   // more than the extra mesh and material binds. Pipelines are still grouped, with alpha-tested
+   // surfaces last, since a shader that can discard limits early depth testing.
+   void SortVisibleOpaqueItems(const rtm::matrix4x4f& viewProjection, const rtm::vector4f& eye);
 
    // Draws every posed skeleton as lines, if the view asks for them (see
    // SceneView::isSkeletonViewEnabled), and the view's debug lines, inside the tone mapping
@@ -588,7 +601,9 @@ private:
 
    // The current view's draws, kept between views only to reuse their memory.
    std::vector<DrawItem> m_OpaqueItems;
-   // Blended and transmissive surfaces: drawn after the scene colour copy, back to front.
+   // The main pass's share of m_OpaqueItems, which it points into (see SortVisibleOpaqueItems).
+   std::vector<VisibleItem> m_VisibleOpaqueItems;
+   // Blended and transmissive surfaces: drawn after the opaque ones, back to front.
    std::vector<DrawItem> m_TransparentItems;
 
    bool m_HasWarnedAboutLightCount = false;

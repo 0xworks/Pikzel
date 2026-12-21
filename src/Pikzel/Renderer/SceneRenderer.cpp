@@ -1934,7 +1934,8 @@ SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
 
    // Opaque draws are sorted by pipeline, mesh and material, so that each is bound as few
    // times as possible; the depth buffer takes care of visibility. Meshes and materials are
-   // grouped by address, which serves as well as any other order for grouping.
+   // grouped by address, which serves as well as any other order for grouping. This is the order
+   // the depth-only passes use; the main pass has its own (see SortVisibleOpaqueItems).
    std::ranges::sort(m_OpaqueItems, [&](const DrawItem& a, const DrawItem& b) {
       const auto key = [&](const DrawItem& item) {
          return std::tuple(item.material->isDoubleSided, item.isMirrored, item.mesh, item.material);
@@ -1951,6 +1952,25 @@ SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
    });
 
    return bounds;
+}
+
+
+void
+SceneRenderer::SortVisibleOpaqueItems(const rtm::matrix4x4f& viewProjection, const rtm::vector4f& eye) {
+   m_VisibleOpaqueItems.clear();
+   for (const DrawItem& item : m_OpaqueItems) {
+      const rtm::vector4f center = item.GetCenter();
+      if (IsSphereInFrustum(viewProjection, center, item.radius)) {
+         m_VisibleOpaqueItems.push_back({.item = &item, .distance = rtm::vector_distance3(center, eye)});
+      }
+   }
+   std::ranges::sort(m_VisibleOpaqueItems, [](const VisibleItem& a, const VisibleItem& b) {
+      const auto key = [](const VisibleItem& visible) {
+         const DrawItem& item = *visible.item;
+         return std::tuple(item.material->isAlphaTested, item.material->isDoubleSided, item.isMirrored, visible.distance);
+      };
+      return key(a) < key(b);
+   });
 }
 
 
@@ -2192,7 +2212,8 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
 
    const float aspectRatio = static_cast<float>(colorTarget.GetWidth()) / static_cast<float>(colorTarget.GetHeight());
    const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);
-   frameConstants.viewProjection = ToFloat4x4(rtm::matrix_mul(view.viewMatrix, projection));
+   const rtm::matrix4x4f viewProjection = rtm::matrix_mul(view.viewMatrix, projection);
+   frameConstants.viewProjection = ToFloat4x4(viewProjection);
    rtm::vector_store3(view.position, frameConstants.cameraPosition.data());
    rtm::vector_store3(view.forward, frameConstants.cameraForward.data());
 
@@ -2292,7 +2313,6 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    } else {
       PKZL_PROFILE_SCOPE("Depth prepass");
       PKZL_PROFILE_GPU_SCOPE(commandList, "Depth prepass");
-      const rtm::matrix4x4f viewProjection = rtm::matrix_mul(view.viewMatrix, projection);
       const ShadowPassConstants prepassConstants = {.viewProjection = frameConstants.viewProjection};
       resources.depthPrepassConstants.Write(std::as_bytes(std::span(&prepassConstants, 1)));
       const Texture& prepassDepth = *resources.prepassDepth;
@@ -2349,7 +2369,20 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const Texture& sceneColorTexture = *resources.sceneColor;
    commandList.TransitionTexture(sceneColorTexture, TextureState::Undefined, TextureState::ShaderResource);
 
-   const bool hasTransparentPass = !m_TransparentItems.empty();
+   // What the main pass draws: only what the camera can see. The shadow passes, above, cull
+   // against their own views, since what is out of the camera's sight can still cast a shadow
+   // into it. Erasing keeps the transparent draws' back to front order.
+   SortVisibleOpaqueItems(viewProjection, view.position);
+   std::erase_if(m_TransparentItems, [&](const DrawItem& item) {
+      return !IsSphereInFrustum(viewProjection, item.GetCenter(), item.radius);
+   });
+
+   // Only transmissive surfaces read the scene colour copy. Merely blended ones, such as plain
+   // glass, leave what is behind them to the blending hardware, and need neither the copy nor
+   // the split in the pass that making it takes.
+   const bool needsSceneColor = std::ranges::any_of(m_TransparentItems, [](const DrawItem& item) {
+      return item.material->isTransmissive;
+   });
    commandList.BeginRendering(addResolves(
       {
          .colorTarget = &sceneColorTarget,
@@ -2357,7 +2390,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
          .depthTarget = &sceneDepthTarget,
          .clearDepth = 0.0f, // reversed-Z: 0 is infinitely far away
       },
-      !hasTransparentPass
+      !needsSceneColor
    ));
 
    // Binding a pipeline unbinds the descriptor sets, so they are bound again whenever the
@@ -2398,8 +2431,8 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    {
       PKZL_PROFILE_SCOPE("Opaque pass");
       PKZL_PROFILE_GPU_SCOPE(commandList, "Opaque pass");
-      for (const DrawItem& item : m_OpaqueItems) {
-         draw(item);
+      for (const VisibleItem& visible : m_VisibleOpaqueItems) {
+         draw(*visible.item);
       }
 
       // The skybox, after opaque geometry so that the depth test skips the pixels it covers,
@@ -2438,22 +2471,24 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       }
    }
 
-   // Transparent surfaces (blended or transmissive), in a second pass over the same targets,
-   // after the opaque scene has been copied for them to read (see "Scene colour" in
-   // SceneRenderer.h). The pass has to be split there: a texture cannot be copied while it is
-   // being rendered into. Neither target is cleared, so the second pass carries on from what the
-   // first left. Transmissive surfaces that are not blended use the opaque pipelines, which write
-   // depth (see draw).
+   // Transparent surfaces (blended or transmissive). If any is transmissive, they are drawn in a
+   // second pass over the same targets, after the opaque scene has been copied for them to read
+   // (see "Scene colour" in SceneRenderer.h). The pass has to be split there: a texture cannot be
+   // copied while it is being rendered into. Neither target is cleared, so the second pass
+   // carries on from what the first left. Transmissive surfaces that are not blended use the
+   // opaque pipelines, which write depth (see draw).
    //
-   // A view with no transparent surfaces skips the copy and the split entirely: nothing would
-   // read the copy, and the copy and its chain cost about as much as a full-screen pass.
-   if (hasTransparentPass) {
+   // Otherwise they are drawn in the same pass as the opaque surfaces: nothing would read the
+   // copy, and the copy and its chain cost about as much as a full-screen pass.
+   if (!m_TransparentItems.empty()) {
       PKZL_PROFILE_SCOPE("Transparent pass");
       PKZL_PROFILE_GPU_SCOPE(commandList, "Transparent pass");
-      commandList.EndRendering();
-      CopySceneColor(commandList, resources);
-      commandList.BeginRendering(addResolves({.colorTarget = &sceneColorTarget, .depthTarget = &sceneDepthTarget}, true));
-      boundPipeline = nullptr;
+      if (needsSceneColor) {
+         commandList.EndRendering();
+         CopySceneColor(commandList, resources);
+         commandList.BeginRendering(addResolves({.colorTarget = &sceneColorTarget, .depthTarget = &sceneDepthTarget}, true));
+         boundPipeline = nullptr;
+      }
       for (const DrawItem& item : m_TransparentItems) {
          draw(item);
       }
