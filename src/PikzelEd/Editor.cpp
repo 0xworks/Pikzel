@@ -57,6 +57,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <exception>
@@ -67,6 +68,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -385,6 +387,7 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::move(scriptsPanel));
    AddPanelSettingsHandler();
    AddCodeEditorSettingsHandler();
+   AddViewportSettingsHandler();
 
    // Compiles whatever changed since the project was last open (everything, the first time,
    // or after Library has been deleted), before a scene needs it. The one compile the editor
@@ -441,8 +444,10 @@ Editor::Editor(const EditorSettings& settings)
    RecoverOtherDocuments();
 
    // Exposed for the sun, as a photographer with an incident light meter would. Scenes lit by
-   // their own lights may need the exposure adjusting in the viewport.
-   m_Viewport->SetEv100(ComputeMeteredEv100(s_SunIlluminance));
+   // their own lights may need the exposure adjusting in the viewport. Only a default: an
+   // exposure saved from an earlier run replaces it (see AddViewportSettingsHandler).
+   m_SavedViewportExposure.ev100 = ComputeMeteredEv100(s_SunIlluminance);
+   m_Viewport->SetExposure(m_SavedViewportExposure);
 }
 
 
@@ -546,7 +551,7 @@ Editor::Run() {
       AddViewportDebugLines(*m_Viewport, m_SceneDocument.world, m_ScriptSystem, debugLines);
       const ViewportGameUi gameUi = {.renderer = m_UiRenderer, .drawList = m_SceneDocument.world.GetUi().GetDrawList()};
       m_Viewport->Render(m_SceneDocument.world.GetScene(), debugLines, frame->commandList, frame->inFlightIndex, &gameUi);
-      m_ThumbnailCapture.Render(m_SceneDocument.world.GetScene(), m_Viewport->GetSceneView(m_SceneDocument.world.GetScene()), frame->commandList, frame->inFlightIndex);
+      m_ThumbnailCapture.Render(m_SceneDocument.world.GetScene(), m_Viewport->GetStillView(m_SceneDocument.world.GetScene()), frame->commandList, frame->inFlightIndex);
       m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
       m_MaterialEditor->Render(frame->commandList, frame->inFlightIndex);
       m_AssetViewer->Render(frame->commandList, frame->inFlightIndex);
@@ -2095,6 +2100,56 @@ Editor::AddCodeEditorSettingsHandler() {
 }
 
 
+// The editor camera's exposure is a choice about how to look at scenes, not part of any scene, so
+// it is saved with the layout too, in a section of its own:
+//
+//    [ViewportExposure][Settings]
+//    Ev100=15
+//    Automatic=1
+//    Compensation=0
+void
+Editor::AddViewportSettingsHandler() {
+   ImGuiSettingsHandler handler;
+   handler.TypeName = "ViewportExposure";
+   handler.TypeHash = ImHashStr(handler.TypeName);
+   handler.UserData = this;
+   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, const char*) -> void* {
+      return &static_cast<Editor*>(handler->UserData)->m_SavedViewportExposure;
+   };
+   handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+      ViewportExposure& exposure = *static_cast<ViewportExposure*>(entry);
+      const std::string_view setting = line;
+      const size_t equals = setting.find('=');
+      if (equals == std::string_view::npos) {
+         return;
+      }
+      const std::string_view key = setting.substr(0, equals);
+      const std::string_view text = setting.substr(equals + 1);
+      float value = 0.0f;
+      if (std::from_chars(text.data(), text.data() + text.size(), value).ec != std::errc() || !std::isfinite(value)) {
+         return;
+      }
+      if (key == "Ev100") {
+         exposure.ev100 = value;
+      } else if (key == "Automatic") {
+         exposure.isAutomatic = value != 0.0f;
+      } else if (key == "Compensation") {
+         exposure.compensation = value;
+      }
+   };
+   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler) {
+      const Editor& editor = *static_cast<Editor*>(handler->UserData);
+      editor.m_Viewport->SetExposure(editor.m_SavedViewportExposure);
+   };
+   // Not from the viewport, which has gone by the last save, as the other panels have.
+   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
+      const ViewportExposure& exposure = static_cast<const Editor*>(handler->UserData)->m_SavedViewportExposure;
+      out->append(std::format("[{}][Settings]\nEv100={}\nAutomatic={}\nCompensation={}\n\n", handler->TypeName, exposure.ev100, exposure.isAutomatic ? 1 : 0, exposure.compensation).c_str());
+   };
+   ImGui::AddSettingsHandler(&handler);
+}
+
+
 // Records which panels are open, after they have drawn: closing one from its tab or the View
 // menu, or a panel opening itself to show something, all change it. A change marks ImGui's
 // settings as needing saving, as moving a panel does.
@@ -2107,6 +2162,17 @@ Editor::SavePanelStates() {
          saved->second = isOpen;
          ImGui::MarkIniSettingsDirty();
       }
+   }
+}
+
+
+// Records the viewport's exposure when its toolbar has changed it, as SavePanelStates does for
+// the panels.
+void
+Editor::SaveViewportExposure() {
+   if (m_Viewport->GetExposure() != m_SavedViewportExposure) {
+      m_SavedViewportExposure = m_Viewport->GetExposure();
+      ImGui::MarkIniSettingsDirty();
    }
 }
 
@@ -2142,6 +2208,7 @@ Editor::DrawUi() {
    }
 
    SavePanelStates();
+   SaveViewportExposure();
 }
 
 

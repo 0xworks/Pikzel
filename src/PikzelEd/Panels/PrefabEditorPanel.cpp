@@ -74,7 +74,7 @@ PrefabEditorPanel::Contents::Contents(GraphicsDevice& device, const ImGuiRendere
    document.context.isPrefab = true;
    document.world.GetPhysics().SetCollisionLayers(services.collisionLayers);
    // Exposed for the renderer's default sky (see the panel's description).
-   viewport.SetEv100(ComputeMeteredEv100(SkyLight{}.Intensity));
+   viewport.SetExposure({.ev100 = ComputeMeteredEv100(SkyLight{}.Intensity)});
 }
 
 

@@ -275,9 +275,9 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
       .forward = m_Camera.GetForward(),
       .verticalFov = m_Camera.GetVerticalFov(),
       .nearDistance = m_NearDistance,
-      .ev100 = m_Ev100,
-      .isAutoExposureEnabled = m_IsAutoExposureEnabled,
-      .autoExposureSettings = {.compensation = m_ExposureCompensation},
+      .ev100 = m_Exposure.ev100,
+      .isAutoExposureEnabled = m_Exposure.isAutomatic,
+      .autoExposureSettings = {.compensation = m_Exposure.compensation},
       .bloomStrength = m_IsBloomEnabled ? SceneView{}.bloomStrength : 0.0f,
       .sampleCount = m_SampleCount,
       .isAmbientOcclusionEnabled = m_IsAmbientOcclusionEnabled,
@@ -287,6 +287,17 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
       .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
       .isAmbientOcclusionViewEnabled = m_IsAmbientOcclusionViewEnabled,
    };
+}
+
+
+SceneView
+ViewportPanel::GetStillView(const Scene& scene) const {
+   SceneView view = GetSceneView(scene);
+   if (view.isAutoExposureEnabled) {
+      view.ev100 = m_AutoExposure.GetEv100().value_or(view.ev100);
+      view.isAutoExposureEnabled = false;
+   }
+   return view;
 }
 
 
@@ -460,15 +471,15 @@ ViewportPanel::FrameBounds(const BoundingBox& bounds) {
 }
 
 
-float
-ViewportPanel::GetEv100() const {
-   return m_Ev100;
+const ViewportExposure&
+ViewportPanel::GetExposure() const {
+   return m_Exposure;
 }
 
 
 void
-ViewportPanel::SetEv100(const float ev100) {
-   m_Ev100 = ev100;
+ViewportPanel::SetExposure(const ViewportExposure& exposure) {
+   m_Exposure = exposure;
 }
 
 
@@ -861,18 +872,18 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
       ImGui::SameLine(0.0f, groupSpacing);
       {
          const ScopedDisabled disabled(IsViewingGameCamera(scene));
-         if (Widgets::IconButton("##AutoExposure", DuotoneIcons::Aperture, "Automatic exposure: measure the image and adapt to it, as the eye does, instead of using a fixed exposure value. Through the game camera, the camera's own setting is used.", m_IsAutoExposureEnabled)) {
-            m_IsAutoExposureEnabled = !m_IsAutoExposureEnabled;
+         if (Widgets::IconButton("##AutoExposure", DuotoneIcons::Aperture, "Automatic exposure: measure the image and adapt to it, as the eye does, instead of using a fixed exposure value. Through the game camera, the camera's own setting is used.", m_Exposure.isAutomatic)) {
+            m_Exposure.isAutomatic = !m_Exposure.isAutomatic;
          }
          ImGui::SameLine(0.0f, buttonSpacing);
          ImGui::SetNextItemWidth(70_lp);
-         if (m_IsAutoExposureEnabled) {
-            Widgets::FloatValue("##ExposureCompensation", m_ExposureCompensation, {.speed = 0.02f, .min = -8.0f, .max = 8.0f, .format = "%+.1f EV"});
+         if (m_Exposure.isAutomatic) {
+            Widgets::FloatValue("##ExposureCompensation", m_Exposure.compensation, {.speed = 0.02f, .min = -8.0f, .max = 8.0f, .format = "%+.1f EV"});
          } else {
-            Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "EV %.1f"});
+            Widgets::FloatValue("##Ev100", m_Exposure.ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "EV %.1f"});
          }
       }
-      if (m_IsAutoExposureEnabled) {
+      if (m_Exposure.isAutomatic) {
          const std::optional<float> measured = m_AutoExposure.GetEv100();
          const std::string exposure = measured ? std::format(" Now EV {:.1f}.", *measured) : std::string();
          ImGui::SetItemTooltip("%s", std::format("Exposure compensation: stops added to the measured exposure. Positive brightens the image, negative darkens it.{} Through the game camera, the camera's own settings are used.", exposure).c_str());

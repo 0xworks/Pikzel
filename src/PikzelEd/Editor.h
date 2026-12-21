@@ -22,6 +22,7 @@
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/PackageJob.h"
 #include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/ProjectThumbnail.h"
 #include "PikzelEd/ScriptProject.h"
 #include "PikzelEd/Toasts.h"
@@ -51,7 +52,6 @@ class PrefabEditorPanel;
 class RagdollEditorPanel;
 class ScriptSystem;
 class ScriptsPanel;
-class ViewportPanel;
 
 // How the editor was left: quitting ends the program, closing the project goes back to the
 // launcher to choose another.
@@ -421,7 +421,9 @@ private:
    void DockNewPanel(const Panel& panel);
    void AddPanelSettingsHandler();
    void AddCodeEditorSettingsHandler();
+   void AddViewportSettingsHandler();
    void SavePanelStates();
+   void SaveViewportExposure();
    void DrawMenuBar();
    void DrawScriptsMenu();
    // What runs in the background, at the right of the menu bar: a compile and its progress, a
@@ -445,6 +447,9 @@ private:
    // AddPanelSettingsHandler). Before m_ImGui, which saves the file once more when it is
    // destroyed, after the panels have gone.
    std::map<std::string, bool, std::less<>> m_SavedPanelStates;
+   // The viewport's exposure, as saved in the same file (see AddViewportSettingsHandler), and
+   // before m_ImGui for the same reason.
+   ViewportExposure m_SavedViewportExposure;
    ImGuiLayer m_ImGui;
    // The worker threads for the frame's work, such as stepping physics, and for background
    // work, such as loading and compiling assets. Before the world, the asset manager and

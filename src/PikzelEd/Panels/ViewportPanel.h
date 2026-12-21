@@ -34,6 +34,18 @@ class UiDrawList;
 class UiRenderer;
 struct SceneView;
 
+// The editor camera's exposure, as set in the viewport's toolbar (see Renderer/Exposure.h and
+// Renderer/AutoExposure.h). The editor remembers it from one run to the next.
+struct ViewportExposure {
+   // Used when isAutomatic is off.
+   float ev100 = 15.0f;
+   bool isAutomatic = false;
+   // Stops added to the measured exposure when isAutomatic is on.
+   float compensation = 0.0f;
+
+   bool operator==(const ViewportExposure&) const = default;
+};
+
 // Shows the scene, seen through the editor camera, in a panel of its own.
 //
 // While the scene plays, it is seen through the game's camera instead: the scene's active
@@ -141,11 +153,17 @@ public:
    // editor camera's, with the toolbar's rendering options. As of the last OnImGui.
    SceneView GetSceneView(const Scene& scene) const;
 
+   // GetSceneView for rendering a single picture elsewhere, such as the project's thumbnail, as
+   // bright as the panel shows it. One frame cannot measure its own exposure (see
+   // Renderer/AutoExposure.h), so with automatic exposure the view is given, as a fixed
+   // exposure, the one the panel has adapted to. Call it after Render.
+   SceneView GetStillView(const Scene& scene) const;
+
    // Points the camera at a box, so that it fills the view.
    void FrameBounds(const BoundingBox& bounds);
 
-   float GetEv100() const;
-   void SetEv100(float ev100);
+   const ViewportExposure& GetExposure() const;
+   void SetExposure(const ViewportExposure& exposure);
 
    // Whether a playing scene is seen through its game camera (when it has one) rather than the
    // editor camera. The toolbar's Game Camera toggle, and the editor's Alt+C, change it.
@@ -285,7 +303,8 @@ private:
    // The outline's width in pixels of the texture, from the UI and display scales.
    float m_OutlineWidth = 2.0f;
    float m_NearDistance = 0.01f;
-   float m_Ev100 = 15.0f;
+   // The editor camera's. A game camera has its own.
+   ViewportExposure m_Exposure;
    // Off shows the image without bloom, through either camera.
    bool m_IsBloomEnabled = true;
    // Samples per pixel (see SceneView::sampleCount), through either camera.
@@ -305,13 +324,11 @@ private:
    bool m_IsGridVisible = true;
 
    // Automatic exposure (see Renderer/AutoExposure.h): what the main view and the camera
-   // preview have adapted to, and the editor camera's settings (a game camera has its own).
+   // preview have adapted to.
    // Each is reset when the camera it is seen through changes, so that the new view starts
    // from its own measurement rather than adapting from the last camera's.
    AutoExposure m_AutoExposure;
    AutoExposure m_PreviewAutoExposure;
-   bool m_IsAutoExposureEnabled = false;
-   float m_ExposureCompensation = 0.0f;
    // The camera each was last used for: the game camera's entity, or null for the editor camera.
    Entity m_AutoExposureCamera;
    Entity m_PreviewAutoExposureCamera;
