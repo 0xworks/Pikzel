@@ -4,6 +4,8 @@
 
 #include <rtm/vector4f.h>
 
+#include <algorithm>
+
 namespace Pikzel {
 
 SceneView
@@ -33,6 +35,15 @@ CreateSceneView(const Camera& camera, const rtm::matrix3x4f& world) {
          .maxEv100 = camera.MaxEv100,
       },
    };
+}
+
+
+float
+GetRenderScale(const SceneView& view, const uint32_t targetHeight) {
+   if (view.maxRenderHeight == 0 || targetHeight == 0) {
+      return view.renderScale;
+   }
+   return std::min(view.renderScale, static_cast<float>(view.maxRenderHeight) / static_cast<float>(targetHeight));
 }
 
 }

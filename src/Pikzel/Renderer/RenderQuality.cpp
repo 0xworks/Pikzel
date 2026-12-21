@@ -12,17 +12,22 @@ GetRenderQualitySettings(const RenderQuality quality) {
          // steps wider than a pixel.
          return {
             .renderScale = 0.65f,
+            .maxRenderHeight = 800,
             .sampleCount = 2,
             .isAmbientOcclusionEnabled = false,
             .shadowCascadeCount = 3,
             .isShadowFilterWide = false,
+            .isBloomFilterWide = false,
             .shadowMapSize = 1024,
+            .textureAnisotropy = 2,
          };
       case RenderQuality::Medium:
          return {
             .renderScale = 0.8f,
+            .maxRenderHeight = 1440,
             .sampleCount = 2,
             .shadowMapSize = 1536,
+            .textureAnisotropy = 4,
          };
       case RenderQuality::High:
          break;
@@ -34,10 +39,12 @@ GetRenderQualitySettings(const RenderQuality quality) {
 void
 ApplyRenderQuality(const RenderQualitySettings& settings, SceneView& view) {
    view.renderScale = settings.renderScale;
+   view.maxRenderHeight = settings.maxRenderHeight;
    view.sampleCount = settings.sampleCount;
    view.isAmbientOcclusionEnabled = settings.isAmbientOcclusionEnabled;
    view.shadowCascadeCount = settings.shadowCascadeCount;
    view.isShadowFilterWide = settings.isShadowFilterWide;
+   view.isBloomFilterWide = settings.isBloomFilterWide;
 }
 
 

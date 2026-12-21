@@ -248,6 +248,12 @@ public:
    // begin to be recorded. The same size again does nothing.
    void SetShadowMapSize(uint32_t size);
 
+   // Changes the most lookups anisotropic filtering takes for each read of a material's texture, from
+   // 1 (none) to 16, which it is to begin with. More keeps surfaces seen at a slant sharp. All views
+   // share the materials. Like SetShadowMapSize, a change waits for the GPU, so call it between
+   // frames, when the player changes a setting. The same value again does nothing.
+   void SetTextureAnisotropy(uint32_t anisotropy);
+
    // Starts a frame: records the work every view of it shares (see above) into commandList.
    // Call it once per frame, before any Render, RenderEntityIds or RenderEntityMask of the
    // frame, with the frame's Frame::inFlightIndex. WorldTransforms must be up to date
@@ -496,6 +502,8 @@ private:
    // tangent-space vector (1, 1, 1), whose x and y leave nothing for z to be rebuilt from.
    Texture m_WhiteTexture;
    Texture m_FlatNormalTexture;
+   // Before the sampler, which is made with it.
+   uint32_t m_TextureAnisotropy = 16;
    Sampler m_MaterialSampler;
    Sampler m_EnvironmentSampler;
    Sampler m_ShadowSampler;

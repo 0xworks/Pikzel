@@ -146,6 +146,19 @@ GetMaterialFeatures(const MaterialAsset& material) {
    if (material.transmissionWeight > 0.0f && !isWhollyMetallic) {
       features |= MaterialFeatureTransmission;
    }
+   if (material.emissionColorTexture) {
+      features |= MaterialFeatureEmissionTexture;
+   }
+   if (material.specularWeightTexture) {
+      features |= MaterialFeatureSpecularWeightTexture;
+   }
+   if (material.specularColorTexture) {
+      features |= MaterialFeatureSpecularColorTexture;
+   }
+   if (material.occlusionTexture) {
+      const bool isPacked = material.occlusionTexture == material.metalnessRoughnessTexture;
+      features |= isPacked ? MaterialFeaturePackedOcclusion : MaterialFeatureOcclusionTexture;
+   }
    return features;
 }
 

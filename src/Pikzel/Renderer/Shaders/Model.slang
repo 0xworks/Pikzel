@@ -197,6 +197,13 @@ static const uint MATERIAL_FEATURE_ANISOTROPY_TEXTURE = 16;
 // The material draws a procedural grid over its base color. Must match MaterialFeature in
 // GpuAssets.h.
 static const uint MATERIAL_FEATURE_GRID = 64;
+// The textures few materials have, read only by those that do. Must match MaterialFeature in
+// GpuAssets.h, which says more about packed occlusion.
+static const uint MATERIAL_FEATURE_EMISSION_TEXTURE = 128;
+static const uint MATERIAL_FEATURE_SPECULAR_WEIGHT_TEXTURE = 256;
+static const uint MATERIAL_FEATURE_SPECULAR_COLOR_TEXTURE = 512;
+static const uint MATERIAL_FEATURE_OCCLUSION_TEXTURE = 1024;
+static const uint MATERIAL_FEATURE_PACKED_OCCLUSION = 2048;
 
 // Must match GridSpace in AssetTypes.h.
 static const uint GRID_SPACE_WORLD = 0;
@@ -720,11 +727,20 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    }
    surface.baseMetalness = saturate(g_Material.baseMetalness * metalnessRoughness.b);
    surface.baseDiffuseRoughness = g_Material.baseDiffuseRoughness;
-   surface.specularWeight = g_Material.specularWeight * g_SpecularWeight.Sample(g_Sampler, input.uv).a;
-   surface.specularColor = g_Material.specularColor * g_SpecularColor.Sample(g_Sampler, input.uv).rgb;
+   surface.specularWeight = g_Material.specularWeight;
+   if (HasFeature(surface, MATERIAL_FEATURE_SPECULAR_WEIGHT_TEXTURE)) {
+      surface.specularWeight *= g_SpecularWeight.Sample(g_Sampler, input.uv).a;
+   }
+   surface.specularColor = g_Material.specularColor;
+   if (HasFeature(surface, MATERIAL_FEATURE_SPECULAR_COLOR_TEXTURE)) {
+      surface.specularColor *= g_SpecularColor.Sample(g_Sampler, input.uv).rgb;
+   }
    surface.specularRoughness = saturate(g_Material.specularRoughness * metalnessRoughness.g);
    surface.specularIor = g_Material.specularIor;
-   surface.emission = g_Material.emission * g_EmissionColor.Sample(g_Sampler, input.uv).rgb;
+   surface.emission = g_Material.emission;
+   if (HasFeature(surface, MATERIAL_FEATURE_EMISSION_TEXTURE)) {
+      surface.emission *= g_EmissionColor.Sample(g_Sampler, input.uv).rgb;
+   }
    surface.normal = normal;
 
    // The optional layers. Each is read only by materials that use it, behind a branch that
@@ -787,7 +803,12 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    // Transparent surfaces keep only their material's: the screen-space value at their pixel
    // belongs to the opaque surface behind them. SV_Position is the pixel's centre, so
    // truncating it gives its texel, with or without multisampling.
-   float occlusion = lerp(1.0, g_Occlusion.Sample(g_Sampler, input.uv).r, g_Material.occlusionStrength);
+   float occlusion = 1.0;
+   if (HasFeature(surface, MATERIAL_FEATURE_PACKED_OCCLUSION)) {
+      occlusion = lerp(1.0, metalnessRoughness.r, g_Material.occlusionStrength);
+   } else if (HasFeature(surface, MATERIAL_FEATURE_OCCLUSION_TEXTURE)) {
+      occlusion = lerp(1.0, g_Occlusion.Sample(g_Sampler, input.uv).r, g_Material.occlusionStrength);
+   }
    if (g_Frame.isAmbientOcclusionEnabled != 0 && g_Draw.isTransparent == 0) {
       const float screenOcclusion = g_AmbientOcclusion.Load(int3(int2(input.position.xy), 0));
       occlusion = min(occlusion, lerp(1.0, screenOcclusion, g_Frame.ambientOcclusionStrength));

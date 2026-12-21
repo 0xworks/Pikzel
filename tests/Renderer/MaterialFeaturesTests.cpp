@@ -82,6 +82,36 @@ TEST_CASE("Each optional layer sets its feature bit only when it is used", "[ren
 }
 
 
+TEST_CASE("Only the textures a material has are read", "[renderer][material]") {
+   pk::MaterialAsset material;
+
+   SECTION("textures nearly every material has") {
+      material.baseColorTexture = MakeTextureId(1);
+      material.normalTexture = MakeTextureId(2);
+      material.metalnessRoughnessTexture = MakeTextureId(3);
+      CHECK(pk::GetMaterialFeatures(material) == 0);
+   }
+
+   SECTION("textures few materials have") {
+      material.emissionColorTexture = MakeTextureId(1);
+      CHECK(pk::GetMaterialFeatures(material) == pk::MaterialFeatureEmissionTexture);
+      material.specularWeightTexture = MakeTextureId(2);
+      material.specularColorTexture = MakeTextureId(2);
+      CHECK(pk::GetMaterialFeatures(material) == (pk::MaterialFeatureEmissionTexture | pk::MaterialFeatureSpecularWeightTexture | pk::MaterialFeatureSpecularColorTexture));
+   }
+
+   SECTION("occlusion") {
+      material.occlusionTexture = MakeTextureId(1);
+      CHECK(pk::GetMaterialFeatures(material) == pk::MaterialFeatureOcclusionTexture);
+      material.metalnessRoughnessTexture = MakeTextureId(2);
+      CHECK(pk::GetMaterialFeatures(material) == pk::MaterialFeatureOcclusionTexture);
+      // One texture for all three is read once.
+      material.metalnessRoughnessTexture = MakeTextureId(1);
+      CHECK(pk::GetMaterialFeatures(material) == pk::MaterialFeaturePackedOcclusion);
+   }
+}
+
+
 TEST_CASE("Textures of unused layers are not bound", "[renderer][material]") {
    pk::MaterialAsset material;
    material.coatWeightTexture = MakeTextureId(1);

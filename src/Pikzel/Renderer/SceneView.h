@@ -7,6 +7,7 @@
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
 
+#include <cstdint>
 #include <numbers>
 #include <span>
 
@@ -45,6 +46,9 @@ struct SceneView {
    // blurred image. It shows only around light much brighter than its surroundings, such as
    // highlights, the sun and emissive surfaces. 0 turns bloom off, skipping its passes.
    float bloomStrength = 0.04f;
+   // Enlarge the bloom image to the target's size with a tent filter of nine lookups a pixel, rather
+   // than one bilinear lookup, which can show faint squares around small, very bright lights.
+   bool isBloomFilterWide = true;
    // Samples per pixel of the scene's colour and depth: 1, 2, 4 or 8 (see "Multisampling" in
    // docs/SceneRenderer.md). More smooth triangles' edges, and the edges of alpha-tested
    // (cut-out) surfaces, which are drawn with alpha to coverage when this is above 1. A count
@@ -55,6 +59,10 @@ struct SceneView {
    // docs/SceneRenderer.md); lines are still drawn at full size. The caller's depth target is
    // then left as it was, since the scene's depth is of another size.
    float renderScale = 1.0f;
+   // The most rows of pixels the scene is drawn with, or 0 for no limit. On a target so large that
+   // renderScale would give more, the scale is lowered to fit (see GetRenderScale). A fraction alone
+   // makes a 4K display cost four times what a 1080p one does.
+   uint32_t maxRenderHeight = 0;
    // How many cascades the directional light's shadows are split into, from 1 to 4 (see
    // ShadowCascades.h). Each is a pass over the scene; fewer stretch each map over more of the view.
    uint32_t shadowCascadeCount = 4;
@@ -82,6 +90,10 @@ struct SceneView {
    // Lines to draw over the scene (see DebugLine), which must outlive the Render call.
    std::span<const DebugLine> debugLines;
 };
+
+// The fraction of a target's width and height that view is drawn at, for a target targetHeight pixels
+// high: its renderScale, lowered if need be to keep to its maxRenderHeight.
+float GetRenderScale(const SceneView& view, uint32_t targetHeight);
 
 // The view through a Camera component whose entity has the world transform world (its
 // WorldTransform::Matrix). The camera looks down the transform's -Z axis with its Y axis up;

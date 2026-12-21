@@ -310,6 +310,8 @@ A view can be drawn smaller than its target and enlarged: `SceneView::renderScal
 
 **Depth.** The caller's depth target is of another size, so it is left alone. The view uses a depth texture of its own instead. An editor that draws a grid or an outline against the scene's depth must therefore keep the scale at 1, as Pikzel's does.
 
+**A limit.** A fraction alone lets the cost grow with the display: 65% of a 4K screen is still 2496x1404. `SceneView::maxRenderHeight` caps the rows of pixels drawn, lowering the scale further when the target is too high for it (`GetRenderScale`). 0, the default, is no limit.
+
 ### Quality presets
 
 `RenderQuality` (`Renderer/RenderQuality.h`) is one choice that stands for several settings, for a game's settings menu:
@@ -317,19 +319,26 @@ A view can be drawn smaller than its target and enlarged: `SceneView::renderScal
 | | Low | Medium | High |
 |---|---|---|---|
 | `renderScale` | 0.65 | 0.8 | 1 |
+| `maxRenderHeight` | 800 | 1440 | none |
 | `sampleCount` | 2 | 2 | 4 |
 | Ambient occlusion, with its depth prepass | off | on | on |
 | Shadow cascades | 3 | 4 | 4 |
 | Shadow map size | 1024 | 1536 | 2048 |
 | Shadow filter | 4 lookups | 9 | 9 |
+| Bloom's last enlargement | 1 lookup | 9 | 9 |
+| Texture anisotropy | 2 | 4 | 16 |
 
-High is the renderer's defaults, which a test holds it to, so adding or changing the others never changes how a game looks at its best. `ApplyRenderQuality` sets the view's part. The shadow map's size is the renderer's (`SceneRenderer::SetShadowMapSize`), because every view shares the map; changing it waits for the GPU and makes the map again, which also saves memory.
+High is the renderer's defaults, which a test holds it to, so adding or changing the others never changes how a game looks at its best. `ApplyRenderQuality` sets the view's part. The shadow map's size is the renderer's (`SceneRenderer::SetShadowMapSize`), because every view shares the map; changing it waits for the GPU and makes the map again, which also saves memory. The textures' anisotropy is the renderer's too (`SceneRenderer::SetTextureAnisotropy`), because every view shares the materials and their sampler.
+
+**Anisotropy.** A floor seen at a slant is squashed on screen in one direction. Anisotropic filtering takes several lookups along that direction, up to its limit, where ordinary filtering would blur. It applies to every texture a material reads, so it multiplies the texture work on exactly the surfaces, floors and long walls, that fill most of a street scene.
+
+**Bloom's enlargement and tone mapping** run at the target's full size whatever the render scale, so their lookups count for more the lower the scale is. The bloom image is already blurred, so one bilinear lookup in place of the tent filter is hard to see.
 
 `ChooseRenderQuality` picks the preset to start with: Low on an integrated GPU, High otherwise. That is a guess from the kind of GPU, made without measuring anything, so a game should let the player change it (`Application.RenderQuality`; see [Render quality](Scripting.md#render-quality)). Only the player uses the presets. The editor's viewport has settings of its own.
 
 With fewer than four cascades, the shader still chooses among four: the last one in use is given an end too far away to be reached, so nothing selects those after it.
 
-**What they save.** All GPU passes of one fixed view of a city scene, at 2880x1620 on an RTX 5090: 1.55 ms at High, 1.18 ms at Medium and 0.56 ms at Low. Dropping ambient occlusion and its prepass saves the most (0.69 ms), then the smaller main pass (0.37 ms to 0.18 ms). The cascades hardly change with their size (0.37 ms at High and Medium), as their cost is mostly vertices; the one fewer at Low is what brings them to 0.29 ms. An integrated GPU will divide its time differently, and has not been measured yet.
+**What they save.** All GPU passes of one fixed view of a city scene, at 2880x1620 on an RTX 5090: 1.55 ms at High, 1.18 ms at Medium and 0.56 ms at Low. Dropping ambient occlusion and its prepass saves the most (0.69 ms), then the smaller main pass (0.37 ms to 0.18 ms). The cascades hardly change with their size (0.37 ms at High and Medium), as their cost is mostly vertices; the one fewer at Low is what brings them to 0.29 ms. Those figures are from before the height limit, the anisotropy and the bloom lookup were part of the presets. Adding them, on another view of the same scene, took Low from 0.59 ms to 0.38 ms at 3840x2130, mostly by the height limit, but only from 0.36 ms to 0.34 ms at 1920x1200, where the limit does nothing and the cascades (0.16 ms) are the largest part. An integrated GPU will divide its time differently, and has not been measured yet.
 
 ## Skinned meshes
 

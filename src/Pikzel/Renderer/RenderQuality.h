@@ -18,21 +18,25 @@ enum class RenderQuality : int32_t {
 
 inline constexpr int32_t RenderQualityCount = 3;
 
-// What a preset sets. The fields are SceneView's, apart from shadowMapSize, which belongs to the
-// renderer (SceneRenderer::SetShadowMapSize), as every view shares its shadow maps.
+// What a preset sets. The fields are SceneView's, apart from shadowMapSize and textureAnisotropy,
+// which belong to the renderer (SceneRenderer::SetShadowMapSize and SetTextureAnisotropy), as every
+// view shares its shadow maps and materials.
 struct RenderQualitySettings {
    float renderScale = 1.0f;
+   uint32_t maxRenderHeight = 0;
    uint32_t sampleCount = 4;
    bool isAmbientOcclusionEnabled = true;
    uint32_t shadowCascadeCount = 4;
    bool isShadowFilterWide = true;
+   bool isBloomFilterWide = true;
    uint32_t shadowMapSize = 2048;
+   uint32_t textureAnisotropy = 16;
 };
 
 // High is the renderer's defaults. The others give up what costs the most for what it shows.
 RenderQualitySettings GetRenderQualitySettings(RenderQuality quality);
 
-// Sets the view's part of settings, leaving the rest of the view (its camera, exposure, bloom)
+// Sets the view's part of settings, leaving the rest of the view (its camera, exposure, bloom strength)
 // alone.
 void ApplyRenderQuality(const RenderQualitySettings& settings, SceneView& view);
 

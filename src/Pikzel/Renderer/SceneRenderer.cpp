@@ -313,12 +313,14 @@ struct ToneMapConstants {
    float bloomScale = 0.0f;
    uint32_t isAmbientOcclusionViewEnabled = 0;
    uint32_t isScaled = 0;
+   uint32_t isBloomFilterWide = 0;
 };
 
 static_assert(offsetof(ToneMapConstants, bloomStrength) == 8);
 static_assert(offsetof(ToneMapConstants, isAmbientOcclusionViewEnabled) == 16);
 static_assert(offsetof(ToneMapConstants, isScaled) == 20);
-static_assert(sizeof(ToneMapConstants) == 24);
+static_assert(offsetof(ToneMapConstants, isBloomFilterWide) == 24);
+static_assert(sizeof(ToneMapConstants) == 28);
 
 // Positions of the ranges in the exposure histogram passes' descriptor set, as in
 // ExposureHistogram.slang.
@@ -1133,6 +1135,19 @@ struct SceneRenderer::DrawItem {
 };
 
 
+namespace {
+
+// The one sampler every material texture is read with. Anisotropic filtering takes several lookups
+// along the direction a surface is squashed on screen, up to the number given, so that textures on
+// floors and walls seen at a slant stay sharp.
+Sampler
+CreateMaterialSampler(GraphicsDevice& device, const uint32_t anisotropy) {
+   return Sampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = anisotropy});
+}
+
+}
+
+
 SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const SwapChain& swapChain)
 : SceneRenderer(device, assets, SceneRendererSettings{.colorFormat = swapChain.GetFormat(), .depthFormat = swapChain.GetDepthFormat(), .framesInFlight = swapChain.GetFramesInFlight()}) {}
 
@@ -1153,7 +1168,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_Assets(assets)
 , m_WhiteTexture(device, {.width = 1, .height = 1, .format = Format::RGBA8Srgb}, std::array{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}})
 , m_FlatNormalTexture(device, {.width = 1, .height = 1, .format = Format::RGBA8Unorm}, std::array{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}})
-, m_MaterialSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::Repeat, .maxAnisotropy = 16})
+, m_MaterialSampler(CreateMaterialSampler(device, m_TextureAnisotropy))
 , m_EnvironmentSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_ShadowSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToBorder, .borderColor = BorderColor::OpaqueBlack, .compareOp = CompareOp::GreaterEqual})
 , m_BloomSampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
@@ -1273,6 +1288,25 @@ SceneRenderer::SetShadowMapSize(const uint32_t size) {
    for (std::vector<ViewResources>& frameViews : m_ViewResources) {
       for (ViewResources& view : frameViews) {
          view.frameSet.SetTexture(FrameBindingShadowMap, m_CascadeShadowMap);
+      }
+   }
+}
+
+
+void
+SceneRenderer::SetTextureAnisotropy(const uint32_t anisotropy) {
+   assert(anisotropy > 0 && "An anisotropy of 1 is the least: ordinary filtering");
+   if (anisotropy == m_TextureAnisotropy) {
+      return;
+   }
+   // Frames in flight may still be using the old sampler, through the sets changed below.
+   m_Device.WaitIdle();
+   m_TextureAnisotropy = anisotropy;
+   m_MaterialSampler = CreateMaterialSampler(m_Device, anisotropy);
+   m_DefaultMaterial->descriptorSet.SetSampler(MaterialBindingSampler, m_MaterialSampler);
+   for (auto& [id, slot] : m_Materials) {
+      if (slot.resource) {
+         slot.resource->descriptorSet.SetSampler(MaterialBindingSampler, m_MaterialSampler);
       }
    }
 }
@@ -2249,8 +2283,9 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const bool isMultisampled = sampleCount > 1;
    // The size the scene is drawn at (see "Render scale" in SceneRenderer.h).
    assert(view.renderScale > 0.0f && view.renderScale <= 1.0f && "SceneView::renderScale must be above 0 and at most 1");
-   const auto scale = [&](const uint32_t size) {
-      return std::max(static_cast<uint32_t>(std::lround(static_cast<float>(size) * view.renderScale)), 1u);
+   const float renderScale = GetRenderScale(view, colorTarget.GetHeight());
+   const auto scale = [renderScale](const uint32_t size) {
+      return std::max(static_cast<uint32_t>(std::lround(static_cast<float>(size) * renderScale)), 1u);
    };
    const uint32_t width = scale(colorTarget.GetWidth());
    const uint32_t height = scale(colorTarget.GetHeight());
@@ -2581,6 +2616,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       .bloomScale = 1.0f / static_cast<float>(bloomTexture.GetMipCount()),
       .isAmbientOcclusionViewEnabled = isAmbientOcclusionEnabled && view.isAmbientOcclusionViewEnabled ? 1u : 0u,
       .isScaled = isScaled ? 1u : 0u,
+      .isBloomFilterWide = view.isBloomFilterWide ? 1u : 0u,
    };
    {
       PKZL_PROFILE_SCOPE("Tone map");

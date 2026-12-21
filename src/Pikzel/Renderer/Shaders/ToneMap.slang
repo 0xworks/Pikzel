@@ -43,6 +43,8 @@ struct ToneMapConstants {
    uint isAmbientOcclusionViewEnabled;
    // Not 0: the HDR image is smaller than the target, and has to be enlarged.
    uint isScaled;
+   // Not 0: enlarge the bloom image with the tent filter, rather than one bilinear lookup.
+   uint isBloomFilterWide;
 };
 
 [[vk::push_constant]] ConstantBuffer<ToneMapConstants> g_Constants : register(b0, space0);
@@ -101,7 +103,14 @@ float3 SampleSceneScaled(float2 uv) {
 
 // The bloom image enlarged to the target's size with the same 3x3 tent filter Bloom.slang's
 // upsample uses, so the last step up is as smooth as the others.
+//
+// The narrow filter, for slower GPUs, is a single bilinear lookup. This pass runs at the target's
+// full size whatever the render scale, so its lookups are among the few costs that scale does not
+// lower.
 float3 SampleBloom(float2 uv) {
+   if (g_Constants.isBloomFilterWide == 0) {
+      return g_Bloom.SampleLevel(g_Sampler, uv, 0.0).rgb;
+   }
    uint width, height;
    g_Bloom.GetDimensions(width, height);
    const float2 texel = 1.0 / float2(width, height);

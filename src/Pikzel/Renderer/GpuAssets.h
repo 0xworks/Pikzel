@@ -153,9 +153,20 @@ enum MaterialFeature : uint32_t {
    // The procedural grid pattern (MaterialGrid), drawn over the base color. Not part of OpenPBR:
    // only Model.slang reads it.
    MaterialFeatureGrid = 64,
+   // Which of the textures few materials have are there to be read. A material without one is given
+   // a white placeholder, which changes nothing but costs a lookup in every pixel, so the shader
+   // skips it. The textures nearly every material has are always read.
+   MaterialFeatureEmissionTexture = 128,
+   MaterialFeatureSpecularWeightTexture = 256,
+   MaterialFeatureSpecularColorTexture = 512,
+   // At most one of these two. glTF keeps occlusion in the red channel of its texture, and roughness
+   // and metalness in green and blue, so that one texture can hold all three. When it does, the
+   // lookup for roughness and metalness has already read the occlusion.
+   MaterialFeatureOcclusionTexture = 1024,
+   MaterialFeaturePackedOcclusion = 2048,
 };
 
-// Which features a material uses: each layer whose weight (for anisotropy, its strength) is
+// Which features a material uses: the textures it has, as above, and each layer whose weight (for anisotropy, its strength) is
 // above 0. Transmission also needs a dielectric: a fully metallic material has none. A layer of weight 0 has no effect, so leaving its bit clear changes only the cost.
 uint32_t GetMaterialFeatures(const MaterialAsset& material);
 

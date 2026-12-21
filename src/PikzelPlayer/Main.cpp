@@ -317,6 +317,7 @@ Run(const std::filesystem::path& gameDirectory) {
 
       const pk::RenderQualitySettings qualitySettings = pk::GetRenderQualitySettings(renderQuality);
       sceneRenderer.SetShadowMapSize(qualitySettings.shadowMapSize);
+      sceneRenderer.SetTextureAnisotropy(qualitySettings.textureAnisotropy);
       auto frame = swapChain.BeginFrame();
       if (!frame) {
          continue;

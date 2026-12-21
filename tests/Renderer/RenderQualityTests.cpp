@@ -17,6 +17,8 @@ TEST_CASE("High quality leaves a view as it is by default", "[renderer][quality]
    CHECK(view.isAmbientOcclusionEnabled == expected.isAmbientOcclusionEnabled);
    CHECK(view.shadowCascadeCount == expected.shadowCascadeCount);
    CHECK(view.isShadowFilterWide == expected.isShadowFilterWide);
+   CHECK(view.maxRenderHeight == expected.maxRenderHeight);
+   CHECK(view.isBloomFilterWide == expected.isBloomFilterWide);
 }
 
 
@@ -33,7 +35,29 @@ TEST_CASE("Each quality preset costs no more than the one above it", "[renderer]
          CHECK(settings.shadowCascadeCount <= above.shadowCascadeCount);
          CHECK((!settings.isShadowFilterWide || above.isShadowFilterWide));
          CHECK(settings.shadowMapSize < above.shadowMapSize);
+         CHECK((!settings.isBloomFilterWide || above.isBloomFilterWide));
+         CHECK(settings.textureAnisotropy < above.textureAnisotropy);
+         // 0 is no limit, so only the best may have it.
+         CHECK(settings.maxRenderHeight > 0);
+         CHECK((above.maxRenderHeight == 0 || settings.maxRenderHeight < above.maxRenderHeight));
       }
+   }
+}
+
+
+TEST_CASE("A view's render scale is lowered only on targets too high for its limit", "[renderer][quality]") {
+   pk::SceneView view;
+   view.renderScale = 0.5f;
+   SECTION("no limit") {
+      CHECK(pk::GetRenderScale(view, 4320) == 0.5f);
+   }
+   SECTION("a limit") {
+      view.maxRenderHeight = 800;
+      CHECK(pk::GetRenderScale(view, 1080) == 0.5f);
+      CHECK(pk::GetRenderScale(view, 1600) == 0.5f);
+      CHECK(pk::GetRenderScale(view, 3200) == 0.25f);
+      // Never enlarged to reach the limit.
+      CHECK(pk::GetRenderScale(view, 100) == 0.5f);
    }
 }
 
