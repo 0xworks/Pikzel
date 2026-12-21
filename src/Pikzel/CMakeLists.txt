@@ -251,6 +251,8 @@ target_sources(
       Renderer/Sampler.cpp
       Renderer/SceneRenderer.h
       Renderer/SceneRenderer.cpp
+      Renderer/RenderQuality.h
+      Renderer/RenderQuality.cpp
       Renderer/SceneView.h
       Renderer/SceneView.cpp
       Renderer/Shader.h

@@ -746,6 +746,42 @@ SetFullscreen(ScriptContext* context, const int32_t isFullscreen) {
 
 
 int32_t
+GetRenderQuality(ScriptContext* context, int32_t* quality) {
+   return CallSafely("GetRenderQuality", 0, [&] {
+      if (!IsScriptContextValid(context) || !quality) {
+         return 0;
+      }
+      if (!context->renderQuality) {
+         PKZL_LOG_ERROR("A script asked for the render quality where there is no game (outside a world).");
+         return 0;
+      }
+      *quality = static_cast<int32_t>(*context->renderQuality);
+      return 1;
+   });
+}
+
+
+int32_t
+SetRenderQuality(ScriptContext* context, const int32_t quality) {
+   return CallSafely("SetRenderQuality", 0, [&] {
+      if (!IsScriptContextValid(context)) {
+         return 0;
+      }
+      if (!context->renderQuality) {
+         PKZL_LOG_ERROR("A script set the render quality where there is no game (outside a world). It was ignored.");
+         return 0;
+      }
+      if (quality < 0 || quality >= RenderQualityCount) {
+         PKZL_LOG_ERROR("A script set the render quality to {}, which is not a RenderQuality. It was ignored.", quality);
+         return 0;
+      }
+      *context->renderQuality = static_cast<RenderQuality>(quality);
+      return 1;
+   });
+}
+
+
+int32_t
 RequestSceneLoad(ScriptContext* context, const ScriptGuid* scene) {
    return CallSafely("RequestSceneLoad", 0, [&] {
       if (!IsScriptContextValid(context) || !scene) {
@@ -872,6 +908,8 @@ SetScriptApiFunctions(NativeApi& api) {
    api.requestQuit = &RequestQuit;
    api.getFullscreen = &GetFullscreen;
    api.setFullscreen = &SetFullscreen;
+   api.getRenderQuality = &GetRenderQuality;
+   api.setRenderQuality = &SetRenderQuality;
    api.requestSceneLoad = &RequestSceneLoad;
    api.getParent = &GetParent;
    api.setParent = &SetParent;

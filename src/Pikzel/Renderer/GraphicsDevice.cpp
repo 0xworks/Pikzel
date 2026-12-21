@@ -295,6 +295,12 @@ GraphicsDevice::GetTextureCopyRowAlignment() const {
 
 
 bool
+GraphicsDevice::IsIntegrated() const {
+   return m_Nri->GetDeviceDesc(*m_Device).adapterDesc.architecture == nri::Architecture::INTEGRATED;
+}
+
+
+bool
 GraphicsDevice::IsSampleCountSupported(const Format format, const uint32_t sampleCount) const {
    const nri::FormatSupportBits support = m_Nri->GetFormatSupport(*m_Device, ToNri(format));
    switch (sampleCount) {

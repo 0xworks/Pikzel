@@ -100,6 +100,7 @@ target_sources(
       Renderer/MultisampleTests.cpp
       Renderer/PbrFurnaceTests.cpp
       Renderer/ShadowCascadesTests.cpp
+      Renderer/RenderQualityTests.cpp
       Renderer/SceneViewTests.cpp
       Renderer/ShaderTypesTests.cpp
       Scene/AnimationThreadingTests.cpp

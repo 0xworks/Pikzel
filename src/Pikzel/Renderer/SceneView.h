@@ -50,6 +50,17 @@ struct SceneView {
    // (cut-out) surfaces, which are drawn with alpha to coverage when this is above 1. A count
    // the device does not support falls back to the largest it does below it.
    uint32_t sampleCount = 4;
+   // The size the scene is drawn at, as a fraction of the target's width and height, above 0 and up
+   // to 1. Below 1, tone mapping enlarges it to the target's size (see "Render scale" in
+   // docs/SceneRenderer.md); lines are still drawn at full size. The caller's depth target is
+   // then left as it was, since the scene's depth is of another size.
+   float renderScale = 1.0f;
+   // How many cascades the directional light's shadows are split into, from 1 to 4 (see
+   // ShadowCascades.h). Each is a pass over the scene; fewer stretch each map over more of the view.
+   uint32_t shadowCascadeCount = 4;
+   // Soften shadow edges (of directional and spot lights) with nine lookups, over about four texels,
+   // rather than four, over about three.
+   bool isShadowFilterWide = true;
    // Darken the light from the surroundings where nearby geometry hides part of them, such as
    // under a character's feet and in corners (see "Ambient occlusion" in docs/Lighting.md). Off skips the
    // depth prepass and the ambient occlusion passes.

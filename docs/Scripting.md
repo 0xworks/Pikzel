@@ -322,6 +322,10 @@ The frame the request came from runs to its end, `OnLateUpdate` included, so the
 
 `Application.IsFullscreen` reads and changes whether the game fills the screen, for a settings menu's toggle. It works as quitting does, for the same reason: the window is the program's, not the world's. The world holds a flag (`GameplayContext::isFullscreen`, which `getFullscreen` and `setFullscreen` read and set through the `ScriptContext`). `PikzelPlayer` sets it from its window before each frame and, after the frame, makes the window match what gameplay left (`Window::SetFullscreen`). A change therefore reads back at once and shows from the next frame. The editor and `PikzelRun` leave the flag alone: the editor keeps its own window, so a game's toggle there changes only what the game reads back.
 
+### Render quality
+
+`Application.RenderQuality` reads and changes how well the game is drawn: `Low`, `Medium` or `High` (see [Quality presets](SceneRenderer.md#quality-presets)). It works as full screen does: the world holds the value (`GameplayContext::renderQuality`), and `PikzelPlayer` sets it before each frame and draws the frame with what gameplay left. The player keeps it from scene to scene, but not from one run to the next. It starts as a guess from the kind of GPU, so a game should save only what the player chose, not what it read. The editor and `PikzelRun` leave the value alone, so a change there only reads back.
+
 ### Changing scene
 
 A script field of type `Scene` names a scene asset, picked in the properties panel from the project's scenes and saved as its id, as a `Prefab` field is. `Load()` asks for that scene to play in place of the one playing, such as from a level's Next button. It works as quitting does: `requestSceneLoad` stores the scene's id in the world (`GameplayContext::requestedScene`), and the program running it loads the scene after the frame (`World::GetRequestedScene`, then `World::SetScene`, which forgets the request with the rest of the runtime state; see "Changing scene" in `Scene/World.h`). Loading is left to the program because each finds scenes its own way:

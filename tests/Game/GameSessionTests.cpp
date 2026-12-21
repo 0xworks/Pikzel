@@ -114,6 +114,33 @@ TEST_CASE("A game's script can end it", "[game][scripting]") {
 }
 
 
+TEST_CASE("A game's script can change the render quality, which its program follows", "[game][scripting]") {
+   const TemporaryDirectory directory("GameSessionQuality");
+   pk::JobPool frameJobs({.name = "Frame worker", .threadCount = 1});
+   pk::JobPool backgroundJobs({.name = "Background worker", .threadCount = 1});
+   pk::AssetManager assets({.directory = directory.GetPath()}, backgroundJobs);
+   const LogCapture log;
+
+   pk::GameSession session(assets, frameJobs, pk::ProjectSettings{}, GetTestScriptsPath());
+   WriteCubeScene(directory.GetPath(), session.GetComponents(), "Tests.QualityScript");
+   session.LoadScene(s_SceneId);
+   pk::World& world = session.GetWorld();
+
+   // The script starts from what the program set.
+   world.SetRenderQuality(pk::RenderQuality::Medium);
+   world.Update({}, 1.0f / 60.0f);
+   CHECK(world.GetRenderQuality() == pk::RenderQuality::Low);
+   // There is nothing below Low, so the change is refused.
+   world.Update({}, 1.0f / 60.0f);
+   CHECK(world.GetRenderQuality() == pk::RenderQuality::Low);
+   CHECK(log.GetMessages("Quality ") == std::vector<std::string>{"Quality Medium to Low", "Quality Low to Low"});
+
+   // It is runtime state, like the rest of what gameplay asks of the program.
+   world.SetSimulating(false);
+   CHECK(world.GetRenderQuality() == pk::RenderQuality::High);
+}
+
+
 TEST_CASE("A game's script can change scene, which its program loads after the frame", "[game][scripting]") {
    const TemporaryDirectory directory("GameSessionSceneLoad");
    pk::JobPool frameJobs({.name = "Frame worker", .threadCount = 1});

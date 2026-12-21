@@ -2,6 +2,7 @@
 
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Renderer/DebugLine.h"
+#include "Pikzel/Renderer/RenderQuality.h"
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Scripting/ScriptComponents.h"
 #include "Pikzel/Scripting/ScriptInterop.h"
@@ -90,6 +91,10 @@ struct ScriptContext {
    // GameplayContext::isFullscreen). Null where there is none (a context made outside a World),
    // which they report.
    bool* isFullscreen = nullptr;
+   // How well the game is drawn, which getRenderQuality reads and setRenderQuality sets (see
+   // GameplayContext::renderQuality). Null where there is none (a context made outside a World),
+   // which they report.
+   RenderQuality* renderQuality = nullptr;
    // The scene the game should change to, which requestSceneLoad sets (see
    // GameplayContext::requestedScene). Null where there is none (a context made outside a World),
    // which requestSceneLoad reports.

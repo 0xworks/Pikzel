@@ -302,6 +302,35 @@ When the maps to use change, the renderer waits for the GPU to go idle before po
 
 ModelViewer adds the environment entity after loading the model's assets, because the simple sky's intensity is chosen from the scene's lights and bounds, which need the meshes uploaded first. A panorama given with `--environment` is added to the asset manager directly (`AssetManager::Add`), as the model's parts are.
 
+### Render scale
+
+A view can be drawn smaller than its target and enlarged: `SceneView::renderScale`, a fraction of the width and height, 1 by default. At 0.65 there are 42% as many pixels to shade, so it is the strongest single setting on a GPU limited by its pixels, as integrated ones are. The depth prepass, ambient occlusion, the main pass and bloom all work at the smaller size. Tone mapping, which already reads every pixel of the HDR target, enlarges it as it goes, so there is no extra pass. Lines, and the game's UI, are drawn after it, at full size, and stay sharp.
+
+**Why Catmull-Rom.** Bilinear filtering only averages, and looks soft. A Catmull-Rom filter weights the texels further out slightly negatively, which keeps edges crisper, for five lookups a pixel (`SampleSceneScaled` in `ToneMap.slang`). Negative weights overshoot beside strong edges, so the result is kept within the range of the texels read. Filters that adapt to edges (such as FSR 1) are sharper still, but longer. Temporal upscalers (FSR 2 and later, XeSS, DLSS) gain real detail from earlier frames, but need motion vectors, which the renderer does not have yet. At scale 1 each pixel is read as it is, so the image is unchanged.
+
+**Depth.** The caller's depth target is of another size, so it is left alone. The view uses a depth texture of its own instead. An editor that draws a grid or an outline against the scene's depth must therefore keep the scale at 1, as Pikzel's does.
+
+### Quality presets
+
+`RenderQuality` (`Renderer/RenderQuality.h`) is one choice that stands for several settings, for a game's settings menu:
+
+| | Low | Medium | High |
+|---|---|---|---|
+| `renderScale` | 0.65 | 0.8 | 1 |
+| `sampleCount` | 2 | 2 | 4 |
+| Ambient occlusion, with its depth prepass | off | on | on |
+| Shadow cascades | 3 | 4 | 4 |
+| Shadow map size | 1024 | 1536 | 2048 |
+| Shadow filter | 4 lookups | 9 | 9 |
+
+High is the renderer's defaults, which a test holds it to, so adding or changing the others never changes how a game looks at its best. `ApplyRenderQuality` sets the view's part. The shadow map's size is the renderer's (`SceneRenderer::SetShadowMapSize`), because every view shares the map; changing it waits for the GPU and makes the map again, which also saves memory.
+
+`ChooseRenderQuality` picks the preset to start with: Low on an integrated GPU, High otherwise. That is a guess from the kind of GPU, made without measuring anything, so a game should let the player change it (`Application.RenderQuality`; see [Render quality](Scripting.md#render-quality)). Only the player uses the presets. The editor's viewport has settings of its own.
+
+With fewer than four cascades, the shader still chooses among four: the last one in use is given an end too far away to be reached, so nothing selects those after it.
+
+**What they save.** All GPU passes of one fixed view of a city scene, at 2880x1620 on an RTX 5090: 1.55 ms at High, 1.18 ms at Medium and 0.56 ms at Low. Dropping ambient occlusion and its prepass saves the most (0.69 ms), then the smaller main pass (0.37 ms to 0.18 ms). The cascades hardly change with their size (0.37 ms at High and Medium), as their cost is mostly vertices; the one fewer at Low is what brings them to 0.29 ms. An integrated GPU will divide its time differently, and has not been measured yet.
+
 ## Skinned meshes
 
 A mesh asset with a skin is drawn posed by the nearest `SkeletonPose` at or above its entity that holds a pose of its skeleton (see [Animation.md](Animation.md)). Each `Render` first skins every such mesh instance in a compute pass (`Skinning.slang`), then draws it like any other mesh, from the skinned vertices:

@@ -97,6 +97,11 @@ struct FrameConstants {
    uint isAmbientOcclusionEnabled;
    // How strongly it darkens: 0 not at all, 1 as computed.
    float ambientOcclusionStrength;
+   // Non-zero for the wider of FilterShadowMap's two filters.
+   uint isShadowFilterWide;
+   uint padding0;
+   uint padding1;
+   uint padding2;
    Light lights[MAX_LIGHTS];
 };
 
@@ -388,11 +393,22 @@ CascadeChoice SelectCascade(float3 worldPosition) {
 // Percentage-closer filtering of one layer of a shadow map array: a 3x3 grid of comparison
 // lookups, one texel apart, each itself blending the 2x2 texels around it. The third
 // texture coordinate picks the layer; filtering stays within it. Returns the fraction lit.
+//
+// The narrow filter, for slower GPUs, is a 2x2 grid instead: less than half the lookups, for
+// edges softened over about three texels rather than four.
 float FilterShadowMap(Texture2DArray map, float2 uv, uint layer, float depth) {
    float width, height, layerCount;
    map.GetDimensions(width, height, layerCount);
    const float2 texelSize = 1.0 / float2(width, height);
    float sum = 0.0;
+   if (g_Frame.isShadowFilterWide == 0) {
+      [unroll]
+      for (int i = 0; i < 4; ++i) {
+         const float2 offset = float2(i & 1, i >> 1) - 0.5;
+         sum += map.SampleCmpLevelZero(g_ShadowSampler, float3(uv + offset * texelSize, layer), depth);
+      }
+      return sum / 4.0;
+   }
    [unroll]
    for (int y = -1; y <= 1; ++y) {
       [unroll]

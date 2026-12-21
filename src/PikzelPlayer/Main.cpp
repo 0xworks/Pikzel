@@ -47,6 +47,7 @@
 #include "Pikzel/Renderer/AutoExposure.h"
 #include "Pikzel/Renderer/Color.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
+#include "Pikzel/Renderer/RenderQuality.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SceneView.h"
 #include "Pikzel/Renderer/SwapChain.h"
@@ -241,6 +242,8 @@ Run(const std::filesystem::path& gameDirectory) {
    // the input resumes from what is held then, so a key released meanwhile is not still down, and
    // the cursor's jump is not a turn of the camera.
    bool wasActive = true;
+   // Until the game sets another (see "Quality" in World.h).
+   pk::RenderQuality renderQuality = pk::ChooseRenderQuality(device);
    pk::Entity exposedCamera;
    bool isMissingCameraReported = false;
    auto lastFrameTime = std::chrono::steady_clock::now();
@@ -273,7 +276,9 @@ Run(const std::filesystem::path& gameDirectory) {
       // Gameplay reads whether the window is full screen, and may change it, such as from a
       // settings menu (see "Full screen" in World.h); the window follows after the frame. The swap
       // chain takes the new size at its next frame.
+      // The render quality works the same way.
       world.SetFullscreen(window.IsFullscreen());
+      world.SetRenderQuality(renderQuality);
       world.Update(window.ConsumeInputFrame(), deltaTime);
       // The game ended itself (Application.Quit). The frame it asked from is not drawn: the window
       // is about to close.
@@ -284,6 +289,7 @@ Run(const std::filesystem::path& gameDirectory) {
       if (world.IsFullscreen() != window.IsFullscreen()) {
          window.SetFullscreen(world.IsFullscreen());
       }
+      renderQuality = world.GetRenderQuality();
       // The game asked for another scene (Scene.Load). The frame it asked from is not drawn: the
       // loading screen replaces it. A scene that cannot be loaded leaves the game where it was.
       if (const pk::AssetId scene = world.GetRequestedScene(); !scene.IsNull()) {
@@ -309,6 +315,8 @@ Run(const std::filesystem::path& gameDirectory) {
          world.ResumeInput();
       }
 
+      const pk::RenderQualitySettings qualitySettings = pk::GetRenderQualitySettings(renderQuality);
+      sceneRenderer.SetShadowMapSize(qualitySettings.shadowMapSize);
       auto frame = swapChain.BeginFrame();
       if (!frame) {
          continue;
@@ -323,6 +331,7 @@ Run(const std::filesystem::path& gameDirectory) {
          }
          pk::SceneView view = pk::CreateSceneView(scene.Get<pk::Camera>(camera), scene.Get<pk::WorldTransform>(camera).Matrix);
          view.autoExposure = &autoExposure;
+         pk::ApplyRenderQuality(qualitySettings, view);
          sceneRenderer.BeginFrame(scene, frame->commandList, frame->inFlightIndex);
          sceneRenderer.Render(scene, view, *frame);
       } else {

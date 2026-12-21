@@ -222,7 +222,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [ ] Memory sub-allocation and asynchronous uploads
 - [ ] Clustered lighting for many lights
 - [ ] Instancing and GPU-driven rendering
-- [ ] Ray tracing, denoising and upscaling
+- [x] Render scale and quality presets
+- [ ] Ray tracing, denoising and temporal upscaling
 
 ### Scene and ECS
 

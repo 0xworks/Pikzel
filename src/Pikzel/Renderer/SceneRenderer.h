@@ -111,6 +111,12 @@ struct ScissorRect;
 // target is still the one drawn with, so it holds the scene's depth afterwards, for an
 // editor's grid, say.
 //
+// Render scale
+// ------------
+// A view can be drawn smaller than its target (SceneView::renderScale). Steps 3 to 8 then work at
+// the smaller size, and tone mapping enlarges the result, so lines, and a UI drawn afterwards,
+// stay sharp. The caller's depth target, being of another size, is not written.
+//
 // Scene colour
 // ------------
 // A transmissive surface (glass, water: OpenPBR's transmission) shows what is behind it, bent
@@ -235,6 +241,13 @@ public:
    // LoadAssets). Uses WorldTransforms as they are: update them first.
    std::optional<BoundingBox> ComputeBounds(const Scene& scene) const;
 
+   // Changes the width and height of each cascade of the directional light's shadow map, 2048 texels
+   // to begin with. All views share the map, so this is the renderer's setting, not a view's. A
+   // change makes the map again, waiting for the GPU to finish any frames in flight, so it is for
+   // when the player changes a setting. Call it between frames: before the frame's commands
+   // begin to be recorded. The same size again does nothing.
+   void SetShadowMapSize(uint32_t size);
+
    // Starts a frame: records the work every view of it shares (see above) into commandList.
    // Call it once per frame, before any Render, RenderEntityIds or RenderEntityMask of the
    // frame, with the frame's Frame::inFlightIndex. WorldTransforms must be up to date
@@ -302,6 +315,9 @@ private:
       DescriptorSet depthPrepassSet;
       std::optional<Buffer> lineVertices;
       std::optional<Texture> hdrTarget;
+      // Depth for the main pass, when it is drawn at another size from the caller's depth target
+      // (see "Render scale" above) with one sample per pixel.
+      std::optional<Texture> scaledDepth;
       // The depth prepass's single-sampled depth (see "Depth prepass" in
       // docs/SceneRenderer.md).
       std::optional<Texture> prepassDepth;
@@ -446,7 +462,7 @@ private:
    // Makes the view's HDR target, bloom chain and scene colour chain for a target of this size,
    // if it has none of that size yet, and points its descriptor sets at them. With more than
    // one sample, makes its multisampled targets too, else releases them.
-   void PrepareViewTargets(ViewResources& resources, uint32_t width, uint32_t height, uint32_t sampleCount);
+   void PrepareViewTargets(ViewResources& resources, uint32_t width, uint32_t height, uint32_t sampleCount, bool isScaled);
 
    // Records the ambient occlusion passes (see Gtao.slang), from the depth prepass's depth (in
    // the ShaderResource state) into the view's ambient occlusion texture, which they leave in

@@ -124,6 +124,10 @@ public:
 
    GraphicsApi GetApi() const;
 
+   // Whether the GPU is part of the CPU's chip, sharing its memory and power, rather than a
+   // graphics card.
+   bool IsIntegrated() const;
+
    // The alignment, in bytes, of each row of texels in a buffer that a texture is copied to
    // (see CommandList::CopyTextureToBuffer). 256 on D3D12; usually smaller on Vulkan.
    uint32_t GetTextureCopyRowAlignment() const;

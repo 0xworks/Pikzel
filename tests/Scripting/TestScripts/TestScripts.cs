@@ -97,6 +97,17 @@ public class QuitScript : Script {
 }
 
 
+// Lowers the render quality a step each frame, as a settings menu's button would, and logs what it
+// reads before and after. Past the lowest, it sets a value that is not a quality.
+public class QualityScript : Script {
+   protected override void OnUpdate(float deltaTime) {
+      RenderQuality before = Application.RenderQuality;
+      Application.RenderQuality = before - 1;
+      Log.Info($"Quality {before} to {Application.RenderQuality}");
+   }
+}
+
+
 // Loads the scene its Next field names on its second frame, as a level's Next button would.
 public class SceneLoadScript : Script {
    public Scene Next;

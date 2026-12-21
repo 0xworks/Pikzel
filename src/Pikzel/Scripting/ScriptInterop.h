@@ -440,6 +440,11 @@ struct NativeApi {
    // has a window to change: the editor keeps its own.
    int32_t (*getFullscreen)(ScriptContext* context, int32_t* isFullscreen);
    int32_t (*setFullscreen)(ScriptContext* context, int32_t isFullscreen);
+   // How well the game is drawn (Pikzel.Application.RenderQuality, see "Quality" in Scene/World.h),
+   // as a RenderQuality. Any other value is refused. A change applies from this frame's drawing,
+   // where the program running the game follows it: the editor does not.
+   int32_t (*getRenderQuality)(ScriptContext* context, int32_t* quality);
+   int32_t (*setRenderQuality)(ScriptContext* context, int32_t quality);
    // Asks for the scene with the given asset id to play in place of this one once this frame is
    // over (Pikzel.Scene.Load, see "Changing scene" in Scene/World.h). A null id is refused.
    int32_t (*requestSceneLoad)(ScriptContext* context, const ScriptGuid* scene);

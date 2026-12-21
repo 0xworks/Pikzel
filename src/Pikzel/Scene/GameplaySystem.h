@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetId.h"
+#include "Pikzel/Renderer/RenderQuality.h"
 
 #include <cstdint>
 
@@ -56,6 +57,9 @@ struct GameplayContext {
    // that, such as from a settings menu; the program running the world changes its window to match
    // after the frame.
    bool& isFullscreen;
+   // How well the game is drawn (see "Quality" in World.h). Gameplay sets it to change that, such as
+   // from a settings menu; the program running the world draws the frame with it.
+   RenderQuality& renderQuality;
    // The scene the game should change to (see "Changing scene" in World.h), or null for none.
    // Gameplay sets it to ask, such as from a level's Next button; the program running the world
    // loads the scene after the frame.

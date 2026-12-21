@@ -111,6 +111,7 @@ World::Update(InputFrame input, const float deltaTime) {
       .timeScale = m_TimeScale,
       .isQuitRequested = m_IsQuitRequested,
       .isFullscreen = m_IsFullscreen,
+      .renderQuality = m_RenderQuality,
       .requestedScene = m_RequestedScene,
       .deltaTime = m_DeltaTime,
       .unscaledDeltaTime = m_UnscaledDeltaTime,
@@ -285,6 +286,18 @@ World::IsFullscreen() const {
 void
 World::SetFullscreen(const bool isFullscreen) {
    m_IsFullscreen = isFullscreen;
+}
+
+
+RenderQuality
+World::GetRenderQuality() const {
+   return m_RenderQuality;
+}
+
+
+void
+World::SetRenderQuality(const RenderQuality quality) {
+   m_RenderQuality = quality;
 }
 
 
@@ -478,6 +491,7 @@ World::ClearRuntimeState() {
    m_TimeScale = 1.0f;
    m_IsQuitRequested = false;
    m_IsFullscreen = false;
+   m_RenderQuality = RenderQuality::High;
    m_RequestedScene = {};
    m_FixedAccumulator = 0.0f;
    m_FixedStepCount = 0;

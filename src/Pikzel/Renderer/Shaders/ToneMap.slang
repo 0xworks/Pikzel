@@ -16,8 +16,10 @@
 // storage texture or rendered into a second time.
 //
 // A single triangle covers the screen, as for the skybox. Each pixel reads its own texel of
-// the HDR image with Load, since the target and the HDR image are the same size; the bloom
-// image is half that size, and is sampled.
+// the HDR image with Load, when the target and the HDR image are the same size; the bloom
+// image is half that size, and is sampled. A view drawn at a lower render scale (see "Render
+// scale" in docs/SceneRenderer.md) has a smaller HDR image, which is enlarged here (see
+// SampleSceneScaled).
 //
 // The register spaces must match the tone mapping pipeline in SceneRenderer.cpp:
 //
@@ -29,6 +31,8 @@
 
 // Must match ToneMapConstants in SceneRenderer.cpp.
 struct ToneMapConstants {
+   // The caller's target's width and height, in pixels.
+   float2 targetSize;
    // How much of the image is replaced by bloom, from 0 (none: the bloom image is not read,
    // and may hold anything) to 1.
    float bloomStrength;
@@ -37,6 +41,8 @@ struct ToneMapConstants {
    float bloomScale;
    // Not 0: show the ambient occlusion alone, as grey, in place of the scene.
    uint isAmbientOcclusionViewEnabled;
+   // Not 0: the HDR image is smaller than the target, and has to be enlarged.
+   uint isScaled;
 };
 
 [[vk::push_constant]] ConstantBuffer<ToneMapConstants> g_Constants : register(b0, space0);
@@ -45,6 +51,53 @@ Texture2D<float4> g_Scene : register(t0, space1);
 Texture2D<float4> g_Bloom : register(t1, space1);
 Texture2D<float> g_AmbientOcclusion : register(t2, space1);
 SamplerState g_Sampler : register(s0, space1);
+
+// The HDR image enlarged to the target's size with a Catmull-Rom filter: a cubic curve through the
+// texels, whose weights go slightly negative on either side. That keeps edges crisper than
+// bilinear filtering, which only ever averages.
+//
+// The filter covers 4x4 texels. One bilinear lookup can fetch two neighbours in each direction,
+// weighted by where between them it is placed, so the two middle rows and columns merge into one,
+// leaving 3x3 lookups; the four corners weigh next to nothing and are left out, as in Jimenez's
+// "Filmic SMAA" (2016), leaving five.
+//
+// Negative weights overshoot beside strong edges, and in an HDR image an edge can be the sun's: a
+// dark, even negative, ring. So the result is kept within the range of what was read.
+float3 SampleSceneScaled(float2 uv) {
+   float width, height;
+   g_Scene.GetDimensions(width, height);
+   const float2 size = float2(width, height);
+   const float2 position = uv * size;
+   // The centre of the texel up and to the left, and how far the position is from it to the next.
+   const float2 center = floor(position - 0.5) + 0.5;
+   const float2 f = position - center;
+   // The weights of the four texels in a row, from the one before center to the second after it.
+   const float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+   const float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+   const float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+   const float2 w3 = f * f * (-0.5 + 0.5 * f);
+   const float2 w12 = w1 + w2;
+   const float2 uv0 = (center - 1.0) / size;
+   const float2 uv12 = (center + w2 / w12) / size;
+   const float2 uv3 = (center + 2.0) / size;
+
+   const float3 middle = g_Scene.SampleLevel(g_Sampler, uv12, 0.0).rgb;
+   const float3 up = g_Scene.SampleLevel(g_Sampler, float2(uv12.x, uv0.y), 0.0).rgb;
+   const float3 left = g_Scene.SampleLevel(g_Sampler, float2(uv0.x, uv12.y), 0.0).rgb;
+   const float3 right = g_Scene.SampleLevel(g_Sampler, float2(uv3.x, uv12.y), 0.0).rgb;
+   const float3 down = g_Scene.SampleLevel(g_Sampler, float2(uv12.x, uv3.y), 0.0).rgb;
+
+   const float middleWeight = w12.x * w12.y;
+   const float upWeight = w12.x * w0.y;
+   const float leftWeight = w0.x * w12.y;
+   const float rightWeight = w3.x * w12.y;
+   const float downWeight = w12.x * w3.y;
+   const float3 sum = middle * middleWeight + up * upWeight + left * leftWeight + right * rightWeight + down * downWeight;
+   const float3 color = sum / (middleWeight + upWeight + leftWeight + rightWeight + downWeight);
+   const float3 lowest = min(middle, min(min(up, down), min(left, right)));
+   const float3 highest = max(middle, max(max(up, down), max(left, right)));
+   return clamp(color, lowest, highest);
+}
 
 // The bloom image enlarged to the target's size with the same 3x3 tent filter Bloom.slang's
 // upsample uses, so the last step up is as smooth as the others.
@@ -131,16 +184,17 @@ float4 VertexMain(uint vertexId : SV_VertexID) : SV_Position {
 [shader("fragment")]
 float4 FragmentMain(float4 position : SV_Position) : SV_Target {
    // SV_Position holds the pixel's centre, such as (10.5, 3.5); truncating gives its texel.
+   const float2 uv = position.xy / g_Constants.targetSize;
    if (g_Constants.isAmbientOcclusionViewEnabled != 0) {
       // Squared, roughly undoing the target's sRGB encoding (a gamma of about 2.2), so that the
       // grey shown is the AO's value as it is: 0.5 shows as middle grey on screen.
-      const float ao = g_AmbientOcclusion.Load(int3(int2(position.xy), 0));
+      uint width, height;
+      g_AmbientOcclusion.GetDimensions(width, height);
+      const float ao = g_AmbientOcclusion.Load(int3(int2(uv * float2(width, height)), 0));
       return float4(float3(ao * ao), 1.0);
    }
-   const float3 scene = g_Scene.Load(int3(int2(position.xy), 0)).rgb;
-   uint width, height;
-   g_Scene.GetDimensions(width, height);
-   const float3 color = BloomMix(scene, position.xy / float2(width, height));
+   const float3 scene = g_Constants.isScaled != 0 ? SampleSceneScaled(uv) : g_Scene.Load(int3(int2(position.xy), 0)).rgb;
+   const float3 color = BloomMix(scene, uv);
    // Opaque: whatever shows the result (a window, an editor's image) should not see the
    // scene's alpha, which blended surfaces leave meaningless.
    return float4(ToneMapPbrNeutral(color), 1.0);

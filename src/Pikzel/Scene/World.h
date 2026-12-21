@@ -3,6 +3,7 @@
 #include "Pikzel/Input/InputMap.h"
 #include "Pikzel/Input/InputState.h"
 #include "Pikzel/Physics/PhysicsWorld.h"
+#include "Pikzel/Renderer/RenderQuality.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/AudioSystem.h"
 #include "Pikzel/Scene/CameraSystem.h"
@@ -160,6 +161,13 @@ class JobPool;
 // gameplay's changes then have no effect beyond what it reads back. It is runtime state, false when
 // play stops.
 //
+// Quality
+// -------
+// How well the game is drawn (RenderQuality) works the same way (GameplayContext::renderQuality, a
+// script's Application.RenderQuality), as the renderer is the program's too: the program sets it
+// before each Update, and draws the frame with what gameplay left. An editor, whose viewport has
+// settings of its own, ignores it. It is High when play stops.
+//
 // Changing scene
 // --------------
 // Gameplay can ask for another scene to play in place of this one (GameplayContext::
@@ -287,6 +295,11 @@ public:
    bool IsFullscreen() const;
    void SetFullscreen(bool isFullscreen);
 
+   // How well the game is, or should be, drawn (see "Quality" above): what the program set before
+   // Update, as gameplay changed it.
+   RenderQuality GetRenderQuality() const;
+   void SetRenderQuality(RenderQuality quality);
+
    // The length of the fixed step, in seconds (see "The fixed step" above), within
    // [MinFixedDeltaTime, MaxFixedDeltaTime]; SetFixedDeltaTime refuses, returning false, any
    // other. Changing it keeps the time accumulated towards the next step. Not runtime state: it
@@ -356,6 +369,7 @@ private:
    bool m_IsInputResuming = false;
    bool m_IsQuitRequested = false;
    bool m_IsFullscreen = false;
+   RenderQuality m_RenderQuality = RenderQuality::High;
    AssetId m_RequestedScene;
 
    // Last, so that the systems are destroyed first, while everything they were given in their

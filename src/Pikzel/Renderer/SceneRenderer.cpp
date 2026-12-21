@@ -66,9 +66,12 @@ static_assert(sizeof(DrawConstants) == 124);
 // per-cascade values in float4s, so it is at most 4.
 constexpr uint32_t s_CascadeCount = 4;
 
-// Each cascade's shadow map width and height in texels. Four 2048 x 2048 cascades cost 64 MB
+// Each cascade's shadow map width and height in texels, until SetShadowMapSize changes it. Four 2048 x 2048 cascades cost 64 MB
 // of 32-bit depth, the same as one 4096 x 4096 map, but put far more of it near the camera.
-constexpr uint32_t s_ShadowMapSize = 2048;
+constexpr uint32_t s_DefaultShadowMapSize = 2048;
+
+// Further than any point in a scene, but small enough to do arithmetic with.
+constexpr float s_UnreachableDistance = 1e30f;
 
 // How the cascades' ranges are chosen, from uniform (0) to logarithmic (1). See
 // ComputeCascadeSplits in ShadowCascades.h.
@@ -120,6 +123,9 @@ struct FrameConstants {
    uint32_t isAlphaToCoverageEnabled = 0;
    uint32_t isAmbientOcclusionEnabled = 0;
    float ambientOcclusionStrength = 0.0f;
+   uint32_t isShadowFilterWide = 1;
+   // The lights start on a 16-byte boundary in the shader.
+   std::array<uint32_t, 3> padding = {};
    std::array<GpuLight, s_MaxLights> lights = {};
 };
 
@@ -141,8 +147,9 @@ static_assert(offsetof(FrameConstants, environmentIntensity) == 720);
 static_assert(offsetof(FrameConstants, isAlphaToCoverageEnabled) == 724);
 static_assert(offsetof(FrameConstants, isAmbientOcclusionEnabled) == 728);
 static_assert(offsetof(FrameConstants, ambientOcclusionStrength) == 732);
-static_assert(offsetof(FrameConstants, lights) == 736);
-static_assert(sizeof(FrameConstants) == 736 + sizeof(GpuLight) * s_MaxLights);
+static_assert(offsetof(FrameConstants, isShadowFilterWide) == 736);
+static_assert(offsetof(FrameConstants, lights) == 752);
+static_assert(sizeof(FrameConstants) == 752 + sizeof(GpuLight) * s_MaxLights);
 
 // Mirrors ShadowPassConstants in Model.slang: what the shadow pass needs to render one
 // shadow map (a cascade, a spot light's map, or a face of a point light's cube).
@@ -301,13 +308,17 @@ enum ToneMapBinding : uint32_t {
 
 // Mirrors ToneMapConstants in ToneMap.slang.
 struct ToneMapConstants {
+   std::array<float, 2> targetSize = {};
    float bloomStrength = 0.0f;
    float bloomScale = 0.0f;
    uint32_t isAmbientOcclusionViewEnabled = 0;
+   uint32_t isScaled = 0;
 };
 
-static_assert(offsetof(ToneMapConstants, isAmbientOcclusionViewEnabled) == 8);
-static_assert(sizeof(ToneMapConstants) == 12);
+static_assert(offsetof(ToneMapConstants, bloomStrength) == 8);
+static_assert(offsetof(ToneMapConstants, isAmbientOcclusionViewEnabled) == 16);
+static_assert(offsetof(ToneMapConstants, isScaled) == 20);
+static_assert(sizeof(ToneMapConstants) == 24);
 
 // Positions of the ranges in the exposure histogram passes' descriptor set, as in
 // ExposureHistogram.slang.
@@ -1042,7 +1053,7 @@ ChooseLocalShadows(FrameConstants& frameConstants, const float sceneRadius, bool
 // Shadows can also be cast by anything in the scene, so the caster sphere is the scene's
 // bounding sphere.
 std::array<ShadowCascade, s_CascadeCount>
-FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const float aspectRatio, const BoundingBox& bounds, const float radius) {
+FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const float aspectRatio, const BoundingBox& bounds, const float radius, const uint32_t cascadeCount, const uint32_t mapSize) {
    // How far the box extends along the view direction either side of its centre: the sum of
    // its half-extents, each weighted by how closely the view direction follows that axis.
    const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f);
@@ -1051,10 +1062,10 @@ FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const f
    const float centerDistance = rtm::vector_dot3(rtm::vector_sub(center, view.position), view.forward);
    const float shadowNear = std::max(centerDistance - extentAlongView, view.nearDistance);
    const float shadowFar = std::max(centerDistance + extentAlongView, shadowNear * 2.0f);
-   const std::vector<float> splits = ComputeCascadeSplits(shadowNear, shadowFar, s_CascadeCount, s_CascadeLogarithmicWeight);
+   const std::vector<float> splits = ComputeCascadeSplits(shadowNear, shadowFar, cascadeCount, s_CascadeLogarithmicWeight);
 
    std::array<ShadowCascade, s_CascadeCount> cascades;
-   for (uint32_t i = 0; i < s_CascadeCount; ++i) {
+   for (uint32_t i = 0; i < cascadeCount; ++i) {
       const ShadowCascade& cascade = cascades[i] = FitShadowCascade({
          .cameraPosition = view.position,
          .cameraForward = view.forward,
@@ -1065,7 +1076,7 @@ FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const f
          .lightDirection = rtm::vector_load3(frameConstants.lights[frameConstants.shadowLightIndex].direction.data()),
          .casterCenter = center,
          .casterRadius = radius,
-         .mapSize = s_ShadowMapSize,
+         .mapSize = mapSize,
       });
       frameConstants.cascadeViewProjections[i] = ToFloat4x4(cascade.viewProjection);
       frameConstants.cascadeEnds[i] = splits[i + 1];
@@ -1073,7 +1084,24 @@ FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const f
       // shadows. See SampleShadow in Model.slang.
       frameConstants.cascadeNormalOffsets[i] = 1.5f * cascade.texelSize;
    }
+   // The shader always chooses among s_CascadeCount cascades. With fewer, the last one ends too far
+   // away for any point to be past it, or in the band where it would fade into the next.
+   for (uint32_t i = cascadeCount - 1; i + 1 < s_CascadeCount; ++i) {
+      frameConstants.cascadeEnds[i] = s_UnreachableDistance;
+   }
    return cascades;
+}
+
+
+// Clears each layer of a depth texture, which must be in the DepthAttachment state, to the far
+// plane.
+void
+ClearDepthLayers(CommandList& commandList, const Texture& texture, const uint32_t layerCount) {
+   for (uint32_t layer = 0; layer < layerCount; ++layer) {
+      const RenderTarget target = texture.GetRenderTarget(layer);
+      commandList.BeginRendering({.depthTarget = &target, .clearDepth = 0.0f});
+      commandList.EndRendering();
+   }
 }
 
 }
@@ -1146,7 +1174,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_ToneMapPipeline(CreateToneMapPipeline(device, settings.colorFormat))
 , m_ExposureHistogramClearPipeline(CreateExposureHistogramPipeline(device, "Clear"))
 , m_ExposureHistogramPipeline(CreateExposureHistogramPipeline(device, "Accumulate"))
-, m_CascadeShadowMap(CreateShadowMapTexture(device, s_ShadowMapSize, s_CascadeCount, false))
+, m_CascadeShadowMap(CreateShadowMapTexture(device, s_DefaultShadowMapSize, s_CascadeCount, false))
 , m_SpotShadowMaps(CreateShadowMapTexture(device, s_SpotShadowMapSize, s_MaxSpotShadows, false))
 , m_PointShadowMaps(CreateShadowMapTexture(device, s_PointShadowMapSize, s_MaxPointShadows, true))
 , m_Atmosphere(device)
@@ -1211,20 +1239,13 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
    // hardware would misread. A cleared map holds depth 0, the far plane, which reads as
    // unshadowed. It also leaves every shadow map in the ShaderResource state, so each
    // frame's shadow passes can always transition from there.
-   const auto clearLayers = [](CommandList& commandList, const Texture& texture, const uint32_t layerCount) {
-      for (uint32_t layer = 0; layer < layerCount; ++layer) {
-         const RenderTarget target = texture.GetRenderTarget(layer);
-         commandList.BeginRendering({.depthTarget = &target, .clearDepth = 0.0f});
-         commandList.EndRendering();
-      }
-   };
    device.RunCommands([&](CommandList& commandList) {
       for (const Texture* texture : {&m_CascadeShadowMap, &m_SpotShadowMaps, &m_PointShadowMaps}) {
          commandList.TransitionTexture(*texture, TextureState::Undefined, TextureState::DepthAttachment);
       }
-      clearLayers(commandList, m_CascadeShadowMap, s_CascadeCount);
-      clearLayers(commandList, m_SpotShadowMaps, s_MaxSpotShadows);
-      clearLayers(commandList, m_PointShadowMaps, 6 * s_MaxPointShadows);
+      ClearDepthLayers(commandList, m_CascadeShadowMap, s_CascadeCount);
+      ClearDepthLayers(commandList, m_SpotShadowMaps, s_MaxSpotShadows);
+      ClearDepthLayers(commandList, m_PointShadowMaps, 6 * s_MaxPointShadows);
       for (const Texture* texture : {&m_CascadeShadowMap, &m_SpotShadowMaps, &m_PointShadowMaps}) {
          commandList.TransitionTexture(*texture, TextureState::DepthAttachment, TextureState::ShaderResource);
       }
@@ -1233,6 +1254,28 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 
 
 SceneRenderer::~SceneRenderer() = default;
+
+
+void
+SceneRenderer::SetShadowMapSize(const uint32_t size) {
+   assert(size > 0 && "A shadow map needs at least one texel");
+   if (size == m_CascadeShadowMap.GetWidth()) {
+      return;
+   }
+   // Frames in flight may still be reading the old map, through the sets changed below.
+   m_Device.WaitIdle();
+   m_CascadeShadowMap = CreateShadowMapTexture(m_Device, size, s_CascadeCount, false);
+   m_Device.RunCommands([&](CommandList& commandList) {
+      commandList.TransitionTexture(m_CascadeShadowMap, TextureState::Undefined, TextureState::DepthAttachment);
+      ClearDepthLayers(commandList, m_CascadeShadowMap, s_CascadeCount);
+      commandList.TransitionTexture(m_CascadeShadowMap, TextureState::DepthAttachment, TextureState::ShaderResource);
+   });
+   for (std::vector<ViewResources>& frameViews : m_ViewResources) {
+      for (ViewResources& view : frameViews) {
+         view.frameSet.SetTexture(FrameBindingShadowMap, m_CascadeShadowMap);
+      }
+   }
+}
 
 
 // One surface pipeline for each kind and culling a draw can need, then the skybox's. With one
@@ -2204,9 +2247,18 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    frameConstants.isCascadeViewEnabled = view.isCascadeViewEnabled ? 1 : 0;
    const uint32_t sampleCount = ChooseSampleCount(view.sampleCount);
    const bool isMultisampled = sampleCount > 1;
+   // The size the scene is drawn at (see "Render scale" in SceneRenderer.h).
+   assert(view.renderScale > 0.0f && view.renderScale <= 1.0f && "SceneView::renderScale must be above 0 and at most 1");
+   const auto scale = [&](const uint32_t size) {
+      return std::max(static_cast<uint32_t>(std::lround(static_cast<float>(size) * view.renderScale)), 1u);
+   };
+   const uint32_t width = scale(colorTarget.GetWidth());
+   const uint32_t height = scale(colorTarget.GetHeight());
+   const bool isScaled = width != colorTarget.GetWidth() || height != colorTarget.GetHeight();
    frameConstants.isAlphaToCoverageEnabled = isMultisampled ? 1 : 0;
    frameConstants.isAmbientOcclusionEnabled = view.isAmbientOcclusionEnabled ? 1 : 0;
    frameConstants.ambientOcclusionStrength = std::clamp(view.ambientOcclusionStrength, 0.0f, 1.0f);
+   frameConstants.isShadowFilterWide = view.isShadowFilterWide ? 1 : 0;
    ChooseShadowLight(frameConstants);
    const LocalShadows localShadows = ChooseLocalShadows(frameConstants, radius, m_HasWarnedAboutSpotCone);
 
@@ -2218,9 +2270,10 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    rtm::vector_store3(view.forward, frameConstants.cameraForward.data());
 
    const bool hasCascades = frameConstants.shadowLightIndex != s_NoShadow;
+   const uint32_t cascadeCount = std::clamp(view.shadowCascadeCount, 1u, s_CascadeCount);
    std::array<ShadowCascade, s_CascadeCount> cascades;
    if (hasCascades) {
-      cascades = FitShadowCascades(frameConstants, view, aspectRatio, bounds, radius);
+      cascades = FitShadowCascades(frameConstants, view, aspectRatio, bounds, radius, cascadeCount, m_CascadeShadowMap.GetWidth());
    }
 
    // Each shadow pass's constants go in its own buffer: the cascades in the first
@@ -2230,7 +2283,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       resources.shadowPassBuffers[pass].Write(std::as_bytes(std::span(&constants, 1)));
    };
    if (hasCascades) {
-      for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
+      for (uint32_t cascade = 0; cascade < cascadeCount; ++cascade) {
          writeShadowPass(cascade, frameConstants.cascadeViewProjections[cascade]);
       }
    }
@@ -2252,7 +2305,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       PKZL_PROFILE_SCOPE("Cascade shadows");
       PKZL_PROFILE_GPU_SCOPE(commandList, "Cascade shadows");
       commandList.TransitionTexture(m_CascadeShadowMap, TextureState::ShaderResource, TextureState::DepthAttachment);
-      for (uint32_t cascade = 0; cascade < s_CascadeCount; ++cascade) {
+      for (uint32_t cascade = 0; cascade < cascadeCount; ++cascade) {
          DrawDepthOnly(commandList, m_ShadowPipelines, m_CascadeShadowMap.GetRenderTarget(cascade), resources.shadowPassSets[cascade], false, [&](const DrawItem& item) {
             return IsSphereInShadowCascade(cascades[cascade], item.GetCenter(), item.radius);
          });
@@ -2291,7 +2344,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    }
 
    const ScenePipelines& pipelines = GetScenePipelines(sampleCount);
-   PrepareViewTargets(resources, colorTarget.GetWidth(), colorTarget.GetHeight(), sampleCount);
+   PrepareViewTargets(resources, width, height, sampleCount, isScaled);
 
    // The depth prepass: the opaque surfaces' depth, from the camera, before the main pass, for
    // the screen-space passes that need the scene's depth before it is shaded (see "Depth
@@ -2344,14 +2397,21 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       multisampledDepthTarget = resources.multisampledDepth->GetRenderTarget();
    }
    const RenderTarget& sceneColorTarget = isMultisampled ? *multisampledColorTarget : hdrTarget;
-   const RenderTarget& sceneDepthTarget = isMultisampled ? *multisampledDepthTarget : depthTarget;
+   // Drawn at another size, the scene cannot use the caller's depth, and nothing reads its own
+   // afterwards, so with multisampling it is not resolved either.
+   std::optional<RenderTarget> scaledDepthTarget;
+   if (resources.scaledDepth) {
+      commandList.TransitionTexture(*resources.scaledDepth, TextureState::Undefined, TextureState::DepthAttachment);
+      scaledDepthTarget = resources.scaledDepth->GetRenderTarget();
+   }
+   const RenderTarget& sceneDepthTarget = isMultisampled ? *multisampledDepthTarget : (isScaled ? *scaledDepthTarget : depthTarget);
    // Each main pass resolves its colour as it ends, so that the HDR target holds what has been
    // drawn so far, for the scene colour copy or for bloom and tone mapping. Depth is resolved
    // only by the last, since nothing reads it in between.
    const auto addResolves = [&](RenderPassSettings settings, const bool isLastPass) {
       if (isMultisampled) {
          settings.colorResolveTarget = &hdrTarget;
-         if (isLastPass) {
+         if (isLastPass && !isScaled) {
             settings.depthResolveTarget = &depthTarget;
             settings.depthResolveOp = *m_DepthResolveOp;
          }
@@ -2516,9 +2576,11 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    // Tone mapping, into the caller's target. The full-screen triangle writes every pixel, so
    // the target needs no clear. The lines go on top, unaffected by the tone mapper.
    const ToneMapConstants toneMapConstants = {
+      .targetSize = {static_cast<float>(colorTarget.GetWidth()), static_cast<float>(colorTarget.GetHeight())},
       .bloomStrength = isBloomEnabled ? std::min(view.bloomStrength, 1.0f) : 0.0f,
       .bloomScale = 1.0f / static_cast<float>(bloomTexture.GetMipCount()),
       .isAmbientOcclusionViewEnabled = isAmbientOcclusionEnabled && view.isAmbientOcclusionViewEnabled ? 1u : 0u,
+      .isScaled = isScaled ? 1u : 0u,
    };
    {
       PKZL_PROFILE_SCOPE("Tone map");
@@ -2542,7 +2604,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
 // resources are only reused once the GPU has finished the frame that last used them, so nothing
 // still reads it.
 void
-SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width, const uint32_t height, const uint32_t sampleCount) {
+SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width, const uint32_t height, const uint32_t sampleCount, const bool isScaled) {
    // Attachments only: they are drawn into and resolved, never sampled (see "Multisampling" in
    // Texture.h).
    if (sampleCount == 1) {
@@ -2551,6 +2613,12 @@ SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width
    } else if (!resources.multisampledColor || resources.multisampledColor->GetWidth() != width || resources.multisampledColor->GetHeight() != height || resources.multisampledColor->GetSampleCount() != sampleCount) {
       resources.multisampledColor.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = s_HdrFormat, .usage = TextureUsage::ColorAttachment, .sampleCount = sampleCount});
       resources.multisampledDepth.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = m_DepthFormat, .usage = TextureUsage::DepthAttachment, .sampleCount = sampleCount});
+   }
+
+   if (!isScaled || sampleCount > 1) {
+      resources.scaledDepth.reset();
+   } else if (!resources.scaledDepth || resources.scaledDepth->GetWidth() != width || resources.scaledDepth->GetHeight() != height) {
+      resources.scaledDepth.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = m_DepthFormat, .usage = TextureUsage::DepthAttachment});
    }
 
    if (resources.hdrTarget && resources.hdrTarget->GetWidth() == width && resources.hdrTarget->GetHeight() == height) {
