@@ -17,7 +17,7 @@ class AssetDatabase;
 // Writes a packaged game: one folder holding everything a game needs to run on another machine,
 // laid out as the player reads it (see Game/GameFiles.h and docs/Player.md):
 //
-//    MyGame.exe                    the player, named after the game
+//    MyGame.exe                    the player, named after the game, with its icon
 //    Shaders.pak  Fonts/  Managed/ the engine's files the player needs, from beside it
 //    ThirdPartyNotices.txt         the licences of the libraries in the player
 //    dotnet/                       the .NET runtime the scripts run on
@@ -46,6 +46,11 @@ class AssetDatabase;
 // and Managed folders beside it, which every program in the build shares: the editor's shaders
 // and fonts are there too. The build lists the player's files, beside it, in PikzelPlayerFiles.txt
 // (see cmake/PlayerFiles.cmake), and the list is what is copied.
+//
+// Icon
+// ----
+// A project's icon is Icon.ico, beside its Project.json. The package's copy of the player is given
+// it (see ExecutableIcon.h). A project without one gets a game with the system's default icon.
 //
 // Packs
 // -----
@@ -100,6 +105,9 @@ struct GamePackageResult {
    uint64_t byteCount = 0;
 };
 
+// The file beside a project's Project.json that is its packaged game's icon, if it has one.
+inline constexpr std::string_view GameIconFileName = "Icon.ico";
+
 // The compiled assets of the project in database, to package: those of every source it found in
 // its last Refresh. Logs each source that is not compiled, and throws std::runtime_error if there
 // is any, or if startupScene, which the player starts with, is not one of the assets.
@@ -117,8 +125,8 @@ std::filesystem::path MakeGameExecutableName(std::string_view name, const std::f
 // Writes the package into outputDirectory, which is created if it does not exist. A directory
 // that holds an earlier package (with a Game/Game.json) is emptied first; any other directory
 // must be empty, so that nothing but a package is ever deleted. Throws std::runtime_error, with
-// the reason, if a file is missing or cannot be copied (the player's file list included), or the
-// directory cannot be used.
+// the reason, if a file is missing or cannot be copied (the player's file list included), the
+// project's icon cannot be read, or the directory cannot be used.
 GamePackageResult WriteGamePackage(const GamePackageContents& contents, const std::filesystem::path& outputDirectory);
 
 }

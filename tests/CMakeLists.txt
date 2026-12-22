@@ -35,6 +35,7 @@ target_sources(
       Asset/BoneMaskFileTests.cpp
       Asset/CollisionCookingTests.cpp
       Asset/FbxImporterTests.cpp
+      Asset/ExecutableIconTests.cpp
       Asset/GltfImporterTests.cpp
       Asset/ImageTests.cpp
       Asset/MaterialFileTests.cpp

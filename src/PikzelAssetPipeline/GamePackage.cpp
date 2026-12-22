@@ -7,6 +7,7 @@
 #include "Pikzel/Game/GameFiles.h"
 #include "Pikzel/Renderer/Shader.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
+#include "PikzelAssetPipeline/ExecutableIcon.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -124,6 +125,21 @@ ReadPlayerFileList(const std::filesystem::path& playerDirectory) {
 }
 
 
+// The images of the project's icon, or none if it has no icon.
+std::vector<IconImage>
+ReadGameIcon(const std::filesystem::path& projectDirectory) {
+   const std::filesystem::path path = projectDirectory / GameIconFileName;
+   if (!std::filesystem::exists(path)) {
+      return {};
+   }
+   try {
+      return ReadIconImages(Filesystem::ReadBinaryFile(path));
+   } catch (const std::exception& e) {
+      throw std::runtime_error(std::format("Failed to read the game's icon, '{}': {}", Filesystem::ToUtf8(path), e.what()));
+   }
+}
+
+
 // Packs entries into path, counting it in result.
 void
 WritePack(const std::filesystem::path& path, std::vector<PackFileEntry> entries, GamePackageResult& result) {
@@ -215,10 +231,11 @@ WriteGamePackage(const GamePackageContents& contents, const std::filesystem::pat
    if (!std::filesystem::is_regular_file(contents.playerExecutable)) {
       throw std::runtime_error(std::format("The player, '{}', is missing. Build PikzelPlayer.", Filesystem::ToUtf8(contents.playerExecutable)));
    }
-   // Read before anything is deleted, so that a build without the list leaves an earlier package
-   // as it was.
+   // Read before anything is deleted, so that a build without the list, or a bad icon, leaves an
+   // earlier package as it was.
    const std::filesystem::path playerDirectory = contents.playerExecutable.parent_path();
    const std::vector<std::filesystem::path> playerFiles = ReadPlayerFileList(playerDirectory);
+   const std::vector<IconImage> icon = ReadGameIcon(contents.projectDirectory);
    PrepareOutputDirectory(contents, outputDirectory);
    GamePackageResult result;
 
@@ -226,6 +243,11 @@ WriteGamePackage(const GamePackageContents& contents, const std::filesystem::pat
    // they are.
    result.executable = outputDirectory / MakeGameExecutableName(contents.name, contents.playerExecutable);
    CopyFile(contents.playerExecutable, result.executable, result);
+   if (!icon.empty()) {
+      const uint64_t copiedSize = std::filesystem::file_size(result.executable);
+      SetExecutableIcon(result.executable, icon);
+      result.byteCount += std::filesystem::file_size(result.executable) - copiedSize;
+   }
    std::vector<PackFileEntry> shaders;
    for (const std::filesystem::path& file : playerFiles) {
       if (*file.begin() == "Shaders") {

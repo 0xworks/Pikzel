@@ -26,6 +26,8 @@ target_sources(
       BoneMaskFile.cpp
       CollisionCooking.h
       CollisionCooking.cpp
+      ExecutableIcon.h
+      ExecutableIcon.cpp
       FbxImporter.h
       FbxImporter.cpp
       GamePackage.h

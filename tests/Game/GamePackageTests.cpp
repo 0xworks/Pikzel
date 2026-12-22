@@ -9,6 +9,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#if defined(_WIN32)
+   #include <windows.h>
+#endif
+
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <optional>
@@ -249,6 +254,39 @@ TEST_CASE("A player without its file list is not packaged, and an earlier packag
    CHECK_THROWS_AS(pk::WriteGamePackage(fixture.contents, fixture.output), std::runtime_error);
    CHECK(std::filesystem::exists(fixture.output / "Game" / "Game.json"));
 }
+
+
+TEST_CASE("A project whose icon cannot be read is not packaged, and an earlier package stays", "[game][package]") {
+   PackageFixture fixture("GamePackageBadIcon");
+   pk::WriteGamePackage(fixture.contents, fixture.output);
+
+   WriteText(fixture.contents.projectDirectory / pk::GameIconFileName, "a picture, renamed");
+   CHECK_THROWS_AS(pk::WriteGamePackage(fixture.contents, fixture.output), std::runtime_error);
+   CHECK(std::filesystem::exists(fixture.output / "Game" / "Game.json"));
+}
+
+
+#if defined(_WIN32)
+
+TEST_CASE("A package's executable has the project's icon", "[game][package]") {
+   PackageFixture fixture("GamePackageIcon");
+   // The player must be a real executable to hold an icon. This program is one.
+   std::filesystem::copy_file(pk::Filesystem::GetExecutablePath(), fixture.contents.playerExecutable, std::filesystem::copy_options::overwrite_existing);
+   // The smallest .ico file: one 16 pixel image, of four bytes that nothing here decodes.
+   constexpr std::array<unsigned char, 26> icon = {0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0, 4, 0, 0, 0, 22, 0, 0, 0, 1, 2, 3, 4};
+   pk::Filesystem::WriteFile(fixture.contents.projectDirectory / pk::GameIconFileName, std::as_bytes(std::span(icon)));
+   const pk::GamePackageResult result = pk::WriteGamePackage(fixture.contents, fixture.output);
+
+   const HMODULE module = LoadLibraryExW(result.executable.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+   REQUIRE(module != nullptr);
+   CHECK(FindResourceW(module, L"GLFW_ICON", reinterpret_cast<LPCWSTR>(RT_GROUP_ICON)) != nullptr);
+   FreeLibrary(module);
+   // The icon is in the executable, not beside it.
+   CHECK(result.fileCount == 10);
+   CHECK_FALSE(std::filesystem::exists(fixture.output / pk::GameIconFileName));
+}
+
+#endif
 
 
 TEST_CASE("A package with a missing file is not written as a whole one", "[game][package]") {
