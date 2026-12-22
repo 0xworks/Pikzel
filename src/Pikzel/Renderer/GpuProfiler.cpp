@@ -43,16 +43,6 @@ GpuProfiler::GpuProfiler(GraphicsDevice& device, const uint32_t framesInFlight)
       return;
    }
 
-   // Matches the GPU clock to the CPU's (see step 1 in GpuProfiler.h). Tracy reads its own CPU
-   // clock when it is given the context, right after, so NRI's CPU timestamp is not needed.
-   uint64_t gpuTimestamp = 0;
-   uint64_t cpuTimestamp = 0;
-   nri.GetCalibratedTimestamps(device.GetGraphicsQueue(), gpuTimestamp, cpuTimestamp);
-   if (gpuTimestamp == 0) {
-      PKZL_CORE_LOG_WARN("The graphics device cannot calibrate its timestamps, so the profiler will show no GPU zones");
-      return;
-   }
-
    const uint32_t context = s_NextContext++;
    if (context > std::numeric_limits<uint8_t>::max() - 1u) {
       PKZL_CORE_LOG_WARN("Too many GPU profiling contexts: this swap chain's GPU zones will not be shown");
@@ -60,11 +50,21 @@ GpuProfiler::GpuProfiler(GraphicsDevice& device, const uint32_t framesInFlight)
    }
    m_Context = static_cast<uint8_t>(context);
 
+   uint64_t gpuTimestamp = 0;
    try {
       m_Frames.resize(framesInFlight);
       for (FrameQueries& frame : m_Frames) {
          CheckNri(nri.CreateQueryPool(device.GetDevice(), {.queryType = nri::QueryType::TIMESTAMP, .capacity = s_QueriesPerFrame}, frame.pool), "CreateQueryPool");
          frame.readback.emplace(device, BufferSettings{.size = s_QueriesPerFrame * sizeof(uint64_t), .isHostReadable = true});
+      }
+
+      // Matches the GPU clock to the CPU's (see step 1 in GpuProfiler.h). Tracy reads its own CPU
+      // clock when it is given the context, right after, so NRI's CPU timestamp is not needed.
+      uint64_t cpuTimestamp = 0;
+      nri.GetCalibratedTimestamps(device.GetGraphicsQueue(), gpuTimestamp, cpuTimestamp);
+      if (gpuTimestamp == 0) {
+         gpuTimestamp = MeasureGpuTimestamp();
+         PKZL_CORE_LOG_INFO("The graphics device cannot calibrate its timestamps: the profiler's GPU zones may be slightly out of step with its CPU zones");
       }
    } catch (...) {
       Destroy();
@@ -100,6 +100,23 @@ GpuProfiler::Destroy() {
       frame.pool = nullptr;
    }
    m_Frames.clear();
+}
+
+
+uint64_t
+GpuProfiler::MeasureGpuTimestamp() {
+   // The first frame's queries are free: nothing has been recorded yet.
+   FrameQueries& frame = m_Frames.front();
+   m_Device.RunCommands([&](CommandList& commandList) {
+      const auto& nri = m_Device.GetNri();
+      nri::CommandBuffer& commandBuffer = commandList.GetNriCommandBuffer();
+      nri.CmdResetQueries(commandBuffer, *frame.pool, 0, s_QueriesPerFrame);
+      nri.CmdEndQuery(commandBuffer, *frame.pool, 0);
+      CopyQueries(commandBuffer, frame, 1);
+   });
+   uint64_t timestamp = 0;
+   frame.readback->Read(std::as_writable_bytes(std::span(&timestamp, 1)));
+   return timestamp;
 }
 
 
@@ -140,8 +157,14 @@ GpuProfiler::EndFrame(nri::CommandBuffer& commandBuffer) {
    }
 
    // Step 3 in GpuProfiler.h.
+   CopyQueries(commandBuffer, frame, frame.queryCount);
+}
+
+
+void
+GpuProfiler::CopyQueries(nri::CommandBuffer& commandBuffer, const FrameQueries& frame, const uint32_t queryCount) {
    const auto& nri = m_Device.GetNri();
-   nri.CmdCopyQueries(commandBuffer, *frame.pool, 0, frame.queryCount, frame.readback->GetNriBuffer(), 0);
+   nri.CmdCopyQueries(commandBuffer, *frame.pool, 0, queryCount, frame.readback->GetNriBuffer(), 0);
 
    // As in CommandList::CopyTextureToBuffer: on Vulkan, the copy is not visible to the CPU until
    // a barrier makes it available to the host; waiting for the frame's fence then does the rest.

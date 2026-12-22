@@ -16,7 +16,10 @@
 //
 //  1. When the profiler is made, it asks NRI for a GPU timestamp and creates a Tracy GPU
 //     context with it. Tracy takes the CPU time at that moment as the same instant, which is how
-//     it maps GPU ticks onto its CPU timeline.
+//     it maps GPU ticks onto its CPU timeline. Where the driver cannot provide one, as some for
+//     integrated GPUs cannot, the GPU writes a timestamp in commands of its own instead, which the
+//     CPU waits for: a little earlier than the CPU time it is matched with, so the GPU's zones
+//     show slightly late, but their lengths are as accurate.
 //  2. A zone writes a timestamp into the next free query, and tells Tracy a zone began, giving the
 //     query's ID; at its end, the same with the next query. Tracy holds the zone open until it
 //     hears what the timestamps were.
@@ -92,6 +95,11 @@ private:
       uint32_t queryCount = 0;
    };
 
+   // The GPU's clock now, for a device that cannot calibrate its timestamps: has the GPU write one,
+   // and waits for it.
+   uint64_t MeasureGpuTimestamp();
+   // Copies the frame's first queryCount timestamps into its readback buffer.
+   void CopyQueries(nri::CommandBuffer& commandBuffer, const FrameQueries& frame, uint32_t queryCount);
    uint16_t GetQueryId(uint32_t query) const;
    void Destroy();
 
