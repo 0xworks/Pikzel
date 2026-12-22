@@ -129,7 +129,7 @@ target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # ImGuizmo draws and drives the viewport's transform gizmo (see TransformGizmo.h).
 # nativefiledialog-extended shows the operating system's file dialogs (see FileDialogs.h).
 # nlohmann/json reads and writes the list of recent projects (see RecentProjects.h).
-target_link_libraries(PikzelEd PRIVATE Pikzel::PikzelImGui imguizmo::imguizmo nfd::nfd nlohmann_json::nlohmann_json)
+target_link_libraries(PikzelEd PRIVATE Pikzel::PikzelImGui Pikzel::PikzelAssetPipeline imguizmo::imguizmo nfd::nfd nlohmann_json::nlohmann_json)
 
 # Runs C# scripts, so needs the engine's managed assembly built.
 add_dependencies(PikzelEd PikzelManaged)

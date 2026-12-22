@@ -5,7 +5,7 @@ add_executable(PikzelRun)
 
 target_sources(PikzelRun PRIVATE Main.cpp)
 
-target_link_libraries(PikzelRun PRIVATE Pikzel::Pikzel)
+target_link_libraries(PikzelRun PRIVATE Pikzel::PikzelAssetPipeline)
 
 # Runs C# scripts, so needs the engine's managed assembly built.
 add_dependencies(PikzelRun PikzelManaged)

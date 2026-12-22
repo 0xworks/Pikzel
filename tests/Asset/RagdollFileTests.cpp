@@ -1,6 +1,6 @@
 #include "Pikzel/Asset/AssetFile.h"
-#include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
+#include "PikzelAssetPipeline/RagdollFile.h"
 
 #include <catch2/catch_test_macros.hpp>
 

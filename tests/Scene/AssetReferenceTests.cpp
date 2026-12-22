@@ -1,4 +1,4 @@
-#include "Pikzel/Asset/AssetDatabase.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/JobPool.h"
@@ -9,6 +9,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/SceneSerializer.h"
+#include "PikzelAssetPipeline/SceneDependencies.h"
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>

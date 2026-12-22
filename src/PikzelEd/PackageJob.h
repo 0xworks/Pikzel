@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Pikzel/Game/GamePackage.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
+#include "PikzelAssetPipeline/GamePackage.h"
 
 #include <atomic>
 #include <filesystem>
@@ -28,7 +28,7 @@ enum class PackageStage {
 };
 
 // The editor's File > Package Game, once its assets are compiled: builds the scripts in Release
-// and writes the package (see Game/GamePackage.h), on a background thread, so that the editor
+// and writes the package (see PikzelAssetPipeline/GamePackage.h), on a background thread, so that the editor
 // stays responsive for the few seconds the build and the copying take.
 //
 // Like a script build (see ScriptBuilder), it is one piece of work with one result, so it runs as

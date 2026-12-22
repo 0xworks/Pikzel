@@ -120,7 +120,7 @@ Planned functionality includes:
 
 ### Asset Compiler
 
-A separate asset-processing pipeline converts source assets into runtime-ready resources (see [AssetSystem.md](AssetSystem.md)). Sources carry their ids and import settings in `.meta` files, and compile into binary assets that load in the background without parsing. Sources compile in parallel on the engine's job system; the editor compiles a project in the background as it changes, and keeps drawing with the old assets until the compile is done. `PikzelAssetCompiler` does the same from the command line:
+A separate asset-processing pipeline, the library `PikzelAssetPipeline`, converts source assets into runtime-ready resources (see [AssetSystem.md](AssetSystem.md)). The editor and the command-line tools link it; the runtime and the player do not. Sources carry their ids and import settings in `.meta` files, and compile into binary assets that load in the background without parsing. Sources compile in parallel on the engine's job system; the editor compiles a project in the background as it changes, and keeps drawing with the old assets until the compile is done. `PikzelAssetCompiler` does the same from the command line:
 
 ```bash
 build/windows-x64-debug/bin/PikzelAssetCompiler path/to/MyGame [--force]

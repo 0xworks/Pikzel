@@ -1,4 +1,4 @@
-#include "Pikzel/Asset/ModelSplitter.h"
+#include "PikzelAssetPipeline/ModelSplitter.h"
 #include "Pikzel/Animation/MotionWarping.h"
 #include "Pikzel/Core/Log.h"
 

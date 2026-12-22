@@ -1,4 +1,4 @@
-#include "Pikzel/Asset/MeshOptimization.h"
+#include "PikzelAssetPipeline/MeshOptimization.h"
 
 #include <meshoptimizer.h>
 

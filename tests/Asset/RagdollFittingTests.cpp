@@ -1,10 +1,10 @@
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetTypes.h"
-#include "Pikzel/Asset/FbxImporter.h"
-#include "Pikzel/Asset/ModelSplitter.h"
-#include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Asset/RagdollFitting.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
+#include "PikzelAssetPipeline/FbxImporter.h"
+#include "PikzelAssetPipeline/ModelSplitter.h"
+#include "PikzelAssetPipeline/RagdollFile.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>

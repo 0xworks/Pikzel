@@ -30,6 +30,11 @@ add_dependencies(PikzelPlayer PikzelManaged)
 
 pikzel_set_compile_options(PikzelPlayer)
 
+# The licences of the libraries linked into the player, which must go with every copy of it (see
+# cmake/ThirdPartyNotices.cmake).
+pikzel_write_third_party_notices("${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ThirdPartyNotices.txt")
+pikzel_add_player_files(ThirdPartyNotices.txt)
+
 # The list of the files the player needs beside it, one per line, which the packager copies into a
 # packaged game (see cmake/PlayerFiles.cmake). Written when the build files are generated, beside
 # the player.

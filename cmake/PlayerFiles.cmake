@@ -7,7 +7,7 @@
 # themselves which program each belongs to. The build can: each file is added by the target that
 # needs it. So the build lists the player's files as it adds them, with pikzel_add_player_files,
 # and PikzelPlayer's CMakeLists.txt writes the list into bin, beside the player, as
-# PikzelPlayerFiles.txt, which the packager copies exactly (see src/Pikzel/Game/GamePackage.h).
+# PikzelPlayerFiles.txt, which the packager copies exactly (see src/PikzelAssetPipeline/GamePackage.h).
 #
 # The alternatives were to name the files in the packager, which would go stale whenever a shader
 # was added, or to give the player an output directory of its own, which would mean a second copy

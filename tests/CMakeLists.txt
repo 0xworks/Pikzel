@@ -153,7 +153,7 @@ target_include_directories(PikzelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${
 
 # The graph migration tests write migrations, which work on saved JSON (see GraphMigration.h).
 # bc7decomp and meshoptimizer are for checking compiled textures and meshes.
-target_link_libraries(PikzelTests PRIVATE Pikzel::Pikzel Catch2::Catch2WithMain nlohmann_json::nlohmann_json bc7enc::bc7decomp meshoptimizer::meshoptimizer)
+target_link_libraries(PikzelTests PRIVATE Pikzel::PikzelAssetPipeline Catch2::Catch2WithMain nlohmann_json::nlohmann_json bc7enc::bc7decomp meshoptimizer::meshoptimizer)
 
 # The generated C# component wrappers are checked against a fresh generation (see
 # ScriptComponentTests.cpp), so the test reads the checked-in file from the source tree.

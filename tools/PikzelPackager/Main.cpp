@@ -2,7 +2,7 @@
 //
 //    PikzelPackager <project directory> <output directory> [--name <name>]
 //
-// It writes a folder holding the player, the engine's files and the game (see Game/GamePackage.h
+// It writes a folder holding the player, the engine's files and the game (see PikzelAssetPipeline/GamePackage.h
 // and docs/Player.md), to be zipped up or copied as it is. The game starts by running the
 // executable in it, which is the player named after the game.
 //
@@ -23,20 +23,20 @@
 // The player is the one built with this program, so a package runs the engine the packager was
 // built from. It exits with 1 if anything fails, so a build script can stop on it.
 
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
-#include "Pikzel/Game/GamePackage.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
-#include "Pikzel/Scene/AssetReferences.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
 #include "Pikzel/Scripting/ScriptHost.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
+#include "PikzelAssetPipeline/GamePackage.h"
+#include "PikzelAssetPipeline/SceneDependencies.h"
 
 #include <cstddef>
 #include <exception>

@@ -192,7 +192,7 @@ Spatial clips should be mono. A spatial voice mixes a stereo clip down to mono b
 
 ## Assets
 
-Audio clips are an asset type like the others (`AudioClipAsset`, "audio clip", to tell it from an animation clip): a source file in the project, with import settings in its `.meta`, compiled into a runtime asset. The compiler decodes the source with `ma_decoder` (`DecodeAudio`, in `Asset/AudioImport.h`), converts it to the mixer's rate, keeps a mono file mono and mixes more than two channels down to stereo. So far every clip is resident, from WAV, FLAC or MP3, and the `.meta` holds only the id. Planned is a choice, by an import setting:
+Audio clips are an asset type like the others (`AudioClipAsset`, "audio clip", to tell it from an animation clip): a source file in the project, with import settings in its `.meta`, compiled into a runtime asset. The compiler decodes the source with `ma_decoder` (`DecodeAudio`, in `PikzelAssetPipeline/AudioImport.h`), converts it to the mixer's rate, keeps a mono file mono and mixes more than two channels down to stereo. So far every clip is resident, from WAV, FLAC or MP3, and the `.meta` holds only the id. Planned is a choice, by an import setting:
 
 - **Resident** (the default, for short sounds): stored as 16-bit PCM, and loaded whole. Playing it is reading memory, and many voices can play it at once.
 - **Streamed** (for music and long ambiences): stored as Ogg Vorbis, and decoded as it plays, a few hundred milliseconds ahead of the voice, on the job system, into a ring buffer the voice reads. A stream that falls behind plays silence rather than stalling the audio thread, and is reported.

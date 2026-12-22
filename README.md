@@ -110,6 +110,7 @@ ctest --preset windows-x64-debug
 | Path | Contents |
 |---|---|
 | `src/Pikzel/` | Engine runtime library, one folder per subsystem (`Core/`, `Platform/`, `Renderer/`, ...) |
+| `src/PikzelAssetPipeline/` | Importing, processing and compiling source assets, and packaging games; used by the editor and tools, never by a game |
 | `src/PikzelEd/` | The editor |
 | `src/PikzelPlayer/` | The player, which plays a project as a game without the editor |
 | `src/PikzelImGui/` | Dear ImGui integration, theme and widgets shared by the editor and other tools |

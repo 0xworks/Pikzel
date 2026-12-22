@@ -1,5 +1,4 @@
 #include "PikzelEd/Panels/PrefabEditorPanel.h"
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Physics/CollisionLayers.h"
@@ -7,6 +6,7 @@
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/SceneSerializer.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/Toasts.h"

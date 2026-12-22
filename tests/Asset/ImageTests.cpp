@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Renderer/Texture.h"
+#include "PikzelAssetPipeline/ImageFile.h"
 
 #include <catch2/catch_test_macros.hpp>
 

@@ -1,12 +1,12 @@
-#include "Pikzel/Game/GamePackage.h"
+#include "PikzelAssetPipeline/GamePackage.h"
 
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/PackFile.h"
 #include "Pikzel/Game/GameFiles.h"
 #include "Pikzel/Renderer/Shader.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 
 #include <algorithm>
 #include <cstddef>

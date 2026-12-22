@@ -1,9 +1,9 @@
 #include "PikzelEd/RagdollMeshes.h"
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/RagdollFitting.h"
 #include "Pikzel/Core/Log.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 
 #include <exception>
 

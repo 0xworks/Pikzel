@@ -1,7 +1,7 @@
-#include "Pikzel/Asset/CollisionCooking.h"
-#include "Pikzel/Asset/ModelSplitter.h"
+#include "PikzelAssetPipeline/CollisionCooking.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Physics/CollisionMesh.h"
+#include "PikzelAssetPipeline/ModelSplitter.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>

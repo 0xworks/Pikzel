@@ -1,6 +1,6 @@
 #include "Pikzel/Asset/AssetFile.h"
-#include "Pikzel/Asset/AudioImport.h"
 #include "Pikzel/Audio/Mixer.h"
+#include "PikzelAssetPipeline/AudioImport.h"
 
 #include "Audio/WavFile.h"
 

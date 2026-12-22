@@ -1,9 +1,9 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetId.h"
-#include "Pikzel/Asset/RagdollFile.h"
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Renderer/DebugLine.h"
+#include "PikzelAssetPipeline/RagdollFile.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/RagdollMeshes.h"
 #include "PikzelEd/ScenePreview.h"
@@ -34,7 +34,7 @@ class GraphicsDevice;
 class ImGuiRenderer;
 class Skeleton;
 
-// Edits a ragdoll file (.pkragdoll, see Asset/RagdollFile.h): which joints get bodies, each body's
+// Edits a ragdoll file (.pkragdoll, see PikzelAssetPipeline/RagdollFile.h): which joints get bodies, each body's
 // shape, each joint's limits, the relaxed pose, and the settings of the whole ragdoll. A ragdoll is
 // started with New Ragdoll on a skeleton's menu in the asset browser, which fits one to the meshes
 // skinned to it; double-clicking it opens it here.

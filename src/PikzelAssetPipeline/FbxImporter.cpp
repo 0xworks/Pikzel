@@ -1,7 +1,8 @@
-#include "Pikzel/Asset/FbxImporter.h"
+#include "PikzelAssetPipeline/FbxImporter.h"
 #include "Pikzel/Asset/Tangents.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "PikzelAssetPipeline/ImageFile.h"
 
 #include <ufbx.h>
 

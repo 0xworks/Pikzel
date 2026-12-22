@@ -32,7 +32,7 @@ class GraphicsDevice;
 class SceneRenderer;
 struct SceneView;
 
-// Edits a material file (.pkmat, see Asset/MaterialFile.h), with a preview of the material on a
+// Edits a material file (.pkmat, see PikzelAssetPipeline/MaterialFile.h), with a preview of the material on a
 // primitive shape. Double-clicking a material in the asset browser opens it here. A material
 // compiled from a model is opened here too, read only, to see how it was imported: it has no
 // file to save edits to.

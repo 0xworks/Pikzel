@@ -3,7 +3,7 @@
 #include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/PackFile.h"
 #include "Pikzel/Game/GameFiles.h"
-#include "Pikzel/Game/GamePackage.h"
+#include "PikzelAssetPipeline/GamePackage.h"
 
 #include "TemporaryDirectory.h"
 
@@ -49,8 +49,9 @@ struct PackageFixture {
       WriteText(root / "Build" / "Shaders" / "Model.spv", "shader");
       WriteText(root / "Build" / "Fonts" / "Default.ttf", "font");
       WriteText(root / "Build" / "Managed" / "Pikzel.Managed.dll", "engine");
+      WriteText(root / "Build" / "ThirdPartyNotices.txt", "licences");
       // Written by Windows tools with CRLF, and ending without one.
-      WriteText(root / "Build" / pk::PlayerFileListName, "Shaders/Model.spv\r\nFonts/Default.ttf\r\n\r\nManaged/Pikzel.Managed.dll");
+      WriteText(root / "Build" / pk::PlayerFileListName, "Shaders/Model.spv\r\nFonts/Default.ttf\r\nThirdPartyNotices.txt\r\n\r\nManaged/Pikzel.Managed.dll");
       // Not the player's: the editor's, a debug file, and documentation.
       WriteText(root / "Build" / "Shaders" / "SelectionOutline.spv", "editor shader");
       WriteText(root / "Build" / "Fonts" / "Icons.ttf", "editor font");
@@ -107,6 +108,8 @@ TEST_CASE("A package holds the player, its engine files and the game, as the pla
    CHECK(std::filesystem::exists(output / "My Game.exe"));
    CHECK(std::filesystem::exists(output / "Fonts" / "Default.ttf"));
    CHECK(std::filesystem::exists(output / "Managed" / "Pikzel.Managed.dll"));
+   // A file at the root, where anyone looking for the licences finds it.
+   CHECK(std::filesystem::exists(output / "ThirdPartyNotices.txt"));
    // The shaders are packed, under their file names, and only the player's.
    CHECK_FALSE(std::filesystem::exists(output / "Shaders"));
    {
@@ -131,9 +134,9 @@ TEST_CASE("A package holds the player, its engine files and the game, as the pla
       CHECK(FindText(assets, pk::GetPackedAssetName(fixture.model)) == "asset");
       CHECK_FALSE(assets.Find(pk::GetPackedAssetName(fixture.deleted)));
    }
-   // The player, the shader pack, two other engine files, Project.json, the asset pack, two script
+   // The player, the shader pack, three other engine files, Project.json, the asset pack, two script
    // files and the manifest.
-   CHECK(result.fileCount == 9);
+   CHECK(result.fileCount == 10);
 
    // The player finds the game in it.
    const pk::GameFiles files = pk::FindGameFiles(output / "Game");
@@ -172,8 +175,8 @@ TEST_CASE("A package carries the .NET runtime it is given, laid out as an instal
    CHECK_FALSE(std::filesystem::exists(packaged / "host" / "fxr" / "9.0.0"));
    CHECK_FALSE(std::filesystem::exists(packaged / "shared" / "Microsoft.NETCore.App" / "9.0.0"));
    CHECK_FALSE(std::filesystem::exists(packaged / "shared" / "Microsoft.AspNetCore.App"));
-   // Nine files as without it (see above), and the five of the runtime.
-   CHECK(result.fileCount == 9 + 5);
+   // Ten files as without it (see above), and the five of the runtime.
+   CHECK(result.fileCount == 10 + 5);
 }
 
 

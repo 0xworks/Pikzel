@@ -1,4 +1,4 @@
-#include "Pikzel/Asset/FbxImporter.h"
+#include "PikzelAssetPipeline/FbxImporter.h"
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>

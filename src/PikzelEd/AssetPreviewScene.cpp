@@ -1,5 +1,4 @@
 #include "PikzelEd/AssetPreviewScene.h"
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Renderer/Exposure.h"
@@ -10,6 +9,7 @@
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
-#include "Pikzel/Asset/ModelSplitter.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
+#include "PikzelAssetPipeline/ModelSplitter.h"
 #include "PikzelEd/AssetThumbnails.h"
 #include "PikzelEd/Panels/GraphPanel.h"
 #include "PikzelEd/Panels/Panel.h"

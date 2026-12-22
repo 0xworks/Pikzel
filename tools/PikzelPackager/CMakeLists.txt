@@ -5,7 +5,7 @@ add_executable(PikzelPackager)
 
 target_sources(PikzelPackager PRIVATE Main.cpp)
 
-target_link_libraries(PikzelPackager PRIVATE Pikzel::Pikzel)
+target_link_libraries(PikzelPackager PRIVATE Pikzel::PikzelAssetPipeline)
 
 # Copies the player and the engine's managed assembly into the package, and builds the scripts
 # against that assembly, so both must be built beside it. Without PKZL_BUILD_PLAYER there is no

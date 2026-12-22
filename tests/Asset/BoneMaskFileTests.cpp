@@ -1,4 +1,4 @@
-#include "Pikzel/Asset/BoneMaskFile.h"
+#include "PikzelAssetPipeline/BoneMaskFile.h"
 
 #include <catch2/catch_test_macros.hpp>
 

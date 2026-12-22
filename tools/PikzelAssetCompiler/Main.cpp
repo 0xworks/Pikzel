@@ -4,7 +4,7 @@
 //
 // Finds the source files in the project's Assets folder, creates .meta files for new ones, and compiles every source
 // that changed since it was last compiled into the project's Library folder, as the editor does when it opens a
-// project (see Asset/AssetDatabase.h). --force compiles every source, changed or not.
+// project (see PikzelAssetPipeline/AssetDatabase.h). --force compiles every source, changed or not.
 //
 // Sources are imported in parallel, on a worker for each hardware thread but one (the main thread helps), and their
 // results logged in the order of their paths, so the output is the same however the work was shared out.
@@ -19,11 +19,10 @@
 // so a build script can stop on a broken asset.
 //
 // Scenes are compiled by reading them with the engine's components, to list the assets they use (see
-// SceneDependencyReader in Asset/AssetDatabase.h), so the compiler registers the same components the editor and
+// SceneDependencyReader in PikzelAssetPipeline/AssetDatabase.h), so the compiler registers the same components the editor and
 // PikzelRun do.
 
 #include "Pikzel/Animation/ClipContacts.h"
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Filesystem.h"
@@ -31,10 +30,11 @@
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
-#include "Pikzel/Scene/AssetReferences.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
+#include "PikzelAssetPipeline/SceneDependencies.h"
 
 #include <algorithm>
 #include <cstddef>

@@ -6,13 +6,14 @@ This document describes how source models get into the engine: the glTF and FBX 
 
 | Type / function | Header | Responsibility |
 |---|---|---|
-| `ImportGltf` | `Asset/GltfImporter.h` | Reads a `.gltf` or `.glb` file into a `ModelData`. |
-| `ImportFbx` | `Asset/FbxImporter.h` | Reads an `.fbx` file into a `ModelData`. |
+| `ImportGltf` | `PikzelAssetPipeline/GltfImporter.h` | Reads a `.gltf` or `.glb` file into a `ModelData`. |
+| `ImportFbx` | `PikzelAssetPipeline/FbxImporter.h` | Reads an `.fbx` file into a `ModelData`. |
 | `GenerateTangents` | `Asset/Tangents.h` | MikkTSpace tangents for an indexed triangle list, shared by both importers. |
 | `ModelData`, `MeshData`, `SubmeshData`, `MeshVertex`, `MaterialData`, `NodeData` | `Asset/ModelData.h` | The engine's in-memory model: geometry, materials, images and node hierarchy. |
 | `ComputeWorldTransforms` | `Asset/ModelData.h` | Each node's transform into model space, from the hierarchy. |
 | `ImageData`, `ColorSpace`, `ImageFormat` | `Asset/Image.h` | An image (RGBA8, or block-compressed) with its mip chain. |
-| `DecodeImage`, `GenerateMipChain` | `Asset/Image.h` | PNG/JPEG/TGA decoding, DDS reading, and mip generation in the image's color space. |
+| `GenerateMipChain` | `Asset/Image.h` | Mip generation in the image's color space. |
+| `DecodeImage` | `PikzelAssetPipeline/ImageFile.h` | PNG/JPEG/TGA decoding and DDS reading. |
 
 ## Three representations, kept apart
 
@@ -22,7 +23,7 @@ A model passes through three forms:
 2. **`ModelData`.** The engine's own description of a model, defined by the engine rather than by any file format. Every mesh is an indexed triangle list with one fixed vertex layout, every image is RGBA8 with a full mip chain (or, from a DDS file, the format and mip levels the file holds), and every node transform is rotation, translation and scale.
 3. **Compiled assets.** `ModelData` split into a model, meshes, materials and textures, each saved in a binary file that loads without parsing (see [AssetSystem.md](AssetSystem.md)). The renderer creates GPU resources from these.
 
-The importers turn (1) into (2) and need no GPU, so they run in tests and in the command-line asset compiler. The renderer never sees glTF or FBX, and fastgltf, ufbx, stb_image and dds-ktx are linked to the engine `PRIVATE`, so no engine header exposes them.
+The importers turn (1) into (2) and need no GPU, so they run in tests and in the command-line asset compiler. The renderer never sees glTF or FBX. The importers are in `PikzelAssetPipeline`, a library the engine does not depend on (see [Two libraries](AssetSystem.md#two-libraries)), and it links fastgltf, ufbx, stb_image and dds-ktx `PRIVATE`, so no header exposes them.
 
 The asset database (see [AssetSystem.md](AssetSystem.md)) runs the importer once per source, when the source changes, does the expensive processing (decoding, mip generation, [texture compression](AssetSystem.md#texture-compression) and [mesh optimisation](AssetSystem.md#mesh-optimisation)), and saves the result in a form that loads without parsing. `ModelData` is the input to that step, so the importer knows nothing about compiled assets, and the renderer nothing about glTF. ModelViewer, which shows any glTF or FBX file without a project, still imports directly when it starts, so it shows textures uncompressed and meshes as the file orders them.
 

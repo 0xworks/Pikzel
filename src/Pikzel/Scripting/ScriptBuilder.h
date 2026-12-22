@@ -112,7 +112,7 @@ public:
    ScriptBuildResult WaitForResult();
 
    // Builds the scripts in the Release configuration, into Library/Scripts/bin/Release, on the
-   // calling thread, for a game to ship with (see Game/GamePackage.h). The build is not copied to
+   // calling thread, for a game to ship with (see PikzelAssetPipeline/GamePackage.h). The build is not copied to
    // be loaded, and does not count as the last build for IsBuildNeeded: the program plays Debug
    // builds. It reads and changes nothing of the builder's, so it may run on another thread, as
    // the editor runs it. Not while another build of the project runs, by this or any builder: the

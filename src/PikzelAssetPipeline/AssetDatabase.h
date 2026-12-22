@@ -2,9 +2,9 @@
 
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
-#include "Pikzel/Asset/ModelSplitter.h"
-#include "Pikzel/Asset/TextureCompression.h"
 #include "Pikzel/Graph/NodeRegistry.h"
+#include "PikzelAssetPipeline/ModelSplitter.h"
+#include "PikzelAssetPipeline/TextureCompression.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -93,7 +93,7 @@
 // dependencies), and fails to compile if it cannot be read. Which fields of a component name
 // assets is known only to the program, which registers the game's components; the asset layer
 // sits below the scene layer and knows none of them. So the program gives the database a
-// SceneDependencyReader (Scene/AssetReferences.h makes one from a ComponentRegistry), and a
+// SceneDependencyReader (SceneDependencies.h makes one from a ComponentRegistry), and a
 // database without one fails to compile scenes. Dependencies are kept with the source
 // (AssetSource::dependencies, FindDependents), so that tools can ask what uses an asset without
 // reading every scene. A scene is not recompiled when an asset it uses changes: it lists ids,

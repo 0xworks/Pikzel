@@ -7,8 +7,8 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | Piece | Where | Responsibility |
 |---|---|---|
 | `LightData`, `LightType` | `Asset/ModelData.h`, `Asset/LightType.h` | A punctual light as imported: type, color, photometric intensity, range, cone angles. |
-| glTF light import | `Asset/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
-| Tangents | `Asset/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for primitives with texture coordinates. |
+| glTF light import | `PikzelAssetPipeline/GltfImporter.cpp` | Reads `KHR_lights_punctual` lights and attaches them to nodes. |
+| Tangents | `PikzelAssetPipeline/GltfImporter.cpp` | Reads glTF tangents, or generates them with MikkTSpace for primitives with texture coordinates. |
 | `MaterialData`, `MaterialAsset` | `Asset/ModelData.h`, `Asset/AssetTypes.h` | A material's OpenPBR parameters, as imported and as compiled. |
 | `Pbr.slang` | `Renderer/Shaders/` | The OpenPBR BRDF, light evaluation, image-based lighting and emission. No resource bindings, so it can be read on its own. |
 | `ToneMap.slang` | `Renderer/Shaders/` | The tone mapping pass: reads the view's HDR target and writes display values. |
@@ -22,7 +22,8 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | `CreateCubeFaceViewMatrix`, `IsSphereInFrustum` | `Renderer/Camera.h`, `Renderer/Frustum.h` | The view for each face of a point light's shadow cube, and culling casters against each shadow map's view. |
 | `ComputeCascadeSplits`, `FitShadowCascade` | `Renderer/ShadowCascades.h` | Splits the camera's view into cascades and fits a directional light's shadow map to each. |
 | `CreateOrthographicMatrix` | `Renderer/Camera.h` | The reversed-Z orthographic projection a directional light's shadow map is rendered with. |
-| `HdrImageData`, `DecodeHdrImage` | `Asset/Image.h` | Decodes Radiance HDR panoramas. |
+| `HdrImageData` | `Asset/Image.h` | A decoded high dynamic range image. |
+| `DecodeHdrImage` | `PikzelAssetPipeline/ImageFile.h` | Decodes Radiance HDR panoramas. |
 | `SkyLight` | `Scene/Components/SkyLight.h` | Light from the distant surroundings, also shown as the background: which panorama, or a simple sky, and how bright. |
 | `EnvironmentMaps`, `Ibl.slang` | `Renderer/`, `Renderer/Shaders/` | Prepares an environment for image-based lighting with compute shaders. |
 | `Skybox.slang` | `Renderer/Shaders/` | Draws the environment behind the scene. |

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Audio/AudioDevice.h"
@@ -15,6 +14,7 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scripting/ScriptHost.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/Autosave.h"
 #include "PikzelEd/CodeEditor.h"
 #include "PikzelEd/CustomTitleBar.h"
@@ -76,7 +76,7 @@ struct EditorSettings {
 // about it. What it adds is the user interface, built with Dear ImGui: a main menu, and
 // dockable panels (see Panel) that view and edit the scene.
 //
-// It works on one project (see Asset/AssetDatabase.h), and edits one scene at a time (and a
+// It works on one project (see PikzelAssetPipeline/AssetDatabase.h), and edits one scene at a time (and a
 // prefab beside it, see "Documents" below), which it can save to and open from scene files (see
 // Scene/SceneSerializer.h). Scenes refer to the
 // project's assets by id, so only scenes in the project's Assets folder can be opened or
@@ -88,7 +88,7 @@ struct EditorSettings {
 // Compiling assets
 // ----------------
 // Compiling a large model takes seconds, so the editor compiles in the background (see
-// "Compiling in the background" in Asset/AssetDatabase.h) and goes on drawing. Between frames
+// "Compiling in the background" in PikzelAssetPipeline/AssetDatabase.h) and goes on drawing. Between frames
 // it asks the database whether the imports are done, and if so commits them and reloads the
 // assets that changed, as it does a script build. Compiles asked for while one runs (the window
 // regaining focus, a saved graph or material, a reimport) are queued, and merged into one that
@@ -159,7 +159,7 @@ struct EditorSettings {
 // Packaging
 // ---------
 // File > Package Game writes the project as a game that runs without the editor, as
-// PikzelPackager does (see Game/GamePackage.h and "Packaging" in docs/Player.md). It asks for a
+// PikzelPackager does (see PikzelAssetPipeline/GamePackage.h and "Packaging" in docs/Player.md). It asks for a
 // folder, and writes the package into a folder named after the game inside it, or into the folder
 // itself if that holds an earlier package, so that packaging again replaces it. The package is
 // made from what the editor compiles and builds anyway, once that has caught up: the request

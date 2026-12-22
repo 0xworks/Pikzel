@@ -1,7 +1,7 @@
 #include "PikzelEd/Panels/HierarchyPanel.h"
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Icons.h"

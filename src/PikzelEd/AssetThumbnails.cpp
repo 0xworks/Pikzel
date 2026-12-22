@@ -1,5 +1,4 @@
 #include "PikzelEd/AssetThumbnails.h"
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Core/Log.h"
@@ -13,6 +12,7 @@
 #include "Pikzel/Renderer/SceneView.h"
 #include "Pikzel/Renderer/Shader.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/AssetPreviewScene.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 

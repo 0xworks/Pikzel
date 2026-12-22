@@ -59,11 +59,12 @@ target_include_directories(PikzelImGui PUBLIC "${PROJECT_SOURCE_DIR}/src")
 
 # The engine and ImGui are PUBLIC: the headers here use engine types (Frame, Texture) and
 # ImGui's (ImVec4, ImTextureID). imgui-node-editor is PRIVATE: only GraphEditor.cpp uses it, and
-# no header here exposes its types, so programs using the graph editor never see it.
+# no header here exposes its types, so programs using the graph editor never see it. So is the asset
+# pipeline: the asset pickers list what is in its database.
 #
 # The engine keeps GLFW private. ImGui's GLFW platform backend, compiled into the imgui target,
 # links it there; the layer only passes it the window's handle (Window::GetGlfwWindow()).
-target_link_libraries(PikzelImGui PUBLIC Pikzel::Pikzel imgui::imgui PRIVATE imgui_node_editor::imgui_node_editor)
+target_link_libraries(PikzelImGui PUBLIC Pikzel::Pikzel imgui::imgui PRIVATE Pikzel::PikzelAssetPipeline imgui_node_editor::imgui_node_editor)
 
 pikzel_set_compile_options(PikzelImGui)
 pikzel_use_precompiled_headers(PikzelImGui <imgui.h>)

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Pikzel/Asset/AssetId.h"
-#include "Pikzel/Asset/BoneMaskFile.h"
+#include "PikzelAssetPipeline/BoneMaskFile.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/SnapshotHistory.h"
@@ -16,7 +16,7 @@ namespace Pikzel {
 
 class AssetDatabase;
 
-// Edits a bone mask file (.pkmask, see Asset/BoneMaskFile.h): a weight for each joint of the
+// Edits a bone mask file (.pkmask, see PikzelAssetPipeline/BoneMaskFile.h): a weight for each joint of the
 // skeleton the mask is authored against, listed as a tree. A mask is started with New Bone Mask,
 // on a skeleton's menu in the asset browser or on the browser's own menu; double-clicking one
 // opens it here.

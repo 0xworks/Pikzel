@@ -47,8 +47,6 @@ target_sources(
       Animation/Skeleton.h
       Animation/Skeleton.cpp
 
-      Asset/AssetDatabase.h
-      Asset/AssetDatabase.cpp
       Asset/AssetFile.h
       Asset/AssetFile.cpp
       Asset/AssetId.h
@@ -56,41 +54,21 @@ target_sources(
       Asset/AssetManager.cpp
       Asset/AssetTypes.h
       Asset/AssetTypes.cpp
-      Asset/AudioImport.h
-      Asset/AudioImport.cpp
-      Asset/CollisionCooking.h
-      Asset/CollisionCooking.cpp
       Asset/FontImport.h
       Asset/FontImport.cpp
-      Asset/BoneMaskFile.h
-      Asset/BoneMaskFile.cpp
-      Asset/FbxImporter.h
-      Asset/FbxImporter.cpp
-      Asset/GltfImporter.h
-      Asset/GltfImporter.cpp
       Asset/Image.h
       Asset/Image.cpp
       Asset/LightType.h
-      Asset/MaterialFile.h
-      Asset/MaterialFile.cpp
-      Asset/MeshOptimization.h
-      Asset/MeshOptimization.cpp
       Asset/ModelData.h
       Asset/ModelData.cpp
-      Asset/ModelSplitter.h
-      Asset/ModelSplitter.cpp
       Asset/PrimitiveMeshes.h
       Asset/PrimitiveMeshes.cpp
       Asset/ProjectSettings.h
       Asset/ProjectSettings.cpp
-      Asset/RagdollFile.h
-      Asset/RagdollFile.cpp
       Asset/RagdollFitting.h
       Asset/RagdollFitting.cpp
       Asset/Tangents.h
       Asset/Tangents.cpp
-      Asset/TextureCompression.h
-      Asset/TextureCompression.cpp
 
       Audio/AudioBus.h
       Audio/AudioClip.h
@@ -128,8 +106,6 @@ target_sources(
 
       Game/GameFiles.h
       Game/GameFiles.cpp
-      Game/GamePackage.h
-      Game/GamePackage.cpp
       Game/GameSession.h
       Game/GameSession.cpp
 
@@ -414,13 +390,15 @@ target_include_directories(Pikzel PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # engine interface exposes EnTT types (see Scene/Scene.h).
 # NRI and GLFW are PRIVATE: they are implementation details of the renderer and Window,
 # and the engine's public headers do not include them (see Renderer/Nri.h). Likewise
-# fastgltf, ufbx, stb_image, stb_truetype, dds-ktx and MikkTSpace are details of the asset importers, which produce
-# engine types, meshoptimizer, bc7enc and stb_dxt are details of what the asset database does to
-# them, nlohmann/json is a detail of the serializers (see
-# Core/FieldSerialization.h), and Box3D is a detail of the physics subsystem (see
-# Physics/PhysicsWorld.h). nethost, which finds the .NET runtime, is a detail of the script host
-# (see Scripting/ScriptHost.h). miniaudio is a detail of the audio device and the audio importer
-# (see Audio/AudioDevice.h).
+# nlohmann/json is a detail of the serializers (see Core/FieldSerialization.h), and Box3D is a
+# detail of the physics subsystem (see Physics/PhysicsWorld.h). nethost, which finds the .NET
+# runtime, is a detail of the script host (see Scripting/ScriptHost.h). miniaudio is a detail of
+# the audio device (see Audio/AudioDevice.h).
+#
+# The libraries that read and process source assets are not here but in PikzelAssetPipeline, so
+# that a game does not carry them. Two that look as if they belong there are used as a game runs:
+# stb_truetype compiles the default font as it starts (see UI/DefaultFont.cpp), and MikkTSpace
+# gives the built-in primitive meshes their tangents (see Asset/PrimitiveMeshes.cpp).
 target_link_libraries(
    Pikzel
    PUBLIC
@@ -430,13 +408,8 @@ target_link_libraries(
    PRIVATE
       NRI
       glfw
-      fastgltf::fastgltf
-      ufbx::ufbx
       stb::stb
-      ddsktx::ddsktx
       mikktspace::mikktspace
-      meshoptimizer::meshoptimizer
-      bc7enc::bc7enc
       nlohmann_json::nlohmann_json
       box3d::box3d
       Dotnet::nethost

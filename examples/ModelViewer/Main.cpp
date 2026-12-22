@@ -7,12 +7,12 @@
 // The example shows the path from a source asset to the screen:
 //
 //  - the model is imported on the CPU into the engine's own representation (ModelData,
-//    see Asset/GltfImporter.h and Asset/FbxImporter.h), which knows nothing about the GPU;
-//  - it is split into assets (SplitModel, see Asset/ModelSplitter.h): a model asset for
+//    see PikzelAssetPipeline/GltfImporter.h and PikzelAssetPipeline/FbxImporter.h), which knows nothing about the GPU;
+//  - it is split into assets (SplitModel, see PikzelAssetPipeline/ModelSplitter.h): a model asset for
 //    its node hierarchy, and mesh, material, texture, skeleton and clip assets, which refer to
 //    each other by asset id. These go straight to an AssetManager (AssetManager::Add). A game would
 //    instead load assets compiled ahead of time by the asset compiler, and the editor
-//    compiles a project's sources itself (see Asset/AssetDatabase.h); this example skips
+//    compiles a project's sources itself (see PikzelAssetPipeline/AssetDatabase.h); this example skips
 //    that step, so it can show any glTF or FBX file without a project;
 //  - the model's node hierarchy becomes entities in a Scene (InstantiateModel): each node
 //    an entity with a Transform, the nodes with meshes holding a MeshInstance that names
@@ -54,11 +54,8 @@
 // the engine is built with PKZL_ENABLE_D3D12).
 
 #include "Pikzel/Asset/AssetManager.h"
-#include "Pikzel/Asset/FbxImporter.h"
-#include "Pikzel/Asset/GltfImporter.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ModelData.h"
-#include "Pikzel/Asset/ModelSplitter.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
@@ -77,6 +74,10 @@
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelAssetPipeline/FbxImporter.h"
+#include "PikzelAssetPipeline/GltfImporter.h"
+#include "PikzelAssetPipeline/ModelSplitter.h"
+#include "PikzelAssetPipeline/ImageFile.h"
 
 #include <rtm/matrix4x4f.h>
 #include <rtm/quatf.h>

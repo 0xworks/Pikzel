@@ -67,6 +67,7 @@ cmake_dependent_option(PKZL_BUILD_TRACY_PROFILER "Build the Tracy profiler GUI, 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerOptions)
 include(PrecompiledHeaders)
+include(ThirdPartyNotices)
 include(Dependencies)
 include(Shaders)
 include(Dotnet)
@@ -74,6 +75,7 @@ include(PlayerFiles)
 
 add_subdirectory(src/Pikzel.Managed)
 add_subdirectory(src/Pikzel)
+add_subdirectory(src/PikzelAssetPipeline)
 
 # The shared ImGui library is built for anything with a user interface: the editor, and some
 # of the examples.

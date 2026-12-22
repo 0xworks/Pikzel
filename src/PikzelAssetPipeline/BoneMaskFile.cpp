@@ -1,4 +1,4 @@
-#include "Pikzel/Asset/BoneMaskFile.h"
+#include "PikzelAssetPipeline/BoneMaskFile.h"
 #include "Pikzel/Core/Filesystem.h"
 
 #include <nlohmann/json.hpp>

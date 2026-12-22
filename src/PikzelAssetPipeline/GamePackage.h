@@ -19,6 +19,7 @@ class AssetDatabase;
 //
 //    MyGame.exe                    the player, named after the game
 //    Shaders.pak  Fonts/  Managed/ the engine's files the player needs, from beside it
+//    ThirdPartyNotices.txt         the licences of the libraries in the player
 //    dotnet/                       the .NET runtime the scripts run on
 //    Game/
 //       Game.json                  the manifest
@@ -52,8 +53,8 @@ class AssetDatabase;
 // list names under Shaders/, into Shaders.pak beside the executable (see Core/PackFile.h for the
 // format and why). Each file goes into its pack unchanged, named as it was: an asset by its id,
 // and a shader by its file name, which is what the asset manager and Shader look for. The fonts
-// and the managed files stay loose: a font's licence must go with it as a file anyone can read,
-// and .NET loads assemblies by path.
+// and the managed files stay loose: licences (the font's, and ThirdPartyNotices.txt) must go
+// with a game as files anyone can read, and .NET loads assemblies by path.
 //
 // .NET
 // ----

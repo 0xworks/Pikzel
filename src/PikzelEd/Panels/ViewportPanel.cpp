@@ -1,5 +1,4 @@
 #include "PikzelEd/Panels/ViewportPanel.h"
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Renderer/Camera.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
@@ -10,6 +9,7 @@
 #include "Pikzel/Scene/Components/JiggleBones.h"
 #include "Pikzel/Scene/JiggleSystem.h"
 #include "Pikzel/Scene/Scene.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Toasts.h"
 #include "PikzelImGui/AssetDragDrop.h"

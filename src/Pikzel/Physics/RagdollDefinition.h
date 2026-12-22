@@ -9,7 +9,7 @@
 
 // A ragdoll's definition: which of a skeleton's joints get a rigid body, the shape of each body,
 // and the joint limits holding each body to its parent's. It is authored once per skeleton, in a
-// ragdoll file (see Asset/RagdollFile.h), and compiled into a RagdollAsset.
+// ragdoll file (see PikzelAssetPipeline/RagdollFile.h), and compiled into a RagdollAsset.
 //
 // It lives in Physics, as plain data, because everything in it is a physics concept: shapes,
 // densities, swing and twist limits, friction. But physics knows nothing of skeletons (and must

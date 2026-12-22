@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetId.h"
 
 #include <vector>
@@ -12,7 +11,7 @@
 // Guid, or a GuidMap of them), just as it holds a reference to an entity in a field with
 // FieldHint::Entity (see EntityReferences.h). The hint is what lets code that knows no component
 // types find every asset a scene uses: the asset compiler, listing a scene's dependencies when it
-// compiles one (see SceneDependencyReader in Asset/AssetDatabase.h), and anything else that wants
+// compiles one (see PikzelAssetPipeline/SceneDependencies.h), and anything else that wants
 // to know what a scene needs without loading it.
 //
 // A component that holds asset ids where its fields cannot describe them names a visitor of its
@@ -27,11 +26,5 @@ class Scene;
 // FieldHint::Asset, each Guid of a GuidMap field with it, those in the elements of List fields,
 // and those components' visitors find. Sorted, without duplicates.
 std::vector<AssetId> ListAssetReferences(const Scene& scene, const ComponentRegistry& registry);
-
-// A SceneDependencyReader for the asset database: reads a scene file's text with registry
-// (DeserializeScene), which also checks it, and lists the assets it refers to. registry is held by
-// reference, so it must outlive the database it is given to. It is only read, so the reader can be
-// called from several threads at once, as a database's imports call it.
-SceneDependencyReader MakeSceneDependencyReader(const ComponentRegistry& registry);
 
 }

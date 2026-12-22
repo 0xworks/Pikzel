@@ -32,7 +32,6 @@
 // after the frame. Without it a headless run is silent, and its sounds are only requests. It is
 // how a game's sounds can be checked where nobody can listen, or listened to afterwards.
 
-#include "Pikzel/Asset/AssetDatabase.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/ProjectSettings.h"
@@ -48,6 +47,7 @@
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 
 #include <charconv>
 #include <chrono>

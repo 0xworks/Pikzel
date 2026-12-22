@@ -6,6 +6,10 @@
 # configure, and every dependency must be pinned to an exact release tag here.
 #
 # Add new dependencies sparingly, and only with a clear justification (see AGENTS.md).
+#
+# A dependency that ends up in the player needs its licence shipped with every game: add it with
+# pikzel_add_third_party_notice (see ThirdPartyNotices.cmake). One that only PikzelAssetPipeline, the
+# editor or the tests link does not, as a game never contains it.
 
 include(FetchContent)
 
@@ -91,6 +95,20 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(spdlog glfw nri)
+pikzel_add_third_party_notice("spdlog" "${spdlog_SOURCE_DIR}/LICENSE")
+pikzel_add_third_party_notice("GLFW" "${glfw_SOURCE_DIR}/LICENSE.md")
+pikzel_add_third_party_notice("NVIDIA NRI" "${nri_SOURCE_DIR}/LICENSE.txt")
+# What NRI fetches for itself, and builds into its backends.
+FetchContent_GetProperties(vulkan_headers SOURCE_DIR vulkanHeadersDirectory)
+FetchContent_GetProperties(vma SOURCE_DIR vmaDirectory)
+pikzel_add_third_party_notice("Vulkan-Headers" "${vulkanHeadersDirectory}/LICENSE.md" "${vulkanHeadersDirectory}/LICENSES/Apache-2.0.txt")
+pikzel_add_third_party_notice("Vulkan Memory Allocator" "${vmaDirectory}/LICENSE.txt")
+if(PKZL_ENABLE_D3D12)
+   FetchContent_GetProperties(d3d12ma SOURCE_DIR d3d12maDirectory)
+   pikzel_add_third_party_notice("D3D12 Memory Allocator" "${d3d12maDirectory}/LICENSE.txt")
+endif()
+# Not a library, but code the engine's shaders have a version of.
+pikzel_add_third_party_notice("Khronos PBR Neutral tone mapper" "${CMAKE_CURRENT_LIST_DIR}/Licenses/PbrNeutral.txt" "${vulkanHeadersDirectory}/LICENSES/Apache-2.0.txt")
 
 # RTM (Realtime Math): CPU mathematics.
 #
@@ -105,6 +123,7 @@ FetchContent_Declare(
    SOURCE_SUBDIR "no-cmake-project" # download only; nothing to build
 )
 FetchContent_MakeAvailable(rtm)
+pikzel_add_third_party_notice("RTM (Realtime Math)" "${rtm_SOURCE_DIR}/LICENSE")
 
 add_library(rtm INTERFACE)
 add_library(rtm::rtm ALIAS rtm)
@@ -116,7 +135,7 @@ target_include_directories(rtm SYSTEM INTERFACE "${rtm_SOURCE_DIR}/includes")
 # the JSON (with simdjson, which its CMake project downloads itself) and binary GLB
 # containers, loads external and embedded buffers, and reads accessor data in any of the
 # component types glTF allows. It does not decode images, and it does not convert anything
-# into an engine representation: that is the importer's job (see Asset/GltfImporter.h).
+# into an engine representation: that is the importer's job (see PikzelAssetPipeline/GltfImporter.h).
 set(FASTGLTF_ENABLE_INSTALL OFF)
 
 FetchContent_Declare(
@@ -138,7 +157,7 @@ FetchContent_MakeAvailable(fastgltf)
 # rotation orders, polygons rather than triangles, and a different unit and up axis per
 # exporter. ufbx handles all of these, is tested against the files the official FBX SDK
 # writes, and turns them into a plain scene of nodes, meshes, skins and animation. The
-# importer (Asset/FbxImporter.h) then converts that into ModelData, as GltfImporter does
+# importer (PikzelAssetPipeline/FbxImporter.h) then converts that into ModelData, as GltfImporter does
 # for glTF.
 #
 # OpenFBX, the other common open-source choice, was considered: it is smaller, but leaves
@@ -186,6 +205,7 @@ FetchContent_Declare(
    SOURCE_SUBDIR "no-cmake-project" # download and extract only; built below
 )
 FetchContent_MakeAvailable(miniaudio)
+pikzel_add_third_party_notice("miniaudio" "${miniaudio_SOURCE_DIR}/LICENSE")
 
 add_library(miniaudio STATIC "${miniaudio_SOURCE_DIR}/miniaudio.c")
 add_library(miniaudio::miniaudio ALIAS miniaudio)
@@ -199,12 +219,12 @@ target_compile_definitions(miniaudio PUBLIC MA_NO_ENGINE MA_NO_NODE_GRAPH MA_NO_
 # which is all the importers need. It is
 # not a hardened decoder, so it should only be given trusted files, which is the case for
 # assets an engine imports from its own projects. The same source has stb_dxt, which compresses
-# normal maps (see Asset/TextureCompression.cpp).
+# normal maps (see PikzelAssetPipeline/TextureCompression.cpp).
 #
 # stb has no release tags, so it is pinned to a commit, downloaded as an archive and
 # checked against a hash. It is header-only with no CMake project of its own, so an
 # interface target is defined here, as for RTM. The implementation is compiled once, in
-# Asset/Image.cpp.
+# PikzelAssetPipeline/ImageFile.cpp.
 FetchContent_Declare(
    stb
    URL "https://github.com/nothings/stb/archive/4e9b368bfc071e97206ea5c6adba68dd0cbf8897.zip"
@@ -213,6 +233,7 @@ FetchContent_Declare(
    SOURCE_SUBDIR "no-cmake-project" # download and extract only; there is nothing to build
 )
 FetchContent_MakeAvailable(stb)
+pikzel_add_third_party_notice("stb" "${stb_SOURCE_DIR}/LICENSE")
 
 add_library(stb INTERFACE)
 add_library(stb::stb ALIAS stb)
@@ -232,7 +253,7 @@ target_include_directories(stb SYSTEM INTERFACE "${stb_SOURCE_DIR}")
 #
 # The last release tag (v1.1) predates fixes for malformed files, so it is pinned to a
 # commit and checked against a hash, like stb. The implementation is compiled once, in
-# Asset/Image.cpp.
+# PikzelAssetPipeline/ImageFile.cpp.
 FetchContent_Declare(
    ddsktx
    URL "https://github.com/septag/dds-ktx/archive/5560d77b4432843b42282867c3c464e18f685bf3.zip"
@@ -264,6 +285,7 @@ FetchContent_Declare(
    SOURCE_SUBDIR "no-cmake-project" # download and extract only; built below
 )
 FetchContent_MakeAvailable(mikktspace)
+pikzel_add_third_party_notice("MikkTSpace" "${CMAKE_CURRENT_LIST_DIR}/Licenses/MikkTSpace.txt")
 
 add_library(mikktspace STATIC "${mikktspace_SOURCE_DIR}/mikktspace.c")
 add_library(mikktspace::mikktspace ALIAS mikktspace)
@@ -273,7 +295,7 @@ target_include_directories(mikktspace SYSTEM PUBLIC "${mikktspace_SOURCE_DIR}")
 #
 # A GPU draws the same triangles faster in an order that reuses the vertices it has just
 # transformed, hides later triangles behind earlier ones, and reads vertices in sequence (see
-# Asset/MeshOptimization.h). meshoptimizer is the established library for this, MIT licensed,
+# PikzelAssetPipeline/MeshOptimization.h). meshoptimizer is the established library for this, MIT licensed,
 # with no dependencies, and a C interface that works on plain index and vertex arrays. It also
 # simplifies meshes, splits them into meshlets and compresses them, which the engine does not
 # use yet.
@@ -330,6 +352,7 @@ FetchContent_Declare(
    SYSTEM
 )
 FetchContent_MakeAvailable(entt)
+pikzel_add_third_party_notice("EnTT" "${entt_SOURCE_DIR}/LICENSE")
 
 # Box3D: rigid body physics.
 #
@@ -357,6 +380,7 @@ FetchContent_Declare(
    SYSTEM
 )
 FetchContent_MakeAvailable(box3d)
+pikzel_add_third_party_notice("Box3D" "${box3d_SOURCE_DIR}/LICENSE" "${CMAKE_CURRENT_LIST_DIR}/Licenses/Box3DBundled.txt")
 
 # nlohmann/json: JSON reading and writing, for scene files.
 #
@@ -380,6 +404,7 @@ FetchContent_Declare(
    SYSTEM
 )
 FetchContent_MakeAvailable(json)
+pikzel_add_third_party_notice("nlohmann/json" "${json_SOURCE_DIR}/LICENSE.MIT" "${CMAKE_CURRENT_LIST_DIR}/Licenses/NlohmannJsonBundled.txt")
 
 # Dear ImGui: the user interface of the editor and of examples built on PikzelImGui. Only
 # needed when the editor or the examples are built.
@@ -560,6 +585,7 @@ if(PKZL_ENABLE_PROFILING)
       SYSTEM
    )
    FetchContent_MakeAvailable(tracy)
+   pikzel_add_third_party_notice("Tracy" "${tracy_SOURCE_DIR}/LICENSE")
 
    # Tracy's tools are built from the same source, so that their versions always match the
    # client's, and copied into the runtime output directory beside the programs they profile:

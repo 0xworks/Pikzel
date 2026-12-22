@@ -1,0 +1,2 @@
+The engine's tone mapping shader has a version, rewritten in Slang, of the Khronos Group's PBR Neutral
+tone mapper (https://github.com/KhronosGroup/ToneMapping), which is under the Apache License 2.0:

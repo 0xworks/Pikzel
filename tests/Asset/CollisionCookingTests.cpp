@@ -1,13 +1,13 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetManager.h"
-#include "Pikzel/Asset/CollisionCooking.h"
-#include "Pikzel/Asset/ModelSplitter.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/CollisionMeshSystem.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scene/World.h"
+#include "PikzelAssetPipeline/CollisionCooking.h"
+#include "PikzelAssetPipeline/ModelSplitter.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>

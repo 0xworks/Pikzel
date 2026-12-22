@@ -1,4 +1,4 @@
-#include "Pikzel/Asset/TextureCompression.h"
+#include "PikzelAssetPipeline/TextureCompression.h"
 #include "Pikzel/Renderer/Texture.h"
 
 #include <bc7enc.h>

@@ -38,6 +38,7 @@ A packaged game is a folder named `Game`, beside the player:
 ```
 PikzelPlayer.exe
 Shaders.pak  Fonts/  Managed/       the engine's own files
+ThirdPartyNotices.txt               the licences of the libraries in the player (see Licences)
 dotnet/                             the .NET runtime the scripts run on (see Packaged .NET)
 Game/
    Game.json                        the manifest
@@ -59,7 +60,7 @@ The manifest is what makes a folder a packaged game rather than a project, so a 
 
 `name` is the window's title, since the folder's own name is no longer the game's. `scriptAssembly` is relative to the `Game` folder, and left out for a game without scripts. It is named rather than found because the assembly keeps the file name of its script project, which only whatever built the package knows. The file name matters because .NET resolves the assembly's own dependencies through the `deps.json` beside it, by name (see `Interop/GameLoadContext.cs` in `Pikzel.Managed`). A manifest whose `scriptAssembly` leads outside the `Game` folder is refused. Version 1 packages kept their compiled assets loose, in an `Assets` folder; the player refuses them with a message to package the game again.
 
-The engine's files are separate from the game's, beside the executable rather than in `Game`, because they belong to the player: one build of the player runs any game. The engine links statically, so the player needs no libraries of its own beside it.
+The engine's files are separate from the game's, beside the executable rather than in `Game`, because they belong to the player: one build of the player runs any game. The engine links statically, so the player needs no libraries of its own beside it. It does not link the importers and the rest of the asset pipeline, which are a library of their own (see [Two libraries](AssetSystem.md#two-libraries)).
 
 A package of AnimationTest is 104 MB in a debug build: 82 MB of assets, 23 MB of debug executable, and 3 MB of shaders carrying their source as debug information.
 
@@ -73,7 +74,7 @@ A package is made in the editor, with **File > Package Game...**, or from the co
 PikzelPackager <project directory> <output directory> [--name <name>]
 ```
 
-Both take the same steps (see `Game/GamePackage.h`):
+Both take the same steps (see `PikzelAssetPipeline/GamePackage.h`):
 
 1. **Compile the project's assets.** The tool compiles them as `PikzelAssetCompiler` does; the editor compiles whatever changed on disk, as it does when it gets the focus back.
 2. **Check that everything compiled** (`CollectPackageAssets`). A source that failed to compile stops packaging: a game shipped without one of its assets would fail later, and less clearly. So does a project with no startup scene, which the player could not start.
@@ -83,6 +84,8 @@ Both take the same steps (see `Game/GamePackage.h`):
 **Shaders without their source.** Package from a release build. A debug build's shaders carry their whole Slang source as debug information, and are about sixteen times the size (3.1 MB against 0.2 MB for the engine's shaders; see [Shaders](Renderer.md#shaders) in Renderer.md).
 
 **Only the player's engine files.** Every program in the build shares the `Shaders`, `Fonts` and `Managed` folders in `bin`, so they also hold the editor's shaders and fonts, the examples' shaders, and the managed assembly's `.pdb` and `runtimeconfig.dev.json` (which points .NET at this machine's NuGet folders). Copying the folders whole would ship all of that. The build lists the player's files instead, as each target adds them (`cmake/PlayerFiles.cmake`): the shaders compiled for the `Pikzel` target, the Noto Sans font with its licence, which the font's licence requires to go with it, and the managed assembly with the `deps.json` and `runtimeconfig.json` the .NET host reads. `PikzelPlayer`'s CMakeLists writes the list beside the player, as `PikzelPlayerFiles.txt`, and the packager copies exactly that. Naming the files in the packager instead would go stale whenever a shader was added; it refuses to package if the list is missing.
+
+**Licences.** The player has its libraries linked into it, and most of their licences ask that their notice go with every copy. `ThirdPartyNotices.txt`, at the root of the package, has them all. The build writes it (`cmake/ThirdPartyNotices.cmake`) from the licence file of each dependency the player links, as it is declared in `cmake/Dependencies.cmake`, so the text is always that of the version linked, and a build with Tracy or D3D12 lists what those add. The few that come without such a file have theirs in `cmake/Licenses`. A list kept in the packager would go stale whenever a library was added or upgraded. It covers the engine only: crediting what a game itself uses, such as its sounds and models, is up to the game.
 
 **In the editor**, the command asks for a folder and writes the package into a folder named after the game inside it, so that choosing the desktop or a builds folder works. If the folder chosen is itself an earlier package, it is written there instead, replacing it. Packaging uses the files as saved, so unsaved changes to the open scene are not in the package, which a warning says. It starts once the editor's background compile and any script build have finished, and the Release build and the copying run in the background (`PackageJob` in `src/PikzelEd`), with the editor still usable. A card in the corner of the editor shows which step is under way (compiling the assets, building the scripts in Release, writing the package) and the time taken so far. The editor starts no Debug builds of the scripts meanwhile, since two builds of one project would share its restore files (`obj/project.assets.json`), and Play waits for packaging to finish. When it is done, a toast says where the package is. The folder is not opened in the file manager, which would take the user out of the editor. Errors, including the scripts' build errors, go to the console.
 

@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -39,7 +38,7 @@ enum class ColorSpace : uint8_t {
 //  - BC7: RGBA, 16 bytes per block, with a much better (and much slower to encode) encoder
 //    than BC1 or BC3.
 // Block-compressed images come ready-made from DDS files, or are made from RGBA8 ones by the asset
-// compiler (see TextureCompression.h).
+// compiler (see PikzelAssetPipeline/TextureCompression.h).
 //
 // Whether the colors are sRGB is not part of the format but of colorSpace, as for RGBA8.
 enum class ImageFormat : uint8_t {
@@ -76,22 +75,6 @@ struct ImageData {
    std::vector<std::byte> texels;
 };
 
-// Decodes an image file held in memory. The file type is detected from the data itself.
-//  - PNG, JPEG and TGA (which has no signature, so is tried last) decode to RGBA8 with a
-//    single mip level.
-//  - DDS files are read as they are, with the mip levels they contain. Block-compressed
-//    data is kept compressed (BC1, BC3, BC4, BC5 or BC7); uncompressed 8-bit RGBA and BGRA
-//    become RGBA8. Only 2D images are supported, not cube maps, arrays or volumes.
-// colorSpace only labels the result: decoding does not change the values. Throws
-// std::runtime_error if the data cannot be decoded.
-ImageData DecodeImage(std::span<const std::byte> fileData, ColorSpace colorSpace);
-
-// Encodes the top mip level of an RGBA8 image as a PNG file, for pictures the editor saves,
-// such as a project's thumbnail. The values are stored as they are: PNG has no sRGB flag that
-// readers agree on, and images are assumed to be sRGB, as colorSpace usually is. Throws
-// std::runtime_error for an image of any other format, or if encoding fails.
-std::vector<std::byte> EncodePng(const ImageData& image);
-
 // A decoded high dynamic range image, such as an environment map for image-based lighting.
 //
 // Ordinary images store values between 0 and 1. Light in the real world spans many orders
@@ -103,12 +86,6 @@ struct HdrImageData {
    uint32_t height = 0;
    std::vector<float> texels;
 };
-
-// Decodes a Radiance HDR (.hdr, RGBE) file held in memory. RGBE stores each texel as three
-// 8-bit mantissas sharing one 8-bit exponent, a compact format that covers a huge range
-// with about 1% precision, which is why it is the usual format for environment maps.
-// Throws std::runtime_error if the data is not an HDR image or cannot be decoded.
-HdrImageData DecodeHdrImage(std::span<const std::byte> fileData);
 
 // Scales an HDR image down, keeping its proportions, so that it is no wider than maxWidth.
 // Narrower images are left as they are. Each new texel is the average of the texels it

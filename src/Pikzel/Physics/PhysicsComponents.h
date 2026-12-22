@@ -111,7 +111,7 @@ struct Collider {
    // Half the box's size along each local axis, in metres.
    rtm::vector4f HalfExtents = rtm::vector_set(0.5f);
    // The collision mesh (a CollisionMeshAsset) of a convex hull or mesh. Every model has one for each
-   // of its meshes, and one for the whole of it (see Asset/CollisionCooking.h). Without one, those
+   // of its meshes, and one for the whole of it (see PikzelAssetPipeline/CollisionCooking.h). Without one, those
    // shapes collide with nothing.
    AssetId Mesh;
    ColliderShape Shape = ColliderShape::Box;

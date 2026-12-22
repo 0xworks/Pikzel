@@ -6,7 +6,7 @@
 // A recorded sound, ready for the mixer to play: decoded samples at the mixer's rate.
 //
 // Source files come in many formats, rates and channel layouts. The asset compiler decodes them
-// (see Asset/AudioImport.h) into this one form, so that playing a clip is reading memory: no
+// (see PikzelAssetPipeline/AudioImport.h) into this one form, so that playing a clip is reading memory: no
 // decoding, and no rate conversion, on the audio thread. Converting to the mixer's rate when
 // compiling means the mixer only ever resamples to change pitch.
 //

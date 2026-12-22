@@ -6,7 +6,7 @@
 #include <span>
 
 // Choosing which of a submesh's levels of detail to draw (see AddLevelsOfDetail in
-// Asset/MeshOptimization.h, which makes them). Nothing here touches the GPU.
+// PikzelAssetPipeline/MeshOptimization.h, which makes them). Nothing here touches the GPU.
 //
 // Each level says how far its surface may be from the full one's. The renderer turns the largest
 // error that will not be noticed into a distance in the world, and draws the simplest level within

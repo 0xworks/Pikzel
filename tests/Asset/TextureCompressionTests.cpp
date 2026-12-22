@@ -1,4 +1,4 @@
-#include "Pikzel/Asset/TextureCompression.h"
+#include "PikzelAssetPipeline/TextureCompression.h"
 
 #include <bc7decomp.h>
 #include <catch2/catch_test_macros.hpp>

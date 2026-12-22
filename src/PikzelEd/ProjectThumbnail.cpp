@@ -5,6 +5,7 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Renderer/SceneView.h"
+#include "PikzelAssetPipeline/ImageFile.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 
 #include <cstddef>
