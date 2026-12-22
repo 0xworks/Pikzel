@@ -289,6 +289,29 @@ TEST_CASE("A package's executable has the project's icon", "[game][package]") {
 #endif
 
 
+TEST_CASE("A project's extra files go into the package's root", "[game][package]") {
+   PackageFixture fixture("GamePackageExtraFiles");
+   const std::filesystem::path extra = fixture.contents.projectDirectory / pk::GameExtraFilesDirectoryName;
+   WriteText(extra / "README.txt", "how to play");
+   WriteText(extra / "Manual" / "Page1.txt", "a page");
+   const pk::GamePackageResult result = pk::WriteGamePackage(fixture.contents, fixture.output);
+
+   CHECK(std::filesystem::exists(fixture.output / "README.txt"));
+   CHECK(std::filesystem::exists(fixture.output / "Manual" / "Page1.txt"));
+   CHECK_FALSE(std::filesystem::exists(fixture.output / pk::GameExtraFilesDirectoryName));
+   CHECK(result.fileCount == 10 + 2);
+}
+
+
+TEST_CASE("A project's extra files cannot replace the package's own", "[game][package]") {
+   PackageFixture fixture("GamePackageExtraFilesClash");
+   WriteText(fixture.contents.projectDirectory / pk::GameExtraFilesDirectoryName / "ThirdPartyNotices.txt", "mine");
+
+   CHECK_THROWS_AS(pk::WriteGamePackage(fixture.contents, fixture.output), std::runtime_error);
+   CHECK_FALSE(std::filesystem::exists(fixture.output / "Game" / "Game.json"));
+}
+
+
 TEST_CASE("A package with a missing file is not written as a whole one", "[game][package]") {
    PackageFixture fixture("GamePackageMissing");
    fixture.contents.assets.push_back(pk::GenerateGuid());

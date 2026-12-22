@@ -20,6 +20,8 @@ class AssetDatabase;
 //    MyGame.exe                    the player, named after the game, with its icon
 //    Shaders.pak  Fonts/  Managed/ the engine's files the player needs, from beside it
 //    ThirdPartyNotices.txt         the licences of the libraries in the player
+//    msvcp140.dll, ...             the Visual C++ runtime the player needs (Windows, release builds)
+//    README.txt, ...               whatever is in the project's Package folder
 //    dotnet/                       the .NET runtime the scripts run on
 //    Game/
 //       Game.json                  the manifest
@@ -51,6 +53,12 @@ class AssetDatabase;
 // ----
 // A project's icon is Icon.ico, beside its Project.json. The package's copy of the player is given
 // it (see ExecutableIcon.h). A project without one gets a game with the system's default icon.
+//
+// Extra files
+// -----------
+// Everything in a project's Package folder is copied to the package's root as it is, for files that
+// are for whoever plays the game, such as a readme and a licence. They may not replace a file of the
+// package's own.
 //
 // Packs
 // -----
@@ -108,6 +116,10 @@ struct GamePackageResult {
 // The file beside a project's Project.json that is its packaged game's icon, if it has one.
 inline constexpr std::string_view GameIconFileName = "Icon.ico";
 
+// The folder beside a project's Project.json whose contents go into its packaged game's root, if it
+// has one.
+inline constexpr std::string_view GameExtraFilesDirectoryName = "Package";
+
 // The compiled assets of the project in database, to package: those of every source it found in
 // its last Refresh. Logs each source that is not compiled, and throws std::runtime_error if there
 // is any, or if startupScene, which the player starts with, is not one of the assets.
@@ -126,7 +138,8 @@ std::filesystem::path MakeGameExecutableName(std::string_view name, const std::f
 // that holds an earlier package (with a Game/Game.json) is emptied first; any other directory
 // must be empty, so that nothing but a package is ever deleted. Throws std::runtime_error, with
 // the reason, if a file is missing or cannot be copied (the player's file list included), the
-// project's icon cannot be read, or the directory cannot be used.
+// project's icon cannot be read, one of its extra files would replace one of the package's, or the
+// directory cannot be used.
 GamePackageResult WriteGamePackage(const GamePackageContents& contents, const std::filesystem::path& outputDirectory);
 
 }

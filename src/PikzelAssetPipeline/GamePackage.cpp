@@ -167,6 +167,27 @@ CopyDirectory(const std::filesystem::path& from, const std::filesystem::path& to
 }
 
 
+// Copies the project's extra files, if it has any, to the package's root. Called once the rest of the
+// package is there, so that one that would replace part of it is found.
+void
+CopyExtraFiles(const std::filesystem::path& projectDirectory, const std::filesystem::path& outputDirectory, GamePackageResult& result) {
+   const std::filesystem::path from = projectDirectory / GameExtraFilesDirectoryName;
+   if (!std::filesystem::is_directory(from)) {
+      return;
+   }
+   for (const auto& entry : std::filesystem::recursive_directory_iterator(from)) {
+      if (!entry.is_regular_file()) {
+         continue;
+      }
+      const std::filesystem::path to = outputDirectory / entry.path().lexically_relative(from);
+      if (std::filesystem::exists(to)) {
+         throw std::runtime_error(std::format("The project's '{}' would replace a file of the package's own. Rename it.", Filesystem::ToUtf8(entry.path())));
+      }
+      CopyFile(entry.path(), to, result);
+   }
+}
+
+
 // Copies the runtime into outputDirectory/dotnet, at the same places under it as under its own
 // root, with the runtime's licence and notices, which its MIT licence asks to go with it.
 void
@@ -282,6 +303,7 @@ WriteGamePackage(const GamePackageContents& contents, const std::filesystem::pat
       CopyDirectory(contents.scriptAssembly.parent_path(), gameDirectory / "Scripts", result);
       manifest.scriptAssembly = std::filesystem::path("Scripts") / contents.scriptAssembly.filename();
    }
+   CopyExtraFiles(contents.projectDirectory, outputDirectory, result);
    // Last, so that a package that failed partway is not mistaken for a whole one.
    SaveGameManifest(gameDirectory, manifest);
    ++result.fileCount;

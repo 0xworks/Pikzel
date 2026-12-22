@@ -42,6 +42,7 @@ MyGame/
    Project.json                          project settings, such as the startup scene
    Thumbnail.png                         the picture the editor's launcher shows (optional)
    Icon.ico                              the packaged game's icon (optional; see Player.md)
+   Package/                              files for the packaged game's root, such as a readme (optional; see Player.md)
    Library/                              generated: delete it at any time
       .gitignore                         "*", so version control ignores the folder
       Assets/3f/3fa2...e1.pkasset        one compiled file per asset, named by its id

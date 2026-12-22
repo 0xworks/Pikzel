@@ -35,6 +35,25 @@ pikzel_set_compile_options(PikzelPlayer)
 pikzel_write_third_party_notices("${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ThirdPartyNotices.txt")
 pikzel_add_player_files(ThirdPartyNotices.txt)
 
+# The Visual C++ runtime, which the player loads and a machine without Visual Studio may not have.
+# Windows looks for a program's DLLs beside it first, so carrying them there is enough, with no
+# installer to run. CMake finds the ones Visual Studio provides for this. A debug build uses the
+# debug runtime, which may not be given to others, so a debug package runs only where Visual Studio
+# is installed.
+if(MSVC AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+   # Only find them: do not add an install rule for them.
+   set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+   include(InstallRequiredSystemLibraries)
+   if(NOT CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+      message(WARNING "The Visual C++ runtime's redistributable files were not found, so packaged games will need it installed where they are played")
+   endif()
+   foreach(library IN LISTS CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+      get_filename_component(libraryName "${library}" NAME)
+      configure_file("${library}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${libraryName}" COPYONLY)
+      pikzel_add_player_files("${libraryName}")
+   endforeach()
+endif()
+
 # The list of the files the player needs beside it, one per line, which the packager copies into a
 # packaged game (see cmake/PlayerFiles.cmake). Written when the build files are generated, beside
 # the player.
