@@ -46,6 +46,8 @@ struct GpuMaterial {
    bool isTransmissive = false;
    bool isAlphaTested = false;
    bool isDoubleSided = false;
+   // Not a cut-out, and without optional layers or a grid (see PlainFragmentMain in Model.slang).
+   bool isPlain = false;
 };
 
 // One submesh: a range of its mesh's buffers, drawn with one material.
@@ -168,6 +170,10 @@ enum MaterialFeature : uint32_t {
    MaterialFeatureOcclusionTexture = 1024,
    MaterialFeaturePackedOcclusion = 2048,
 };
+
+// The features that are more than another texture to read: a material with any is not plain (see
+// GpuMaterial::isPlain).
+inline constexpr uint32_t s_MaterialLayerFeatures = MaterialFeatureCoat | MaterialFeatureFuzz | MaterialFeatureAnisotropy | MaterialFeatureThinFilm | MaterialFeatureTransmission | MaterialFeatureGrid;
 
 // Which features a material uses: the textures it has, as above, and each layer whose weight (for anisotropy, its strength) is
 // above 0. Transmission also needs a dielectric: a fully metallic material has none. A layer of weight 0 has no effect, so leaving its bit clear changes only the cost.

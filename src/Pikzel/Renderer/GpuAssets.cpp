@@ -400,6 +400,7 @@ BindMaterial(GpuMaterial& gpuMaterial, const MaterialAsset& material, const Mate
    gpuMaterial.isTransmissive = (GetMaterialFeatures(material) & MaterialFeatureTransmission) != 0;
    gpuMaterial.isAlphaTested = material.alphaMode == AlphaMode::Mask;
    gpuMaterial.isDoubleSided = material.isDoubleSided;
+   gpuMaterial.isPlain = !gpuMaterial.isAlphaTested && (GetMaterialFeatures(material) & s_MaterialLayerFeatures) == 0;
    gpuMaterial.textures.clear();
    for (const std::optional<AssetId>& texture : GetMaterialTextureIds(material)) {
       if (texture) {

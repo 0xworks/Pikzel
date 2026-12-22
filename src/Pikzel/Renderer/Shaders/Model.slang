@@ -316,6 +316,12 @@ float3 DecodeNormalMap(float2 texel, float scale, float3 vertexNormal, float3 ta
    return normalize(tangentSpaceNormal.x * tangent + tangentSpaceNormal.y * bitangent + tangentSpaceNormal.z * vertexNormal);
 }
 
+// Whether the material has one of the textures few materials have: one of the
+// MATERIAL_FEATURE_*_TEXTURE bits, or MATERIAL_FEATURE_PACKED_OCCLUSION.
+bool HasTexture(uint feature) {
+   return (g_Material.features & feature) != 0;
+}
+
 // Any unit vector perpendicular to n, for a mesh that has no tangents. Anisotropy then has an
 // arbitrary direction, but the material still renders.
 float3 GetAnyTangent(float3 n) {
@@ -679,8 +685,12 @@ float CoverageAlpha(float alpha, float cutoff) {
    return saturate((alpha - cutoff) / max(fwidth(alpha), 1e-4) + 0.5);
 }
 
-[shader("fragment")]
-float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
+// Shades one fragment of a surface, for both of the main pass's fragment shaders, below.
+//
+// isPlain is a constant in each, so the compiler drops from PlainFragmentMain everything behind it:
+// the discard, and with features at 0, every optional layer.
+[ForceInline]
+float4 ShadeFragment(VertexOutput input, bool isFrontFace, bool isPlain) {
    // sRGB textures (and the white placeholder) are decoded to linear values as they are
    // sampled.
    const float4 baseColorTexel = g_BaseColor.Sample(g_Sampler, input.uv);
@@ -688,13 +698,15 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    // Only cut-outs have a cutoff above 0. With alpha to coverage, their alpha becomes their
    // coverage of the pixel; fragments that cover nothing are still discarded, before any
    // lighting is spent on them. Otherwise the holes are cut out here.
-   if (g_Material.alphaCutoff > 0.0 && g_Frame.isAlphaToCoverageEnabled != 0) {
-      opacity = CoverageAlpha(opacity, g_Material.alphaCutoff);
-      if (opacity <= 0.0) {
+   if (!isPlain) {
+      if (g_Material.alphaCutoff > 0.0 && g_Frame.isAlphaToCoverageEnabled != 0) {
+         opacity = CoverageAlpha(opacity, g_Material.alphaCutoff);
+         if (opacity <= 0.0) {
+            discard;
+         }
+      } else if (opacity < g_Material.alphaCutoff) {
          discard;
       }
-   } else if (opacity < g_Material.alphaCutoff) {
-      discard;
    }
 
    // Double-sided materials are drawn without back-face culling. Seen from behind, the
@@ -725,28 +737,30 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
    const float4 metalnessRoughness = g_MetalnessRoughness.Sample(g_Sampler, input.uv);
    Surface surface = (Surface)0;
-   surface.features = g_Material.features;
+   // The optional layers. Which textures there are to read is asked of the material itself, since
+   // plain materials have those too.
+   surface.features = isPlain ? 0 : g_Material.features;
    surface.baseWeight = g_Material.baseWeight;
    surface.baseColor = g_Material.baseColor * baseColorTexel.rgb;
    // The branch goes the same way for every pixel of a draw, so the pattern's derivatives are
    // well defined inside it (see GridPattern.slang).
-   if ((g_Material.features & MATERIAL_FEATURE_GRID) != 0) {
+   if (HasFeature(surface, MATERIAL_FEATURE_GRID)) {
       surface.baseColor = ApplyMaterialGrid(surface.baseColor, input, normalize(input.normal));
    }
    surface.baseMetalness = saturate(g_Material.baseMetalness * metalnessRoughness.b);
    surface.baseDiffuseRoughness = g_Material.baseDiffuseRoughness;
    surface.specularWeight = g_Material.specularWeight;
-   if (HasFeature(surface, MATERIAL_FEATURE_SPECULAR_WEIGHT_TEXTURE)) {
+   if (HasTexture(MATERIAL_FEATURE_SPECULAR_WEIGHT_TEXTURE)) {
       surface.specularWeight *= g_SpecularWeight.Sample(g_Sampler, input.uv).a;
    }
    surface.specularColor = g_Material.specularColor;
-   if (HasFeature(surface, MATERIAL_FEATURE_SPECULAR_COLOR_TEXTURE)) {
+   if (HasTexture(MATERIAL_FEATURE_SPECULAR_COLOR_TEXTURE)) {
       surface.specularColor *= g_SpecularColor.Sample(g_Sampler, input.uv).rgb;
    }
    surface.specularRoughness = saturate(g_Material.specularRoughness * metalnessRoughness.g);
    surface.specularIor = g_Material.specularIor;
    surface.emission = g_Material.emission;
-   if (HasFeature(surface, MATERIAL_FEATURE_EMISSION_TEXTURE)) {
+   if (HasTexture(MATERIAL_FEATURE_EMISSION_TEXTURE)) {
       surface.emission *= g_EmissionColor.Sample(g_Sampler, input.uv).rgb;
    }
    surface.normal = normal;
@@ -812,9 +826,9 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    // belongs to the opaque surface behind them. SV_Position is the pixel's centre, so
    // truncating it gives its texel, with or without multisampling.
    float occlusion = 1.0;
-   if (HasFeature(surface, MATERIAL_FEATURE_PACKED_OCCLUSION)) {
+   if (HasTexture(MATERIAL_FEATURE_PACKED_OCCLUSION)) {
       occlusion = lerp(1.0, metalnessRoughness.r, g_Material.occlusionStrength);
-   } else if (HasFeature(surface, MATERIAL_FEATURE_OCCLUSION_TEXTURE)) {
+   } else if (HasTexture(MATERIAL_FEATURE_OCCLUSION_TEXTURE)) {
       occlusion = lerp(1.0, g_Occlusion.Sample(g_Sampler, input.uv).r, g_Material.occlusionStrength);
    }
    if (g_Frame.isAmbientOcclusionEnabled != 0 && g_Draw.isTransparent == 0) {
@@ -844,9 +858,9 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
          const float3 geometricNormal = normalize(vertexNormal);
          if (i == g_Frame.shadowLightIndex) {
             lightRadiance *= SampleShadow(input.worldPosition, geometricNormal, -light.direction, cascade);
-         } else if (light.shadowIndex != NO_SHADOW && light.type == LIGHT_TYPE_SPOT) {
+         } else if (!isPlain && light.shadowIndex != NO_SHADOW && light.type == LIGHT_TYPE_SPOT) {
             lightRadiance *= SampleSpotShadow(input.worldPosition, geometricNormal, light);
-         } else if (light.shadowIndex != NO_SHADOW && light.type == LIGHT_TYPE_POINT) {
+         } else if (!isPlain && light.shadowIndex != NO_SHADOW && light.type == LIGHT_TYPE_POINT) {
             lightRadiance *= SamplePointShadow(input.worldPosition, geometricNormal, light);
          }
       }
@@ -854,7 +868,7 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    }
 
    // Red, green, blue and yellow, nearest cascade first, fading where the cascades blend.
-   if (g_Frame.isCascadeViewEnabled != 0 && g_Frame.shadowLightIndex != NO_SHADOW) {
+   if (!isPlain && g_Frame.isCascadeViewEnabled != 0 && g_Frame.shadowLightIndex != NO_SHADOW) {
       const float3 tints[CASCADE_COUNT] = {float3(1.0, 0.3, 0.3), float3(0.3, 1.0, 0.3), float3(0.3, 0.3, 1.0), float3(1.0, 1.0, 0.3)};
       const uint next = min(cascade.cascade + 1, CASCADE_COUNT - 1);
       radiance *= lerp(tints[cascade.cascade], tints[next], cascade.blend);
@@ -890,6 +904,25 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
    // alpha to coverage, whose coverage it is: a transmissive surface that is not blended is
    // drawn with an opaque pipeline, which ignores it.
    return float4(color, opacity);
+}
+
+// Any surface.
+[shader("fragment")]
+float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
+   return ShadeFragment(input, isFrontFace, false);
+}
+
+// Surfaces that are not cut-outs and use no optional layer, which most are, in views without spot
+// or point light shadows or the cascade view (see "Plain surfaces" in docs/SceneRenderer.md). The
+// result is FragmentMain's.
+//
+// FragmentMain skips what a surface does not use too, but the GPU still pays for the code being
+// there. A shader is given registers for its hungriest path, taken or not, and one that needs many
+// runs on fewer pixels at once. And one that may discard cannot have its depth written before it
+// has run, so what is behind it is rejected later, or not at all.
+[shader("fragment")]
+float4 PlainFragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
+   return ShadeFragment(input, isFrontFace, true);
 }
 
 

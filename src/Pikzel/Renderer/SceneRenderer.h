@@ -361,6 +361,9 @@ private:
    // cube and for the atmosphere. The two skyboxes share a layout.
    struct ScenePipelines {
       std::vector<Pipeline> surfaces;
+      // The same for plain surfaces (see GpuMaterial::isPlain), which are never cut-outs, so there
+      // are none for SurfaceKind::AlphaToCoverage.
+      std::vector<Pipeline> plainSurfaces;
       Pipeline skybox;
       Pipeline atmosphereSkybox;
    };

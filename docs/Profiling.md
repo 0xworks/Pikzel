@@ -50,7 +50,7 @@ Zones are placed where a frame's time is spent and where it is decided, not on e
 
 `World::SetScene` and `AnimationSystem::LoadAssets` show how long a scene takes to load.
 
-**The swap chain.** `SwapChain::BeginFrame` contains a `Wait for frame` zone: the time the CPU spends waiting for the GPU to finish an earlier frame, or for the display (v-sync). It is the first thing to look at: if it is long, the frame is GPU-bound or v-sync-limited, and making the CPU side faster changes nothing.
+**The swap chain.** `SwapChain::BeginFrame` contains a `Wait for frame` zone: the time the CPU spends waiting for the GPU to finish an earlier frame, or for the display (v-sync). It is the first thing to look at: if it is long, the frame is GPU-bound or v-sync-limited, and making the CPU side faster changes nothing. On a GPU that lowers its clock when it is not busy, as laptops' do, GPU zones grow to fill the time v-sync leaves, so turn v-sync off to see what the work really costs. Check the display's refresh rate too: a 4K display on an older cable or adapter may run at 30 Hz, and a game with v-sync then runs at 30 frames a second however little work it does.
 
 **The scene renderer**, on the CPU: `BeginFrame` (with asset uploads, environment preparation and skinning), `Render`, `GatherDraws`, and a zone for each pass as it is recorded. Recording is usually cheap; these zones matter when a scene has many objects.
 

@@ -200,6 +200,14 @@ The opaque draws that are left are drawn nearest first (`SortVisibleOpaqueItems`
 
 Draws are sorted by the distance to their centres, which is only approximate: a large mesh, such as a street, may be drawn before something in front of it. That costs time, never correctness. Shading each pixel exactly once would take a depth prepass that the main pass tests against for equality. The existing prepass cannot serve while the main pass is multisampled, because it holds one sample per pixel.
 
+### Plain surfaces
+
+`Model.slang` has two fragment shaders for the main pass, made from one function. `FragmentMain` draws any surface. `PlainFragmentMain` draws those that are not cut-outs and have none of the optional layers (coat, fuzz, anisotropy, thin film, transmission) nor the grid (`GpuMaterial::isPlain`), which most are, to the same result.
+
+`FragmentMain` already branches around the layers a material does not use, but code that never runs still has a cost. A GPU gives a shader registers for its hungriest path, whichever path is taken, and runs a shader that needs many on fewer pixels at a time. And a shader that may `discard` cannot have its depth written before it has run, which makes early depth rejection less effective. The compiled plain shader is a third of the size. On an RTX 5090 it took the opaque pass of a city scene from 0.34 ms to 0.21 ms at High, and from 0.11 ms to 0.07 ms at Low.
+
+It also leaves out spot and point light shadows and the cascade view, so a view that has either draws everything with `FragmentMain`. One variant is a deliberate limit: a pipeline for every combination of features would do slightly better, but there would be hundreds to create.
+
 ### Scene colour
 
 A transmissive surface (glass, water, OpenPBR's transmission) shows the scene behind it, bent by refraction and blurred by the surface's roughness. While it is drawn, that scene is in the HDR target, which is being rendered into and so cannot be read. The renderer therefore copies it:
@@ -339,7 +347,11 @@ High is the renderer's defaults, which a test holds it to, so adding or changing
 
 With fewer than four cascades, the shader still chooses among four: the last one in use is given an end too far away to be reached, so nothing selects those after it.
 
-**What they save.** All GPU passes of one fixed view of a city scene, at 2880x1620 on an RTX 5090: 1.55 ms at High, 1.18 ms at Medium and 0.56 ms at Low. Dropping ambient occlusion and its prepass saves the most (0.69 ms), then the smaller main pass (0.37 ms to 0.18 ms). The cascades hardly change with their size (0.37 ms at High and Medium), as their cost is mostly vertices; the one fewer at Low is what brings them to 0.29 ms. Those figures are from before the height limit, the anisotropy and the bloom lookup were part of the presets. Adding them, on another view of the same scene, took Low from 0.59 ms to 0.38 ms at 3840x2130, mostly by the height limit, but only from 0.36 ms to 0.34 ms at 1920x1200, where the limit does nothing and the cascades (0.16 ms) are the largest part. [Levels of detail](#levels-of-detail) and the shadow distance then took Low from 0.31 ms to 0.21 ms at 1920x1200 (the cascades from 0.15 ms to 0.06 ms), and High from 0.86 ms to 0.76 ms. An integrated GPU will divide its time differently, and has not been measured yet.
+**What they save.** All GPU passes of one fixed view of a city scene, at 2880x1620 on an RTX 5090: 1.55 ms at High, 1.18 ms at Medium and 0.56 ms at Low. Dropping ambient occlusion and its prepass saves the most (0.69 ms), then the smaller main pass (0.37 ms to 0.18 ms). The cascades hardly change with their size (0.37 ms at High and Medium), as their cost is mostly vertices; the one fewer at Low is what brings them to 0.29 ms. Those figures are from before the height limit, the anisotropy and the bloom lookup were part of the presets. Adding them, on another view of the same scene, took Low from 0.59 ms to 0.38 ms at 3840x2130, mostly by the height limit, but only from 0.36 ms to 0.34 ms at 1920x1200, where the limit does nothing and the cascades (0.16 ms) are the largest part. [Levels of detail](#levels-of-detail) and the shadow distance then took Low from 0.31 ms to 0.21 ms at 1920x1200 (the cascades from 0.15 ms to 0.06 ms), and High from 0.86 ms to 0.76 ms. Those figures are all from before [plain surfaces](#plain-surfaces) had a shader of their own.
+
+**On an integrated GPU** the time divides differently. The same scene in motion on an Intel Iris Xe (a 13th generation laptop processor), at Low and 1920x1080, took about 18 ms: 11.5 ms for the opaque pass, 3.9 ms for the cascades, 1.2 ms for the transparent pass, and under 1 ms for each of the others. Drawing at a scale of 0.2 took the opaque pass to 2.1 ms and left the cascades as they were: shading pixels is what costs there, not vertices. That is why plain surfaces have their own shader. With it, a frame took 7.7 ms: 3.3 ms for the opaque pass, 2.7 ms for the cascades and 0.7 ms for tone mapping. Lowering Low's scale further, from 0.65 to 0.55, saved only another 0.3 ms, not worth the softer image.
+
+Those were measured with v-sync off. With it on, the new version runs at 60 frames a second on a 60 Hz display, and its GPU times read higher, because this GPU lowers its clock when it has time to spare: up to 17 ms on a display running at 30 Hz. Compare GPU times on such a device with v-sync off.
 
 ## Levels of detail
 

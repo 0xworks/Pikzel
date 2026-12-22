@@ -1363,17 +1363,23 @@ SceneRenderer::ScenePipelines
 SceneRenderer::CreateScenePipelines(GraphicsDevice& device, const Format depthFormat, const uint32_t sampleCount) {
    const Shader vertexShader(device, "Model", "VertexMain");
    const Shader fragmentShader(device, "Model", "FragmentMain");
+   const Shader plainFragmentShader(device, "Model", "PlainFragmentMain");
    std::vector<Pipeline> surfaces;
+   std::vector<Pipeline> plainSurfaces;
    for (const SurfaceKind kind : {SurfaceKind::Opaque, SurfaceKind::Blended, SurfaceKind::AlphaToCoverage}) {
       if (kind == SurfaceKind::AlphaToCoverage && sampleCount == 1) {
          break;
       }
       for (const Culling culling : {Culling::Back, Culling::Front, Culling::None}) {
          surfaces.push_back(CreatePipeline(device, s_HdrFormat, depthFormat, sampleCount, vertexShader, fragmentShader, kind, culling));
+         if (kind != SurfaceKind::AlphaToCoverage) {
+            plainSurfaces.push_back(CreatePipeline(device, s_HdrFormat, depthFormat, sampleCount, vertexShader, plainFragmentShader, kind, culling));
+         }
       }
    }
    return {
       .surfaces = std::move(surfaces),
+      .plainSurfaces = std::move(plainSurfaces),
       .skybox = CreateSkyboxPipeline(device, "FragmentMain", s_HdrFormat, depthFormat, sampleCount),
       .atmosphereSkybox = CreateSkyboxPipeline(device, "AtmosphereFragmentMain", s_HdrFormat, depthFormat, sampleCount),
    };
@@ -2090,7 +2096,7 @@ SceneRenderer::SortVisibleOpaqueItems(const rtm::matrix4x4f& viewProjection, con
    std::ranges::sort(m_VisibleOpaqueItems, [](const VisibleItem& a, const VisibleItem& b) {
       const auto key = [](const VisibleItem& visible) {
          const DrawItem& item = *visible.item;
-         return std::tuple(item.material->isAlphaTested, item.material->isDoubleSided, item.isMirrored, visible.distance);
+         return std::tuple(item.material->isAlphaTested, !item.material->isPlain, item.material->isDoubleSided, item.isMirrored, visible.distance);
       };
       return key(a) < key(b);
    });
@@ -2554,6 +2560,10 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       !needsSceneColor
    ));
 
+   // The plain surfaces' shader leaves out spot and point light shadows and the cascade view, so
+   // a view with either draws everything with the full one.
+   const bool canDrawPlain = localShadows.passes.empty() && !view.isCascadeViewEnabled;
+
    // Binding a pipeline unbinds the descriptor sets, so they are bound again whenever the
    // pipeline changes.
    const Pipeline* boundPipeline = nullptr;
@@ -2568,7 +2578,8 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       } else if (material.isAlphaTested && isMultisampled) {
          kind = SurfaceKind::AlphaToCoverage;
       }
-      const Pipeline& pipeline = pipelines.surfaces[static_cast<std::size_t>(kind) * s_CullingCount + static_cast<std::size_t>(culling)];
+      const std::vector<Pipeline>& surfacePipelines = canDrawPlain && material.isPlain ? pipelines.plainSurfaces : pipelines.surfaces;
+      const Pipeline& pipeline = surfacePipelines[static_cast<std::size_t>(kind) * s_CullingCount + static_cast<std::size_t>(culling)];
       if (&pipeline != boundPipeline) {
          commandList.BindPipeline(pipeline);
          commandList.BindDescriptorSet(s_FrameSetIndex, resources.frameSet);

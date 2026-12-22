@@ -369,7 +369,7 @@ target_sources(
 
 # The renderer's shaders. They are compiled into the shared runtime output directory's
 # Shaders folder, next to every executable, so any program linking the engine finds them.
-pikzel_add_shader(Pikzel Renderer/Shaders/Model.slang ENTRY_POINTS VertexMain FragmentMain ShadowVertexMain ShadowFragmentMain PickFragmentMain)
+pikzel_add_shader(Pikzel Renderer/Shaders/Model.slang ENTRY_POINTS VertexMain FragmentMain PlainFragmentMain ShadowVertexMain ShadowFragmentMain PickFragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/Skybox.slang ENTRY_POINTS VertexMain FragmentMain AtmosphereFragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/AtmosphereLuts.slang ENTRY_POINTS TransmittanceLut MultipleScatteringLut SkyViewLut)
 pikzel_add_shader(Pikzel Renderer/Shaders/Skinning.slang ENTRY_POINTS ComputeMain)
