@@ -194,6 +194,8 @@ The editor does the same steps in a different setting. There, the game is drawn 
 
 **Escape belongs to the game.** Escape reaches the game like any other key, for its own pause menu, in the player and the editor alike. The editor takes the input back with Alt+M instead, so that a game's use of Escape can be tried there.
 
+**Frame rate counter.** Ctrl+Shift+F11 shows or hides the frame rate, with the average and longest frame time of the last half second, over any game (`FrameRateCounter`). It works in every build, including a packaged release, to check a game's performance on a machine with no profiler. The combination is meant to be one no game uses, but the game does see the keys too. With v-sync the rate stops at the display's, so the counter shows whether a game keeps up, not how much time it has to spare; [Profiling.md](Profiling.md) covers that.
+
 **No camera.** A scene with no active camera is cleared to a dark colour, with a warning logged once, and the game's UI is still drawn over it. A game whose first scene is only a menu still works that way, although it is better to give the scene a camera.
 
 ## Not yet

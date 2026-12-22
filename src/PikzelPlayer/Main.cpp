@@ -24,6 +24,7 @@
 // The cursor is the game's: hidden and captured for turning a camera, or shown while the game's
 // UI asks for it (a menu; see UI/UiContext.h). Escape is the game's too, for its own pause menu.
 // Closing the window ends the game, as does the game itself (Application.Quit in a script).
+// Ctrl+Shift+F11 shows the frame rate (see FrameRateCounter.h).
 //
 // On Windows it is a windowed program, with no console of its own (see CMakeLists.txt), so it
 // writes its log to a file in the user's local application data, in a folder named after the
@@ -56,6 +57,8 @@
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/UI/UiContext.h"
+#include "Pikzel/UI/UiDrawList.h"
+#include "PikzelPlayer/FrameRateCounter.h"
 #include "PikzelPlayer/LoadingScreen.h"
 
 #if defined(_WIN32)
@@ -74,6 +77,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace pk = Pikzel;
 
@@ -244,6 +248,10 @@ Run(const std::filesystem::path& gameDirectory) {
    bool wasActive = true;
    // Until the game sets another (see "Quality" in World.h).
    pk::RenderQuality renderQuality = pk::ChooseRenderQuality(device);
+   pk::FrameRateCounter frameRateCounter(assets);
+   // The game's UI with the counter over it, while the counter is shown: the UI renderer draws one
+   // list a frame.
+   pk::UiDrawList uiWithCounter;
    pk::Entity exposedCamera;
    bool isMissingCameraReported = false;
    auto lastFrameTime = std::chrono::steady_clock::now();
@@ -279,7 +287,9 @@ Run(const std::filesystem::path& gameDirectory) {
       // The render quality works the same way.
       world.SetFullscreen(window.IsFullscreen());
       world.SetRenderQuality(renderQuality);
-      world.Update(window.ConsumeInputFrame(), deltaTime);
+      pk::InputFrame input = window.ConsumeInputFrame();
+      frameRateCounter.Update(input, deltaTime);
+      world.Update(std::move(input), deltaTime);
       // The game ended itself (Application.Quit). The frame it asked from is not drawn: the window
       // is about to close.
       if (world.IsQuitRequested()) {
@@ -343,7 +353,13 @@ Run(const std::filesystem::path& gameDirectory) {
          frame->commandList.BeginRendering({.colorTarget = &frame->backBuffer, .clearColor = s_NoCameraColor});
          frame->commandList.EndRendering();
       }
-      uiRenderer.Render(ui.GetDrawList(), frame->commandList, frame->backBuffer, frame->inFlightIndex);
+      const pk::UiDrawList* uiDrawList = &ui.GetDrawList();
+      if (frameRateCounter.IsVisible()) {
+         uiWithCounter = *uiDrawList;
+         frameRateCounter.Draw(uiWithCounter, static_cast<float>(framebufferSize.height));
+         uiDrawList = &uiWithCounter;
+      }
+      uiRenderer.Render(*uiDrawList, frame->commandList, frame->backBuffer, frame->inFlightIndex);
       swapChain.EndFrame();
    }
 

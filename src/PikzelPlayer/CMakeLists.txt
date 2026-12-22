@@ -5,6 +5,8 @@ add_executable(PikzelPlayer)
 
 target_sources(PikzelPlayer
    PRIVATE
+      FrameRateCounter.cpp
+      FrameRateCounter.h
       LoadingScreen.cpp
       LoadingScreen.h
       Main.cpp
