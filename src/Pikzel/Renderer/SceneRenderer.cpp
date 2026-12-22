@@ -7,6 +7,7 @@
 #include "Pikzel/Renderer/Frustum.h"
 #include "Pikzel/Renderer/GpuLight.h"
 #include "Pikzel/Renderer/GpuProfiler.h"
+#include "Pikzel/Renderer/LevelOfDetail.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Shader.h"
 #include "Pikzel/Renderer/ShaderTypes.h"
@@ -77,6 +78,16 @@ constexpr float s_UnreachableDistance = 1e30f;
 // ComputeCascadeSplits in ShadowCascades.h.
 constexpr float s_CascadeLogarithmicWeight = 0.75f;
 
+// The fraction of SceneView::maxShadowDistance, at its far end, over which shadows fade out.
+constexpr float s_ShadowFadeFraction = 0.2f;
+
+// How many of a cascade's texels a level of detail drawn into it may be out by. The surface being
+// shaded is usually drawn in more detail than the one in the map, so where the latter stands proud,
+// the surface shadows itself. The bias against that (see "Shadow acne" in Model.slang) allows for
+// about a texel, and is needed for other things too. At half a texel, sunlight also came through
+// buildings, where walls and window frames had moved apart.
+constexpr float s_ShadowLodTexelError = 0.25f;
+
 // How many spot and point lights can cast shadows; the brightest are chosen. Must match
 // MAX_SPOT_SHADOWS in Model.slang, which keeps per-light values in float4s, so at most 4.
 constexpr uint32_t s_MaxSpotShadows = 4;
@@ -124,8 +135,10 @@ struct FrameConstants {
    uint32_t isAmbientOcclusionEnabled = 0;
    float ambientOcclusionStrength = 0.0f;
    uint32_t isShadowFilterWide = 1;
+   float shadowFadeStart = s_UnreachableDistance;
+   float shadowFadeEnd = 2.0f * s_UnreachableDistance;
    // The lights start on a 16-byte boundary in the shader.
-   std::array<uint32_t, 3> padding = {};
+   uint32_t padding = 0;
    std::array<GpuLight, s_MaxLights> lights = {};
 };
 
@@ -148,6 +161,8 @@ static_assert(offsetof(FrameConstants, isAlphaToCoverageEnabled) == 724);
 static_assert(offsetof(FrameConstants, isAmbientOcclusionEnabled) == 728);
 static_assert(offsetof(FrameConstants, ambientOcclusionStrength) == 732);
 static_assert(offsetof(FrameConstants, isShadowFilterWide) == 736);
+static_assert(offsetof(FrameConstants, shadowFadeStart) == 740);
+static_assert(offsetof(FrameConstants, shadowFadeEnd) == 744);
 static_assert(offsetof(FrameConstants, lights) == 752);
 static_assert(sizeof(FrameConstants) == 752 + sizeof(GpuLight) * s_MaxLights);
 
@@ -1063,7 +1078,13 @@ FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const f
    const float extentAlongView = rtm::vector_dot3(rtm::vector_abs(view.forward), halfExtent);
    const float centerDistance = rtm::vector_dot3(rtm::vector_sub(center, view.position), view.forward);
    const float shadowNear = std::max(centerDistance - extentAlongView, view.nearDistance);
-   const float shadowFar = std::max(centerDistance + extentAlongView, shadowNear * 2.0f);
+   float shadowFar = std::max(centerDistance + extentAlongView, shadowNear * 2.0f);
+   // A scene further away than the limit has no shadows at all, but the cascades still need a range.
+   if (view.maxShadowDistance > 0.0f && view.maxShadowDistance < shadowFar) {
+      shadowFar = std::max(view.maxShadowDistance, shadowNear * 2.0f);
+      frameConstants.shadowFadeStart = (1.0f - s_ShadowFadeFraction) * view.maxShadowDistance;
+      frameConstants.shadowFadeEnd = view.maxShadowDistance;
+   }
    const std::vector<float> splits = ComputeCascadeSplits(shadowNear, shadowFar, cascadeCount, s_CascadeLogarithmicWeight);
 
    std::array<ShadowCascade, s_CascadeCount> cascades;
@@ -1128,9 +1149,31 @@ struct SceneRenderer::DrawItem {
    // struct.
    std::array<float, 3> center = {};
    float radius = 0.0f;
+   // Half the size of the bounds' box, whose centre is the sphere's.
+   std::array<float, 3> halfExtent = {};
+   // The most the transform stretches any of the mesh's axes, for turning errors in its levels of
+   // detail into world units.
+   float scale = 1.0f;
 
    rtm::vector4f GetCenter() const {
       return rtm::vector_load3(center.data());
+   }
+
+   // From a point to the nearest point of the bounds' box; 0 inside it.
+   float GetDistance(const rtm::vector4f point) const {
+      const rtm::vector4f offset = rtm::vector_abs(rtm::vector_sub(point, GetCenter()));
+      return rtm::vector_length3(rtm::vector_max(rtm::vector_sub(offset, rtm::vector_load3(halfExtent.data())), rtm::vector_zero()));
+   }
+
+   // The range of indices to draw for one of the submesh's chains of levels, given the largest error
+   // allowed, in world units.
+   MeshLod ChooseLod(const std::vector<MeshLod>& lods, const float maxError) const {
+      const MeshLod* lod = SelectLod(lods, maxError / scale);
+      return lod != nullptr ? *lod : GetFullDetail();
+   }
+
+   MeshLod GetFullDetail() const {
+      return {.firstIndex = submesh->firstIndex, .indexCount = submesh->indexCount};
    }
 };
 
@@ -1977,6 +2020,7 @@ SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
       // equals the linear part itself only for rotations and uniform scales.
       const rtm::matrix3x3f normalMatrix = rtm::matrix_transpose(rtm::matrix_inverse(linear));
 
+      const float scale = std::max({rtm::vector_length3(linear.x_axis), rtm::vector_length3(linear.y_axis), rtm::vector_length3(linear.z_axis)});
       const bool isMirrored = determinant < 0.0f;
       const DrawConstants constants = {
          .model = ToFloat4x4(rtm::matrix_cast(world)),
@@ -2004,7 +2048,9 @@ SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
             .material = &material,
             .isMirrored = isMirrored,
             .radius = 0.5f * rtm::vector_length3(rtm::vector_sub(submeshBounds.max, submeshBounds.min)),
+            .scale = scale,
          });
+         rtm::vector_store3(rtm::vector_mul(rtm::vector_sub(submeshBounds.max, submeshBounds.min), 0.5f), item.halfExtent.data());
          rtm::vector_store3(rtm::vector_mul(rtm::vector_add(submeshBounds.min, submeshBounds.max), 0.5f), item.center.data());
       }
    });
@@ -2051,9 +2097,9 @@ SceneRenderer::SortVisibleOpaqueItems(const rtm::matrix4x4f& viewProjection, con
 }
 
 
-template<typename IsVisible>
+template<typename IsVisible, typename ChooseLod>
 void
-SceneRenderer::DrawDepthOnly(CommandList& commandList, const std::span<const Pipeline> pipelines, const RenderTarget& target, const DescriptorSet& passSet, const bool isViewMirrored, const IsVisible& isVisible) const {
+SceneRenderer::DrawDepthOnly(CommandList& commandList, const std::span<const Pipeline> pipelines, const RenderTarget& target, const DescriptorSet& passSet, const bool isViewMirrored, const IsVisible& isVisible, const ChooseLod& chooseLod) const {
    commandList.BeginRendering({.depthTarget = &target, .clearDepth = 0.0f});
    const Pipeline* boundPipeline = nullptr;
    const GpuMesh* boundMesh = nullptr;
@@ -2085,7 +2131,8 @@ SceneRenderer::DrawDepthOnly(CommandList& commandList, const std::span<const Pip
          boundMaterial = item.material;
       }
       commandList.PushConstants(item.constants);
-      commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex + item.firstVertex));
+      const MeshLod range = chooseLod(item);
+      commandList.DrawIndexed(range.indexCount, 1, range.firstIndex, static_cast<int32_t>(item.submesh->baseVertex + item.firstVertex));
    }
    commandList.EndRendering();
 }
@@ -2304,6 +2351,13 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    rtm::vector_store3(view.position, frameConstants.cameraPosition.data());
    rtm::vector_store3(view.forward, frameConstants.cameraForward.data());
 
+   // The level of detail the camera sees of each object, the same in every pass drawn from it.
+   const bool areLodsEnabled = view.lodPixelError > 0.0f;
+   const float maxErrorPerDistance = view.lodPixelError * GetPixelSize(view.verticalFov, height);
+   const auto chooseViewLod = [&](const DrawItem& item) {
+      return areLodsEnabled ? item.ChooseLod(item.submesh->lods, maxErrorPerDistance * item.GetDistance(view.position)) : item.GetFullDetail();
+   };
+
    const bool hasCascades = frameConstants.shadowLightIndex != s_NoShadow;
    const uint32_t cascadeCount = std::clamp(view.shadowCascadeCount, 1u, s_CascadeCount);
    std::array<ShadowCascade, s_CascadeCount> cascades;
@@ -2341,9 +2395,15 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       PKZL_PROFILE_GPU_SCOPE(commandList, "Cascade shadows");
       commandList.TransitionTexture(m_CascadeShadowMap, TextureState::ShaderResource, TextureState::DepthAttachment);
       for (uint32_t cascade = 0; cascade < cascadeCount; ++cascade) {
-         DrawDepthOnly(commandList, m_ShadowPipelines, m_CascadeShadowMap.GetRenderTarget(cascade), resources.shadowPassSets[cascade], false, [&](const DrawItem& item) {
+         const auto isVisible = [&](const DrawItem& item) {
             return IsSphereInShadowCascade(cascades[cascade], item.GetCenter(), item.radius);
-         });
+         };
+         const auto chooseLod = [&](const DrawItem& item) {
+            // A cut-out's holes come from its texture, which shadowLods do not keep.
+            const std::vector<MeshLod>& lods = item.material->isAlphaTested ? item.submesh->lods : item.submesh->shadowLods;
+            return areLodsEnabled ? item.ChooseLod(lods, s_ShadowLodTexelError * cascades[cascade].texelSize) : item.GetFullDetail();
+         };
+         DrawDepthOnly(commandList, m_ShadowPipelines, m_CascadeShadowMap.GetRenderTarget(cascade), resources.shadowPassSets[cascade], false, isVisible, chooseLod);
       }
       commandList.TransitionTexture(m_CascadeShadowMap, TextureState::DepthAttachment, TextureState::ShaderResource);
    }
@@ -2365,10 +2425,15 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       for (std::size_t i = 0; i < localShadows.passes.size(); ++i) {
          const LocalShadowPassData& pass = localShadows.passes[i];
          const RenderTarget target = (pass.isPointLight ? m_PointShadowMaps : m_SpotShadowMaps).GetRenderTarget(pass.layer);
-         DrawDepthOnly(commandList, m_ShadowPipelines, target, resources.shadowPassSets[s_CascadeCount + i], pass.isMirrored, [&](const DrawItem& item) {
+         const auto isVisible = [&](const DrawItem& item) {
             const rtm::vector4f center = item.GetCenter();
             return rtm::vector_distance3(center, pass.lightPosition) - item.radius <= pass.range && IsSphereInFrustum(pass.viewProjection, center, item.radius);
-         });
+         };
+         // Few objects are in reach of a local light, and those are mostly near it.
+         const auto chooseLod = [](const DrawItem& item) {
+            return item.GetFullDetail();
+         };
+         DrawDepthOnly(commandList, m_ShadowPipelines, target, resources.shadowPassSets[s_CascadeCount + i], pass.isMirrored, isVisible, chooseLod);
       }
       if (localShadows.spotCount > 0) {
          commandList.TransitionTexture(m_SpotShadowMaps, TextureState::DepthAttachment, TextureState::ShaderResource);
@@ -2405,9 +2470,10 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       resources.depthPrepassConstants.Write(std::as_bytes(std::span(&prepassConstants, 1)));
       const Texture& prepassDepth = *resources.prepassDepth;
       commandList.TransitionTexture(prepassDepth, TextureState::Undefined, TextureState::DepthAttachment);
-      DrawDepthOnly(commandList, m_DepthPrepassPipelines, prepassDepth.GetRenderTarget(), resources.depthPrepassSet, false, [&](const DrawItem& item) {
+      const auto isVisible = [&](const DrawItem& item) {
          return IsSphereInFrustum(viewProjection, item.GetCenter(), item.radius);
-      });
+      };
+      DrawDepthOnly(commandList, m_DepthPrepassPipelines, prepassDepth.GetRenderTarget(), resources.depthPrepassSet, false, isVisible, chooseViewLod);
       commandList.TransitionTexture(prepassDepth, TextureState::DepthAttachment, TextureState::ShaderResource);
       RenderAmbientOcclusion(commandList, resources, view);
    }
@@ -2520,7 +2586,8 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
          boundMaterial = item.material;
       }
       commandList.PushConstants(item.constants);
-      commandList.DrawIndexed(item.submesh->indexCount, 1, item.submesh->firstIndex, static_cast<int32_t>(item.submesh->baseVertex + item.firstVertex));
+      const MeshLod range = chooseViewLod(item);
+      commandList.DrawIndexed(range.indexCount, 1, range.firstIndex, static_cast<int32_t>(item.submesh->baseVertex + item.firstVertex));
    };
 
    {

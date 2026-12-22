@@ -28,4 +28,25 @@ namespace Pikzel {
 // from the inside out), so submeshes using them skip steps 2 and 3.
 void OptimizeMesh(MeshAsset& mesh, std::span<const AssetId> blendedMaterials);
 
+// Makes each submesh's levels of detail (MeshSubmesh::lods and shadowLods), adding their triangles
+// to the end of the mesh's indices. Call it after OptimizeMesh, which would not keep them.
+//
+// A distant building covers few pixels, but costs the GPU as many vertices as a near one, and its
+// triangles, smaller than a pixel, are the slowest kind to draw. A level of detail is the same
+// surface with fewer triangles, made by meshoptimizer, which repeatedly collapses the edge whose
+// loss moves the surface least (quadric error metrics, Garland and Heckbert 1997). Its vertices
+// are some of the original ones, so a level costs only its indices.
+//
+// Each level is made to an error, a distance the surface may move, rather than to a number of
+// triangles: the renderer can then work out how large the error would be on screen, or in a shadow
+// map, and choose the simplest level that does not show (see Renderer/LevelOfDetail.h). A level that
+// saves too little over the one before is left out, so a submesh may have few levels or none.
+//
+// The two chains differ in what else counts as error. lods weigh changes in normals and texture
+// coordinates too. A shadow map records only depth, so shadowLods weigh the shape alone.
+//
+// Skinned meshes have none, as an error in the bind pose says little about one in another pose. Nor
+// do submeshes using blendedMaterials, whose order of triangles matters (see OptimizeMesh).
+void AddLevelsOfDetail(MeshAsset& mesh, std::span<const AssetId> blendedMaterials);
+
 }

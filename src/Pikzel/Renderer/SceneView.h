@@ -63,9 +63,17 @@ struct SceneView {
    // renderScale would give more, the scale is lowered to fit (see GetRenderScale). A fraction alone
    // makes a 4K display cost four times what a 1080p one does.
    uint32_t maxRenderHeight = 0;
+   // How many pixels a mesh's surface may be out by for a simpler level of detail to be drawn in its
+   // place (see LevelOfDetail.h). 0 draws every mesh in full, in the shadow maps too.
+   float lodPixelError = 1.0f;
    // How many cascades the directional light's shadows are split into, from 1 to 4 (see
    // ShadowCascades.h). Each is a pass over the scene; fewer stretch each map over more of the view.
    uint32_t shadowCascadeCount = 4;
+   // How far from the camera the directional light's shadows reach, in metres, or 0 for as far as the
+   // scene does. They fade out over the last part of it. Nearer, the cascades cover less, so shadows
+   // are sharper and fewer objects are drawn into them, but surfaces further away are lit as if
+   // nothing were in the light's way.
+   float maxShadowDistance = 0.0f;
    // Soften shadow edges (of directional and spot lights) with nine lookups, over about four texels,
    // rather than four, over about three.
    bool isShadowFilterWide = true;

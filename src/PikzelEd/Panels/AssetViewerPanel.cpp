@@ -213,7 +213,12 @@ AssetViewerPanel::LoadFacts() {
       case AssetType::Mesh: {
          const MeshAsset mesh = ReadAssetFile<MeshAsset>(compiled, m_Id);
          m_Facts.push_back({"Vertices", std::format("{}", mesh.vertices.size())});
-         m_Facts.push_back({"Triangles", std::format("{}", mesh.indices.size() / 3)});
+         // Not the size of indices, which holds the levels of detail too.
+         uint32_t indexCount = 0;
+         for (const MeshSubmesh& submesh : mesh.submeshes) {
+            indexCount += submesh.indexCount;
+         }
+         m_Facts.push_back({"Triangles", std::format("{}", indexCount / 3)});
          m_Facts.push_back({"Size", FormatSize(mesh.bounds)});
          if (mesh.skin) {
             m_Facts.push_back({"Skinned To", std::format("{} ({} joints)", assetName(mesh.skin->skeleton), mesh.skin->joints.size())});
@@ -221,6 +226,9 @@ AssetViewerPanel::LoadFacts() {
          for (std::size_t index = 0; index < mesh.submeshes.size(); ++index) {
             const MeshSubmesh& submesh = mesh.submeshes[index];
             m_Facts.push_back({std::format("Submesh {}", index), std::format("{} triangles, {}", submesh.indexCount / 3, submesh.material ? assetName(*submesh.material) : std::string("default material"))});
+            if (!submesh.lods.empty()) {
+               m_Facts.push_back({"   Levels of Detail", std::format("{}, down to {} triangles", submesh.lods.size(), submesh.lods.back().indexCount / 3)});
+            }
          }
          break;
       }

@@ -184,6 +184,18 @@ struct MaterialAsset {
 // OpenPBR's defaults (a light grey, fairly smooth dielectric).
 MaterialAsset GetGltfDefaultMaterial();
 
+// A simpler version of a submesh, to draw in its place where the difference is too small to see
+// (see AddLevelsOfDetail in MeshOptimization.h): a range of the mesh's indices, which count from
+// the submesh's own baseVertex, as it uses some of the same vertices.
+struct MeshLod {
+   uint32_t firstIndex = 0;
+   uint32_t indexCount = 0;
+   // How far its surface may be from the full one's, in the mesh's units.
+   float error = 0.0f;
+};
+
+static_assert(sizeof(MeshLod) == 12);
+
 // A run of a mesh's triangles drawn with one material. See SubmeshData.
 struct MeshSubmesh {
    uint32_t firstIndex = 0;
@@ -194,6 +206,11 @@ struct MeshSubmesh {
    std::optional<AssetId> material;
    // In the mesh's local space.
    BoundingBox bounds;
+   // Levels of detail, each simpler and less exact than the last, without the submesh itself. lods
+   // keep the surface's look. shadowLods keep only its shape, so they are simpler for the same
+   // error, but their normals and texture coordinates mean nothing.
+   std::vector<MeshLod> lods;
+   std::vector<MeshLod> shadowLods;
 };
 
 // How a skinned mesh is bound to its skeleton. See SkinData, which this is made from.

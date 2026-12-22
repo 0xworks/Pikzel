@@ -99,9 +99,11 @@ struct FrameConstants {
    float ambientOcclusionStrength;
    // Non-zero for the wider of FilterShadowMap's two filters.
    uint isShadowFilterWide;
-   uint padding0;
-   uint padding1;
-   uint padding2;
+   // The distances from the camera, along cameraForward, between which the cascades' shadows fade
+   // out. Beyond any point if they reach across the whole scene.
+   float shadowFadeStart;
+   float shadowFadeEnd;
+   uint padding;
    Light lights[MAX_LIGHTS];
 };
 
@@ -374,12 +376,15 @@ struct CascadeChoice {
    // How much of the next cascade to use: 0 outside the blend band, rising to 1 at the
    // cascade's end. Always 0 in the last cascade, which has nothing to fade into.
    float blend;
+   // How far shadows have faded out altogether: 0 near the camera, 1 where they no longer reach.
+   float fade;
 };
 
 CascadeChoice SelectCascade(float3 worldPosition) {
    const float distance = dot(worldPosition - g_Frame.cameraPosition, g_Frame.cameraForward);
    CascadeChoice choice;
    choice.cascade = 0;
+   choice.fade = saturate((distance - g_Frame.shadowFadeStart) / (g_Frame.shadowFadeEnd - g_Frame.shadowFadeStart));
    [unroll]
    for (uint i = 0; i < CASCADE_COUNT - 1; ++i) {
       if (distance > g_Frame.cascadeEnds[i]) {
@@ -470,6 +475,9 @@ bool SampleShadowCascade(float3 worldPosition, float3 geometricNormal, float3 di
 // How much of the shadow-casting light reaches a point: 0 in shadow, 1 lit, and in between
 // at softened edges and in the bands where one cascade fades into the next.
 float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directionToLight, CascadeChoice choice) {
+   if (choice.fade >= 1.0) {
+      return 1.0;
+   }
    float lit;
    SampleShadowCascade(worldPosition, geometricNormal, directionToLight, choice.cascade, lit);
    if (choice.blend > 0.0) {
@@ -478,7 +486,7 @@ float SampleShadow(float3 worldPosition, float3 geometricNormal, float3 directio
          lit = lerp(lit, nextLit, choice.blend);
       }
    }
-   return lit;
+   return lerp(lit, 1.0, choice.fade);
 }
 
 // Spot and point lights

@@ -303,6 +303,8 @@ UploadMesh(GraphicsDevice& device, const MeshAsset& mesh) {
          .baseVertex = submesh.baseVertex,
          .material = submesh.material,
          .bounds = submesh.bounds,
+         .lods = submesh.lods,
+         .shadowLods = submesh.shadowLods,
       });
    }
    return result;

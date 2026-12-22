@@ -259,6 +259,8 @@ target_sources(
       Renderer/Shader.cpp
       Renderer/ShaderTypes.h
       Renderer/ShaderTypes.cpp
+      Renderer/LevelOfDetail.h
+      Renderer/LevelOfDetail.cpp
       Renderer/ShadowCascades.h
       Renderer/ShadowCascades.cpp
       Renderer/SwapChain.h

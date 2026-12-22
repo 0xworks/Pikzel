@@ -57,6 +57,9 @@ struct GpuSubmesh {
    std::optional<AssetId> material;
    // In the mesh's local space.
    BoundingBox bounds;
+   // See MeshSubmesh.
+   std::vector<MeshLod> lods;
+   std::vector<MeshLod> shadowLods;
 };
 
 // What the skinning pass needs of a skinned mesh (see MeshSkin).

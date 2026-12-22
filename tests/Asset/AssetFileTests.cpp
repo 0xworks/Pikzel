@@ -29,9 +29,12 @@ MakeMesh() {
    for (int i = 0; i < 4; ++i) {
       mesh.vertices.push_back({.position = {float(i), 0.0f, 0.0f}, .normal = {0.0f, 1.0f, 0.0f}, .uv = {0.5f, 0.25f}, .tangent = {1.0f, 0.0f, 0.0f, -1.0f}});
    }
-   mesh.indices = {0, 1, 2, 0, 2, 3};
+   // The last triangle is a level of detail of the first submesh.
+   mesh.indices = {0, 1, 2, 0, 2, 3, 1, 2, 3};
    mesh.submeshes.push_back({.firstIndex = 0, .indexCount = 3, .baseVertex = 0, .vertexCount = 4, .material = s_OtherId, .bounds = {rtm::vector_set(0.0f), rtm::vector_set(3.0f, 0.0f, 0.0f)}});
    mesh.submeshes.push_back({.firstIndex = 3, .indexCount = 3, .baseVertex = 0, .vertexCount = 4});
+   mesh.submeshes[0].lods.push_back({.firstIndex = 6, .indexCount = 3, .error = 0.5f});
+   mesh.submeshes[0].shadowLods.push_back({.firstIndex = 6, .indexCount = 3, .error = 0.25f});
    mesh.bounds = {rtm::vector_set(-1.0f, -2.0f, -3.0f), rtm::vector_set(1.0f, 2.0f, 3.0f)};
    return mesh;
 }
@@ -191,6 +194,12 @@ TEST_CASE("Compiled meshes round-trip", "[asset][file]") {
    CHECK_FALSE(loaded.submeshes[1].material);
    CHECK(loaded.submeshes[1].firstIndex == 3);
    CHECK(rtm::vector_get_x(loaded.submeshes[0].bounds.max) == 3.0f);
+   REQUIRE(loaded.submeshes[0].lods.size() == 1);
+   CHECK(loaded.submeshes[0].lods[0].firstIndex == 6);
+   CHECK(loaded.submeshes[0].lods[0].error == 0.5f);
+   REQUIRE(loaded.submeshes[0].shadowLods.size() == 1);
+   CHECK(loaded.submeshes[0].shadowLods[0].error == 0.25f);
+   CHECK(loaded.submeshes[1].lods.empty());
    CHECK(rtm::vector_get_z(loaded.bounds.min) == -3.0f);
 }
 

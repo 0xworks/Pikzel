@@ -84,7 +84,7 @@ A CPU zone is timed as the code runs. GPU work cannot be timed that way: recordi
 
 Tracy has GPU integrations of its own for Vulkan and D3D12 (`TracyVulkan.hpp`, `TracyD3D12.hpp`), but they work with the native API's objects and calls, which NRI keeps out of the engine, and the engine would need both. NRI's timestamp queries work the same on both APIs, so `GpuProfiler` uses those, and gives the results to Tracy through the GPU functions of its C API, which is what Tracy's own integrations do underneath. That keeps the GPU profiler to one implementation of about 200 lines, in the engine's own terms:
 
-1. When it is made, it asks NRI for a calibrated GPU timestamp and creates a Tracy GPU context with it. Tracy reads its CPU clock at that moment, which pins the GPU clock to the CPU timeline. The tick length comes from the device's timestamp frequency.
+1. When it is made, it asks NRI for a calibrated GPU timestamp and creates a Tracy GPU context with it. Tracy reads its CPU clock at that moment, which pins the GPU clock to the CPU timeline. The tick length comes from the device's timestamp frequency. Where the driver cannot calibrate (Vulkan needs `VK_KHR_calibrated_timestamps`, which some drivers for integrated GPUs lack), the GPU writes one timestamp in commands of its own, which the CPU waits for. Its zones then show slightly late against the CPU's, by the length of that wait, but their lengths are as accurate.
 2. A zone writes a timestamp into the next free query and tells Tracy a zone began, with that query's ID; its end does the same with the next query.
 3. At the end of the frame, the frame's queries are copied into a buffer the CPU can read.
 4. When that frame-in-flight slot comes round again, the swap chain has waited for the GPU to finish it, so the timestamps are there to read. Each goes to Tracy with its query ID, and Tracy closes the zones.
@@ -97,7 +97,7 @@ Limits:
 
 - The GPU and CPU clocks are matched once, at start-up. Over a long capture they can drift apart slightly, which shows as GPU zones sliding against the CPU timeline. Tracy's own integrations recalibrate periodically, and so could this, with `GetCalibratedTimestamps` and Tracy's calibration event.
 - A frame has room for 128 GPU zones. Zones past that are not recorded, and a warning is logged once.
-- A device without timestamp queries, or one that cannot calibrate them (Vulkan needs `VK_KHR_calibrated_timestamps`), logs a warning and shows no GPU zones.
+- A device without timestamp queries logs a warning and shows no GPU zones.
 
 ## Overhead
 

@@ -893,6 +893,7 @@ OptimizeModel(ImportedModel& imported) {
    }
    for (ImportedAsset<MeshAsset>& mesh : imported.meshes) {
       OptimizeMesh(mesh.asset, blendedMaterials);
+      AddLevelsOfDetail(mesh.asset, blendedMaterials);
    }
    for (ImportedAsset<TextureAsset>& texture : imported.textures) {
       CompressTexture(texture.asset, TextureCompression::Automatic, normalMaps.contains(texture.id), texture.key);

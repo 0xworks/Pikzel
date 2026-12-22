@@ -176,6 +176,16 @@ Over 154 meshes of mixed origin (555,000 triangles), ACMR went from 1.39 to 0.73
 
 Submeshes with an alpha blended material skip steps 2 and 3. Their triangles are drawn over one another in the order stored, which the author may have chosen: hair cards are often laid out from the inside outwards.
 
+### Levels of detail
+
+`AddLevelsOfDetail` (`MeshOptimization.h`) then makes simpler versions of each submesh of 64 triangles or more, for the renderer to draw from far away (see [SceneRenderer.md](SceneRenderer.md#levels-of-detail)). meshoptimizer's simplifier collapses the edges whose loss moves the surface least, keeping some of the original vertices, so a level costs only its indices, which are added to the end of the mesh's.
+
+- **Made to an error, not a triangle count.** Levels are tried at errors from 0.1% to 4% of the submesh's size, and one is kept if it has at most 70% of the triangles of the level before. The renderer needs the error to know when a level is good enough; a triangle count says nothing about that.
+- **Two chains.** `lods` count changes in normals and texture coordinates as error. `shadowLods` count only the shape, which allows far fewer triangles for the same error.
+- **Pruning, and collapsing across seams.** Models assembled from many separate pieces, as buildings often are, stop simplifying at about half their triangles if only edges within a piece can go. On three such buildings (85,000 triangles), an error of 40 cm left 45,000 triangles without these two options and 11,000 with them.
+
+Skinned meshes have no levels, as an error measured in the bind pose says little about other poses. Nor do submeshes with an alpha blended material, whose triangles must stay in order.
+
 ### Staleness
 
 A source needs compiling if anything that went into its last compile has changed. The import record (`Library/Imports/<source id>.json`) lists:
@@ -410,7 +420,7 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 - `AnimationChannelTests.cpp`: glTF's linear, spherical, step and cubic spline interpolation, and holding the end keys beyond them.
 - `AssetManagerTests.cpp`: concurrent requests share one load, the last handle frees the asset, failures are reported, invalidation reloads.
 - `TextureCompressionTests.cpp`: BC7 and BC5 blocks decoded again and compared with the original, every mip level compressed down to those smaller than a block, which images can be compressed, and normal maps told from other data.
-- `MeshOptimizationTests.cpp`: the same triangles, with the same winding, before and after; vertex cache use improved and vertices in the order first used; blended triangles kept in order; and skinning kept with its vertices.
+- `MeshOptimizationTests.cpp`: the same triangles, with the same winding, before and after; vertex cache use improved and vertices in the order first used; blended triangles kept in order; skinning kept with its vertices; and levels of detail that get simpler as their error grows, leave the mesh itself alone, and are not made for skinned, blended or small submeshes.
 - `MaterialFileTests.cpp`: material files round-trip every field, fields left out take glTF's defaults, and values out of glTF's ranges are rejected.
 - `RagdollFileTests.cpp`: ragdoll files round-trip, keeping their bones' order and writing only each shape's and constraint's own fields, hand-written files take defaults (and step 1 files keep their meaning) and have their axes normalised, compiled ragdoll assets round-trip, and each kind of bad ragdoll is rejected: fields of the wrong type, duplicate bones, parents undeclared, later or cyclic, two roots, non-positive sizes, zero axes, limits out of Box3D's ranges or upside down, cones that leave the bind pose outside them, and negative springs, frictions and soft limits.
 - `RagdollFittingTests.cpp`: on a procedural humanoid turned to face three ways, fitting chooses the hips, two spine joints, the neck and the upper and lower limbs, with the right parents; capsules take in most of their vertices and lie across the torso; knees and elbows are hinges that bend the natural way and relax a little bent; shoulder and hip cones are aimed forwards. On a Mixamo character (Arissa), when its file is on the machine, the same joints are chosen and the capsules hold most of the body mesh.
@@ -420,7 +430,8 @@ Build it with the `PKZL_BUILD_TOOLS` CMake option, on by default.
 ## Not yet
 
 - **BC6H** for HDR panoramas, which are compiled as uncompressed floats.
-- **Smaller meshes**: quantised vertices and 16-bit indices, and levels of detail, which meshoptimizer can make.
+- **Smaller meshes**: quantised vertices and 16-bit indices.
+- **Levels of detail for skinned meshes.**
 - **More asset types**: streamed audio (see [Audio.md](Audio.md#assets)).
 - **More dependencies**: recorded for scenes only so far (see [Scenes](#scenes)). A binary form for compiled scenes, and data baked from them, are what compiling a scene would add next.
 - **Moving sources between folders in the asset browser**, which would move each `.meta` with its source, as renaming already does.

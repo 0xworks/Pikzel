@@ -16,6 +16,7 @@ GetRenderQualitySettings(const RenderQuality quality) {
             .sampleCount = 2,
             .isAmbientOcclusionEnabled = false,
             .shadowCascadeCount = 3,
+            .maxShadowDistance = 100.0f,
             .isShadowFilterWide = false,
             .isBloomFilterWide = false,
             .shadowMapSize = 1024,
@@ -43,6 +44,7 @@ ApplyRenderQuality(const RenderQualitySettings& settings, SceneView& view) {
    view.sampleCount = settings.sampleCount;
    view.isAmbientOcclusionEnabled = settings.isAmbientOcclusionEnabled;
    view.shadowCascadeCount = settings.shadowCascadeCount;
+   view.maxShadowDistance = settings.maxShadowDistance;
    view.isShadowFilterWide = settings.isShadowFilterWide;
    view.isBloomFilterWide = settings.isBloomFilterWide;
 }

@@ -19,6 +19,7 @@ TEST_CASE("High quality leaves a view as it is by default", "[renderer][quality]
    CHECK(view.isShadowFilterWide == expected.isShadowFilterWide);
    CHECK(view.maxRenderHeight == expected.maxRenderHeight);
    CHECK(view.isBloomFilterWide == expected.isBloomFilterWide);
+   CHECK(view.maxShadowDistance == expected.maxShadowDistance);
 }
 
 
@@ -37,7 +38,8 @@ TEST_CASE("Each quality preset costs no more than the one above it", "[renderer]
          CHECK(settings.shadowMapSize < above.shadowMapSize);
          CHECK((!settings.isBloomFilterWide || above.isBloomFilterWide));
          CHECK(settings.textureAnisotropy < above.textureAnisotropy);
-         // 0 is no limit, so only the best may have it.
+         // 0 is no limit.
+         CHECK((above.maxShadowDistance == 0.0f || (settings.maxShadowDistance > 0.0f && settings.maxShadowDistance <= above.maxShadowDistance)));
          CHECK(settings.maxRenderHeight > 0);
          CHECK((above.maxRenderHeight == 0 || settings.maxRenderHeight < above.maxRenderHeight));
       }

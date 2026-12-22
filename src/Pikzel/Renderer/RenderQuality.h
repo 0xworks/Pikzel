@@ -27,6 +27,7 @@ struct RenderQualitySettings {
    uint32_t sampleCount = 4;
    bool isAmbientOcclusionEnabled = true;
    uint32_t shadowCascadeCount = 4;
+   float maxShadowDistance = 0.0f;
    bool isShadowFilterWide = true;
    bool isBloomFilterWide = true;
    uint32_t shadowMapSize = 2048;

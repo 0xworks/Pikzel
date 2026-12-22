@@ -250,7 +250,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Asynchronous loading with typed handles and caching
 - [x] Command-line asset compiler
 - [x] Texture compression (BC7 with bc7enc, BC5 with stb_dxt)
-- [x] Mesh optimisation (meshoptimizer)
+- [x] Mesh optimisation and levels of detail (meshoptimizer)
 - [x] Standalone texture sources
 - [x] Parallel compiling, on the job system
 - [x] Background compiling in the editor

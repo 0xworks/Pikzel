@@ -490,9 +490,10 @@ private:
    void CopySceneColor(CommandList& commandList, const ViewResources& resources);
 
    // Draws the opaque and alpha-tested surfaces that pass isVisible into a depth target, with
-   // pipelines (by alpha testing, then culling): one shadow map, or the depth prepass.
-   template<typename IsVisible>
-   void DrawDepthOnly(CommandList& commandList, std::span<const Pipeline> pipelines, const RenderTarget& target, const DescriptorSet& passSet, bool isViewMirrored, const IsVisible& isVisible) const;
+   // pipelines (by alpha testing, then culling): one shadow map, or the depth prepass. chooseLod
+   // gives the range of indices to draw for each.
+   template<typename IsVisible, typename ChooseLod>
+   void DrawDepthOnly(CommandList& commandList, std::span<const Pipeline> pipelines, const RenderTarget& target, const DescriptorSet& passSet, bool isViewMirrored, const IsVisible& isVisible, const ChooseLod& chooseLod) const;
 
    GraphicsDevice& m_Device;
    AssetManager& m_Assets;

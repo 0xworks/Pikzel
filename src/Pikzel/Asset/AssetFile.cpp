@@ -56,7 +56,8 @@ namespace {
 // 33: animation graph transitions' blend (cross-fade or inertialize).
 // 34: animation graph Play Clips' Mirror slot.
 // 35: animation graph Two-Bone IK nodes' rotation weight slot.
-constexpr uint32_t s_AssetFileVersion = 35;
+// 36: meshes' levels of detail.
+constexpr uint32_t s_AssetFileVersion = 36;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -523,6 +524,8 @@ WriteData(BinaryWriter& writer, const MeshAsset& mesh) {
       writer.Write(submesh.vertexCount);
       WriteOptionalId(writer, submesh.material);
       WriteBounds(writer, submesh.bounds);
+      writer.WriteVector(submesh.lods);
+      writer.WriteVector(submesh.shadowLods);
    }
    WriteBounds(writer, mesh.bounds);
    writer.Write(static_cast<uint8_t>(mesh.skin.has_value()));
@@ -545,14 +548,27 @@ ReadData(BinaryReader& reader, MeshAsset& mesh) {
       submesh.vertexCount = reader.Read<uint32_t>();
       submesh.material = ReadOptionalId(reader);
       submesh.bounds = ReadBounds(reader);
+      submesh.lods = reader.ReadVector<MeshLod>();
+      submesh.shadowLods = reader.ReadVector<MeshLod>();
 
       // A renderer draws these ranges straight from GPU buffers, where reading out of
       // range is undefined behaviour, so they are checked here, once, at load.
-      if (std::size_t{submesh.firstIndex} + submesh.indexCount > mesh.indices.size() || std::size_t{submesh.baseVertex} + submesh.vertexCount > mesh.vertices.size()) {
-         throw std::runtime_error("Corrupt data: a submesh's range is outside the mesh's indices or vertices");
+      if (std::size_t{submesh.baseVertex} + submesh.vertexCount > mesh.vertices.size()) {
+         throw std::runtime_error("Corrupt data: a submesh's range is outside the mesh's vertices");
       }
-      for (uint32_t i = submesh.firstIndex; i < submesh.firstIndex + submesh.indexCount; ++i) {
-         CheckIndex(mesh.indices[i], submesh.vertexCount, "vertex index");
+      const auto checkIndices = [&](const uint32_t firstIndex, const uint32_t indexCount) {
+         if (std::size_t{firstIndex} + indexCount > mesh.indices.size()) {
+            throw std::runtime_error("Corrupt data: a submesh's range is outside the mesh's indices");
+         }
+         for (uint32_t i = firstIndex; i < firstIndex + indexCount; ++i) {
+            CheckIndex(mesh.indices[i], submesh.vertexCount, "vertex index");
+         }
+      };
+      checkIndices(submesh.firstIndex, submesh.indexCount);
+      for (const std::vector<MeshLod>* lods : {&submesh.lods, &submesh.shadowLods}) {
+         for (const MeshLod& lod : *lods) {
+            checkIndices(lod.firstIndex, lod.indexCount);
+         }
       }
    }
    mesh.bounds = ReadBounds(reader);

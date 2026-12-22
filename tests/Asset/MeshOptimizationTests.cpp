@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <random>
 #include <span>
@@ -163,6 +164,70 @@ TEST_CASE("Optimising a skinned mesh keeps each vertex with its skinning", "[ass
       }
    }
    CHECK(oddCount == 1);
+}
+
+
+TEST_CASE("Levels of detail are simpler, within their error, and leave the mesh as it was", "[asset][mesh]") {
+   // A gently rolling surface, 32 m across and up to 0.5 m high.
+   constexpr uint32_t size = 32;
+   pk::MeshAsset mesh;
+   AddGrid(mesh, size, 0.0f, std::nullopt);
+   for (pk::MeshVertex& vertex : mesh.vertices) {
+      vertex.position[2] = 0.25f * std::sin(0.3f * vertex.position[0]) + 0.25f * std::cos(0.2f * vertex.position[1]);
+   }
+   pk::OptimizeMesh(mesh, {});
+   const pk::MeshAsset original = mesh;
+
+   pk::AddLevelsOfDetail(mesh, {});
+
+   CHECK(mesh.vertices.size() == original.vertices.size());
+   CHECK(std::ranges::equal(std::span(mesh.indices).first(original.indices.size()), original.indices));
+   const pk::MeshSubmesh& submesh = mesh.submeshes[0];
+   CHECK(submesh.indexCount == original.submeshes[0].indexCount);
+   for (const std::vector<pk::MeshLod>* lods : {&submesh.lods, &submesh.shadowLods}) {
+      REQUIRE(lods->size() >= 2);
+      uint32_t previousCount = submesh.indexCount;
+      float previousError = 0.0f;
+      for (const pk::MeshLod& lod : *lods) {
+         CHECK(lod.indexCount > 0);
+         CHECK(lod.indexCount % 3 == 0);
+         CHECK(lod.indexCount < previousCount);
+         CHECK(lod.error > previousError);
+         REQUIRE(lod.firstIndex + lod.indexCount <= mesh.indices.size());
+         bool areIndicesValid = true;
+         for (const uint32_t index : std::span(mesh.indices).subspan(lod.firstIndex, lod.indexCount)) {
+            areIndicesValid = areIndicesValid && index < submesh.vertexCount;
+         }
+         CHECK(areIndicesValid);
+         previousCount = lod.indexCount;
+         previousError = lod.error;
+      }
+      // 4% of 32 m is more than the height of the surface, so little of it is left.
+      CHECK(lods->back().indexCount < submesh.indexCount / 20);
+   }
+}
+
+
+TEST_CASE("Skinned, blended and small submeshes have no levels of detail", "[asset][mesh]") {
+   const pk::AssetId glass = pk::GenerateGuid();
+   pk::MeshAsset mesh;
+   AddGrid(mesh, 16, 0.0f, glass);
+   AddGrid(mesh, 2, 0.0f, std::nullopt);
+   AddGrid(mesh, 16, 0.0f, std::nullopt);
+   SECTION("blended and small") {
+      pk::AddLevelsOfDetail(mesh, std::array{glass});
+      CHECK(mesh.submeshes[0].lods.empty());
+      CHECK(mesh.submeshes[0].shadowLods.empty());
+      CHECK(mesh.submeshes[1].lods.empty());
+      CHECK_FALSE(mesh.submeshes[2].lods.empty());
+   }
+   SECTION("skinned") {
+      mesh.skin.emplace();
+      mesh.skin->vertices.resize(mesh.vertices.size());
+      pk::AddLevelsOfDetail(mesh, {});
+      CHECK(mesh.submeshes[2].lods.empty());
+      CHECK(mesh.submeshes[2].shadowLods.empty());
+   }
 }
 
 

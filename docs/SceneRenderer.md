@@ -324,6 +324,7 @@ A view can be drawn smaller than its target and enlarged: `SceneView::renderScal
 | Ambient occlusion, with its depth prepass | off | on | on |
 | Shadow cascades | 3 | 4 | 4 |
 | Shadow map size | 1024 | 1536 | 2048 |
+| Shadow distance | 100 m | none | none |
 | Shadow filter | 4 lookups | 9 | 9 |
 | Bloom's last enlargement | 1 lookup | 9 | 9 |
 | Texture anisotropy | 2 | 4 | 16 |
@@ -338,7 +339,19 @@ High is the renderer's defaults, which a test holds it to, so adding or changing
 
 With fewer than four cascades, the shader still chooses among four: the last one in use is given an end too far away to be reached, so nothing selects those after it.
 
-**What they save.** All GPU passes of one fixed view of a city scene, at 2880x1620 on an RTX 5090: 1.55 ms at High, 1.18 ms at Medium and 0.56 ms at Low. Dropping ambient occlusion and its prepass saves the most (0.69 ms), then the smaller main pass (0.37 ms to 0.18 ms). The cascades hardly change with their size (0.37 ms at High and Medium), as their cost is mostly vertices; the one fewer at Low is what brings them to 0.29 ms. Those figures are from before the height limit, the anisotropy and the bloom lookup were part of the presets. Adding them, on another view of the same scene, took Low from 0.59 ms to 0.38 ms at 3840x2130, mostly by the height limit, but only from 0.36 ms to 0.34 ms at 1920x1200, where the limit does nothing and the cascades (0.16 ms) are the largest part. An integrated GPU will divide its time differently, and has not been measured yet.
+**What they save.** All GPU passes of one fixed view of a city scene, at 2880x1620 on an RTX 5090: 1.55 ms at High, 1.18 ms at Medium and 0.56 ms at Low. Dropping ambient occlusion and its prepass saves the most (0.69 ms), then the smaller main pass (0.37 ms to 0.18 ms). The cascades hardly change with their size (0.37 ms at High and Medium), as their cost is mostly vertices; the one fewer at Low is what brings them to 0.29 ms. Those figures are from before the height limit, the anisotropy and the bloom lookup were part of the presets. Adding them, on another view of the same scene, took Low from 0.59 ms to 0.38 ms at 3840x2130, mostly by the height limit, but only from 0.36 ms to 0.34 ms at 1920x1200, where the limit does nothing and the cascades (0.16 ms) are the largest part. [Levels of detail](#levels-of-detail) and the shadow distance then took Low from 0.31 ms to 0.21 ms at 1920x1200 (the cascades from 0.15 ms to 0.06 ms), and High from 0.86 ms to 0.76 ms. An integrated GPU will divide its time differently, and has not been measured yet.
+
+## Levels of detail
+
+Importing a model makes simpler versions of its larger submeshes (see [AssetSystem.md](AssetSystem.md#levels-of-detail)), each with the distance its surface may be out by. Every frame the renderer chooses one for each object (`SelectLod`, `Renderer/LevelOfDetail.h`): the simplest whose error is too small to notice.
+
+- **The camera's passes** allow an error of `SceneView::lodPixelError` pixels, 1 by default, at the nearest point of the object's bounding box. The depth prepass and the main pass choose the same level, so ambient occlusion matches what is drawn.
+- **Shadow cascades** allow a quarter of one of the cascade's texels. They use a second chain of levels that keeps only the shape, since a depth map has no use for normals or texture coordinates, except for cut-out materials, whose holes need the latter.
+- **Local lights' shadow maps and the entity id pass** draw every mesh in full. Few objects are near enough to a local light to matter.
+
+There is no preset for the error. A lower preset draws fewer pixels, each covering more of the world, so it already gets simpler levels; allowing 2 pixels at Low visibly damaged distant windows and cornices.
+
+In a view of a city scene at 1920x1200, the main pass went from 793,000 triangles to 465,000 at Low and 533,000 at High. The cascades went from 3.1 million to 1.1 million at Low and from 4.0 million to 2.2 million at High. An error is an estimate, not a bound: meshoptimizer averages it over the area around each vertex, so small features can move further than it says. Levels change without a fade.
 
 ## Skinned meshes
 

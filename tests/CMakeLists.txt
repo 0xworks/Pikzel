@@ -99,6 +99,7 @@ target_sources(
       Renderer/MaterialFeaturesTests.cpp
       Renderer/MultisampleTests.cpp
       Renderer/PbrFurnaceTests.cpp
+      Renderer/LevelOfDetailTests.cpp
       Renderer/ShadowCascadesTests.cpp
       Renderer/RenderQualityTests.cpp
       Renderer/SceneViewTests.cpp
