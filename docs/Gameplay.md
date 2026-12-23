@@ -137,9 +137,11 @@ A game built on the engine adds its own components and systems the same way as t
 ComponentRegistry components;
 RegisterSceneComponents(components);
 RegisterGameplayComponents(components);
+RegisterAiComponents(components);
 components.Register<Health>("Health").Field<&Health::Value>("value");
 
 World world(assets, settings.inputActions);
+AddAiSystems(world);
 AddGameplaySystems(world);
 world.AddGameplaySystem(std::make_unique<CombatSystem>());
 ```

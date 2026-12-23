@@ -22,6 +22,7 @@
 // SceneDependencyReader in PikzelAssetPipeline/AssetDatabase.h), so the compiler registers the same components the editor and
 // PikzelRun do.
 
+#include "Pikzel/AI/AiSystems.h"
 #include "Pikzel/Animation/ClipContacts.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
@@ -188,6 +189,7 @@ CompileProject(const Arguments& arguments) {
    pk::RegisterSceneComponents(components);
    pk::RegisterPhysicsComponents(components);
    pk::RegisterGameplayComponents(components);
+   pk::RegisterAiComponents(components);
    pk::RegisterScriptComponents(components);
 
    pk::AssetDatabase database(arguments.projectPath, pk::MakeSceneDependencyReader(components));

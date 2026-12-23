@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/AI/AiSystems.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
@@ -87,6 +88,7 @@ GetScriptTestComponents() {
       Pikzel::RegisterSceneComponents(components);
       Pikzel::RegisterPhysicsComponents(components);
       Pikzel::RegisterGameplayComponents(components);
+      Pikzel::RegisterAiComponents(components);
       Pikzel::RegisterScriptComponents(components);
       return components;
    }();

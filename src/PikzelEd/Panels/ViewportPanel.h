@@ -145,6 +145,8 @@ public:
    // Whether the toolbar's physics toggle is on, for the editor to give Render the colliders to
    // draw.
    bool IsPhysicsViewEnabled() const;
+   // Whether the toolbar's AI toggle is on, for the editor to give Render what the scene's AI sees.
+   bool IsAiViewEnabled() const;
    // Whether the toolbar's scripts toggle is on, for the editor to give Render the lines scripts
    // drew (see ScriptSystem::GetDebugLines).
    bool IsScriptViewEnabled() const;
@@ -319,6 +321,7 @@ private:
    bool m_IsSkeletonViewEnabled = false;
    bool m_IsIKViewEnabled = false;
    bool m_IsPhysicsViewEnabled = false;
+   bool m_IsAiViewEnabled = false;
    // On by default, unlike the other views: scripts only draw lines someone asked them to.
    bool m_IsScriptViewEnabled = true;
    bool m_IsGridVisible = true;

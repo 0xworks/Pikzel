@@ -88,9 +88,9 @@ class JobPool;
 // the camera system during steps 3 and 7.
 //
 // The world owns its gameplay systems, but does not choose them: whoever makes the world adds
-// them (AddGameplaySystem). The engine's own are added by AddGameplaySystems
-// (Gameplay/GameplaySystems.h), which every program that runs scenes calls, so that a scene plays
-// the same in each. A game adds its own after them.
+// them (AddGameplaySystem). The engine's own are added by AddAiSystems
+// (AI/AiSystems.h) and AddGameplaySystems (Gameplay/GameplaySystems.h), which every program that
+// runs scenes calls, so that a scene plays the same in each. A game adds its own after them.
 //
 // Simulating and previewing
 // -------------------------

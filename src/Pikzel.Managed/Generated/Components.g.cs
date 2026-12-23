@@ -1838,6 +1838,64 @@ public readonly partial struct KillZone : IComponent<KillZone> {
    }
 }
 
+// The Sight component.
+public readonly partial struct Sight : IComponent<Sight> {
+   private const int ComponentIndex = 25;
+
+   internal Sight(Entity entity) {
+      Entity = entity;
+   }
+
+   // The entity whose component this is.
+   public Entity Entity { get; }
+
+   static int IComponent<Sight>.ComponentIndex => ComponentIndex;
+
+   static Sight IComponent<Sight>.Create(Entity entity) => new(entity);
+
+   public Entity Target {
+      get => ComponentAccess.GetEntity(Entity, ComponentIndex, 0);
+      set => ComponentAccess.SetEntity(Entity, ComponentIndex, 0, value);
+   }
+
+   // In m. Edited from 0 to 1000.
+   public float Range {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 1);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 1, value);
+   }
+
+   // An angle, in radians. Edited from 0 to 6.2831855.
+   public float ConeAngle {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 2);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 2, value);
+   }
+
+   // Read only: the engine writes it.
+   public bool IsTargetVisible {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 3);
+   }
+
+   // Read only: the engine writes it.
+   public float VisibleShare {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 4);
+   }
+
+   // In m. Read only: the engine writes it.
+   public Vector3 LastSeenPosition {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 5);
+   }
+
+   // In m/s. Read only: the engine writes it.
+   public Vector3 LastSeenVelocity {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 6);
+   }
+
+   // In s. Read only: the engine writes it.
+   public float TimeSinceSeen {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
+   }
+}
+
 // The component and field each index above stands for, by name, which the engine checks
 // against its own components before it runs any script (see ScriptComponents.h).
 internal static class ComponentTable {
@@ -2135,6 +2193,16 @@ internal static class ComponentTable {
          ]},
          {"name": "KillZone", "fields": [
             {"name":"respawn","type":"Id(Entity)","isEditable":true}
+         ]},
+         {"name": "Sight", "fields": [
+            {"name":"target","type":"Id(Entity)","isEditable":true},
+            {"name":"range","type":"Float","isEditable":true},
+            {"name":"coneAngle","type":"Float","isEditable":true},
+            {"name":"isTargetVisible","type":"Bool","isEditable":false},
+            {"name":"visibleShare","type":"Float","isEditable":false},
+            {"name":"lastSeenPosition","type":"Vector3","isEditable":false},
+            {"name":"lastSeenVelocity","type":"Vector3","isEditable":false},
+            {"name":"timeSinceSeen","type":"Float","isEditable":false}
          ]}
       ]
       """;

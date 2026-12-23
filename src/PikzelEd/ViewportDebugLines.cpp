@@ -1,12 +1,15 @@
 #include "PikzelEd/ViewportDebugLines.h"
+#include "Pikzel/AI/Sight.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/FootPlacement.h"
 #include "Pikzel/Scene/Components/JiggleBones.h"
+#include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/PhysicsDebugLines.h"
 
+#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
@@ -30,6 +33,11 @@ constexpr std::array<float, 4> s_FootNormalColor = {1.0f, 0.85f, 0.2f, 1.0f};
 // Jiggle chains, and the colliders they are kept out of.
 constexpr std::array<float, 4> s_JiggleChainColor = {1.0f, 0.55f, 0.1f, 1.0f};
 constexpr std::array<float, 4> s_JiggleColliderColor = {0.5f, 0.5f, 1.0f, 1.0f};
+// What a Sight can see, its lines of sight, and where it last saw its target.
+constexpr std::array<float, 4> s_SightConeColor = {0.9f, 0.7f, 0.25f, 1.0f};
+constexpr std::array<float, 4> s_SightVisibleColor = {0.2f, 0.9f, 0.3f, 1.0f};
+constexpr std::array<float, 4> s_SightBlockedColor = {1.0f, 0.25f, 0.2f, 1.0f};
+constexpr std::array<float, 4> s_LastSeenColor = {0.1f, 0.85f, 1.0f, 1.0f};
 
 
 // Adds a cross of three lines, along the world axes, centred on the point.
@@ -132,6 +140,58 @@ AddJiggleLines(const Scene& scene, const JiggleSystem& jiggle, std::vector<Debug
    });
 }
 
+
+// Adds a wireframe of the part of a sphere a Sight sees: its edge, lines out to that from the eye,
+// and two arcs across the far side. Every point is range from the eye, at an angle from forward
+// and turned about it, so any cone can be drawn, one wider than half a turn too.
+void
+AddSightCone(std::vector<DebugLine>& lines, const Transform& eye, const Sight& sight) {
+   constexpr float pi = std::numbers::pi_v<float>;
+   constexpr int segmentCount = 32;
+   constexpr int spokeInterval = 4;
+   const float halfAngle = std::clamp(0.5f * sight.ConeAngle, 0.0f, pi);
+   const auto getPoint = [&](const float angle, const float turn) {
+      const rtm::vector4f local = rtm::vector_set(std::sin(angle) * std::cos(turn), std::sin(angle) * std::sin(turn), -std::cos(angle));
+      return rtm::vector_add(eye.Translation, rtm::quat_mul_vector3(rtm::vector_mul(local, sight.Range), eye.Rotation));
+   };
+
+   for (int segment = 0; segment < segmentCount; ++segment) {
+      const float start = static_cast<float>(segment) / static_cast<float>(segmentCount);
+      const float end = static_cast<float>(segment + 1) / static_cast<float>(segmentCount);
+      const rtm::vector4f edge = getPoint(halfAngle, 2.0f * pi * start);
+      lines.push_back({.from = edge, .to = getPoint(halfAngle, 2.0f * pi * end), .color = s_SightConeColor});
+      if (segment % spokeInterval == 0) {
+         lines.push_back({.from = eye.Translation, .to = edge, .color = s_SightConeColor});
+      }
+      for (const float turn : {0.0f, 0.5f * pi}) {
+         lines.push_back({.from = getPoint(halfAngle * (2.0f * start - 1.0f), turn), .to = getPoint(halfAngle * (2.0f * end - 1.0f), turn), .color = s_SightConeColor});
+      }
+   }
+}
+
+
+// Adds lines showing each Sight's cone and, while the scene plays, its lines of sight, looked along
+// again from where everything has ended up this frame, and a cross where it last saw its target.
+// While the scene is edited there are no bodies to block the view, so only the cone is drawn.
+void
+AddSightLines(const World& world, std::vector<DebugLine>& lines) {
+   const Scene& scene = world.GetScene();
+   scene.Each<const Sight>([&](const Entity entity, const Sight& sight) {
+      AddSightCone(lines, scene.ComputeWorldTransform(entity), sight);
+      if (!world.IsSimulating()) {
+         return;
+      }
+      for (const SightLine& line : LookForTarget(scene, world.GetPhysics(), entity, sight).Get()) {
+         if (line.result == SightResult::Visible || line.result == SightResult::Blocked) {
+            lines.push_back({.from = line.from, .to = line.to, .color = line.result == SightResult::Visible ? s_SightVisibleColor : s_SightBlockedColor});
+         }
+      }
+      if (sight.TimeSinceSeen >= 0.0f) {
+         AddCross(lines, sight.LastSeenPosition, 0.25f, s_LastSeenColor);
+      }
+   });
+}
+
 }
 
 
@@ -145,6 +205,9 @@ AddViewportDebugLines(const ViewportPanel& viewport, World& world, const ScriptS
    if (viewport.IsPhysicsViewEnabled()) {
       AddPhysicsLines(world.GetScene(), world.GetPhysics(), world.GetCollisionMeshes(), lines);
       AddRagdollLines(world.GetScene(), world.GetRagdolls(), lines);
+   }
+   if (viewport.IsAiViewEnabled()) {
+      AddSightLines(world, lines);
    }
    if (viewport.IsScriptViewEnabled() && scripts != nullptr) {
       const std::span<const DebugLine> scriptLines = scripts->GetDebugLines();

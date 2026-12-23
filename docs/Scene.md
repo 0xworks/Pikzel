@@ -239,7 +239,7 @@ A `Scene` is data. Something has to update it every frame: read the input, run g
 
 Which camera to draw from is not a step: the renderer asks the `CameraSystem` when it draws.
 
-The world owns its gameplay systems but does not choose them: whoever makes the world adds them (`World::AddGameplaySystem`). The engine's own are added by `AddGameplaySystems`, which the editor calls and a game will too, so a scene plays the same in each.
+The world owns its gameplay systems but does not choose them: whoever makes the world adds them (`World::AddGameplaySystem`). The engine's own are added by `AddAiSystems` (see [AI.md](AI.md)) and `AddGameplaySystems`, which the editor calls and a game will too, so a scene plays the same in each.
 
 Before `World`, the editor wrote this sequence out itself. A standalone player would have had to copy it, and the two copies would have drifted apart, so that a scene behaved differently in the editor than in the game. Now the editor, and later the player, each hand the world a frame of input and the time since the last frame, and render what it leaves.
 

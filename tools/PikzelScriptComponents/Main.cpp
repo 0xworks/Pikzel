@@ -13,6 +13,7 @@
 // rebuilt for nothing. The stamp file, if given, is touched every run, for the build to see that
 // the generator has run.
 
+#include "Pikzel/AI/AiSystems.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
@@ -66,6 +67,7 @@ main(const int argc, char* argv[]) {
       pk::RegisterSceneComponents(components);
       pk::RegisterPhysicsComponents(components);
       pk::RegisterGameplayComponents(components);
+      pk::RegisterAiComponents(components);
       pk::RegisterScriptComponents(components);
 
       const std::filesystem::path output = argv[1];

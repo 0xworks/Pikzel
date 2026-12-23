@@ -187,7 +187,7 @@ A few principles guide development:
 
 <em>Early development / Initial architecture</em>
 
-The foundations (core, rendering, scene, editor, assets, node graphs) are in place, animation, IK, physics (now with ragdolls) and scripting are well under way, audio has begun, and AI, particles and networking are yet to start. Ticked items are done; the rest are planned, roughly in order within each area.
+The foundations (core, rendering, scene, editor, assets, node graphs) are in place, animation, IK, physics (now with ragdolls) and scripting are well under way, audio and AI have begun, and particles and networking are yet to start. Ticked items are done; the rest are planned, roughly in order within each area.
 
 ### Core and Platform
 
@@ -364,7 +364,8 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [ ] Behaviour trees
 - [ ] Utility AI
 - [ ] Navigation meshes and pathfinding
-- [ ] Perception
+- [x] Sight (see [AI.md](AI.md))
+- [ ] Hearing
 - [ ] Goal-oriented action planning
 
 ### Audio

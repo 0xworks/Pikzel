@@ -12,6 +12,7 @@ target_sources(
    PRIVATE
       LogListener.cpp
       TemporaryDirectory.h
+      AI/SightTests.cpp
       Animation/AnimationGraphTests.cpp
       Animation/BlendTests.cpp
       Animation/BlendSpaceTests.cpp

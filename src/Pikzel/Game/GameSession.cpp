@@ -1,4 +1,5 @@
 #include "Pikzel/Game/GameSession.h"
+#include "Pikzel/AI/AiSystems.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Asset/ProjectSettings.h"
@@ -61,8 +62,10 @@ GameSession::GameSession(AssetManager& assets, JobPool& frameJobs, const Project
    RegisterSceneComponents(m_Components);
    RegisterPhysicsComponents(m_Components);
    RegisterGameplayComponents(m_Components);
+   RegisterAiComponents(m_Components);
    RegisterScriptComponents(m_Components);
 
+   AddAiSystems(m_World);
    AddGameplaySystems(m_World);
    m_World.GetPhysics().SetCollisionLayers(settings.collisionLayers);
    m_World.GetAudio().SetMix(settings.audioMix);

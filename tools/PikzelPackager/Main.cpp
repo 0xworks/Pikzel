@@ -23,6 +23,7 @@
 // The player is the one built with this program, so a package runs the engine the packager was
 // built from. It exits with 1 if anything fails, so a build script can stop on it.
 
+#include "Pikzel/AI/AiSystems.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobPool.h"
@@ -114,6 +115,7 @@ CompileAssets(const std::filesystem::path& projectDirectory, const pk::AssetId s
    pk::RegisterSceneComponents(components);
    pk::RegisterPhysicsComponents(components);
    pk::RegisterGameplayComponents(components);
+   pk::RegisterAiComponents(components);
    pk::RegisterScriptComponents(components);
 
    pk::AssetDatabase database(projectDirectory, pk::MakeSceneDependencyReader(components));

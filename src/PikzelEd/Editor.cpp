@@ -1,4 +1,5 @@
 #include "PikzelEd/Editor.h"
+#include "Pikzel/AI/AiSystems.h"
 #include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Core/Filesystem.h"
@@ -213,7 +214,9 @@ Editor::Editor(const EditorSettings& settings)
    RegisterSceneComponents(m_Components);
    RegisterPhysicsComponents(m_Components);
    RegisterGameplayComponents(m_Components);
+   RegisterAiComponents(m_Components);
    RegisterScriptComponents(m_Components);
+   AddAiSystems(m_SceneDocument.world);
    AddGameplaySystems(m_SceneDocument.world);
    m_SceneDocument.world.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
    m_SceneDocument.world.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
