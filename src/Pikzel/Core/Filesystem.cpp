@@ -82,14 +82,14 @@ std::vector<std::byte>
 ReadBinaryFile(const std::filesystem::path& path) {
    std::ifstream file(path, std::ios::binary | std::ios::ate);
    if (!file) {
-      throw std::runtime_error(std::format("Failed to open file '{}'", path.string()));
+      throw std::runtime_error(std::format("Failed to open file '{}'", ToUtf8(path)));
    }
 
    const auto size = static_cast<std::size_t>(file.tellg());
    std::vector<std::byte> data(size);
    file.seekg(0);
    if (!file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(size))) {
-      throw std::runtime_error(std::format("Failed to read file '{}'", path.string()));
+      throw std::runtime_error(std::format("Failed to read file '{}'", ToUtf8(path)));
    }
    return data;
 }
@@ -103,7 +103,7 @@ WriteFile(const std::filesystem::path& path, const std::span<const std::byte> co
    {
       std::ofstream file(temporaryPath, std::ios::binary | std::ios::trunc);
       if (!file) {
-         throw std::runtime_error(std::format("Failed to create file '{}'", temporaryPath.string()));
+         throw std::runtime_error(std::format("Failed to create file '{}'", ToUtf8(temporaryPath)));
       }
       file.write(reinterpret_cast<const char*>(contents.data()), static_cast<std::streamsize>(contents.size()));
       // Closing flushes, and a failed flush is a failed write, so it is checked too.
@@ -111,7 +111,7 @@ WriteFile(const std::filesystem::path& path, const std::span<const std::byte> co
       if (!file) {
          std::error_code ignored;
          std::filesystem::remove(temporaryPath, ignored);
-         throw std::runtime_error(std::format("Failed to write file '{}'", temporaryPath.string()));
+         throw std::runtime_error(std::format("Failed to write file '{}'", ToUtf8(temporaryPath)));
       }
    }
 
@@ -120,7 +120,7 @@ WriteFile(const std::filesystem::path& path, const std::span<const std::byte> co
    if (error) {
       std::error_code ignored;
       std::filesystem::remove(temporaryPath, ignored);
-      throw std::runtime_error(std::format("Failed to replace file '{}': {}", path.string(), error.message()));
+      throw std::runtime_error(std::format("Failed to replace file '{}': {}", ToUtf8(path), error.message()));
    }
 }
 

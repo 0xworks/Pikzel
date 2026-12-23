@@ -105,6 +105,7 @@ target_sources(
       Renderer/LevelOfDetailTests.cpp
       Renderer/ShadowCascadesTests.cpp
       Renderer/RenderQualityTests.cpp
+      Renderer/SceneRendererTests.cpp
       Renderer/SceneViewTests.cpp
       Renderer/ShaderTypesTests.cpp
       Scene/AnimationThreadingTests.cpp

@@ -33,11 +33,12 @@ ImFont*
 AddFont(const char* fileName, const ImFontConfig* config = nullptr) {
    const std::filesystem::path path = Filesystem::GetExecutableDirectory() / "Fonts" / fileName;
    if (!std::filesystem::exists(path)) {
-      throw std::runtime_error(std::format("Editor font not found: '{}'", path.string()));
+      throw std::runtime_error(std::format("Editor font not found: '{}'", Filesystem::ToUtf8(path)));
    }
-   ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(path.string().c_str(), FontSize, config);
+   // ImGui takes file names in UTF-8 on every platform.
+   ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(Filesystem::ToUtf8(path).c_str(), FontSize, config);
    if (font == nullptr) {
-      throw std::runtime_error(std::format("Failed to load editor font '{}'", path.string()));
+      throw std::runtime_error(std::format("Failed to load editor font '{}'", Filesystem::ToUtf8(path)));
    }
    return font;
 }

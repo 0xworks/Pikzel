@@ -35,7 +35,7 @@ ScriptsPanel::Refresh() {
    m_Files.clear();
    const std::filesystem::path scripts = m_Project.GetScriptsDirectory();
    for (const std::filesystem::path& path : m_Project.FindSourceFiles()) {
-      m_Files.push_back({.path = path, .label = Filesystem::ToUtf8(path.lexically_relative(scripts).generic_string())});
+      m_Files.push_back({.path = path, .label = Filesystem::ToUtf8(path.lexically_relative(scripts).generic_u8string())});
    }
    // One pass over the sources finds every class; each is filed under its file.
    for (ScriptClassDeclaration& declaration : m_Project.FindClasses()) {

@@ -52,7 +52,7 @@ struct BuildJob {
 bool
 IsSourceFile(const std::filesystem::path& path) {
    static constexpr std::array extensions = {".cs", ".csproj", ".props", ".targets", ".json"};
-   const std::string extension = path.extension().string();
+   const std::string extension = Filesystem::ToUtf8(path.extension());
    return std::ranges::contains(extensions, extension);
 }
 

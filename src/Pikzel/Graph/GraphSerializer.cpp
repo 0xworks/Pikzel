@@ -662,7 +662,7 @@ LoadGraph(const std::filesystem::path& path, const NodeRegistry& registry, std::
    try {
       return DeserializeGraph(text, registry, diagnostics, path.parent_path(), migrations);
    } catch (const std::exception& e) {
-      throw std::runtime_error(std::format("Failed to load graph '{}': {}", path.string(), e.what()));
+      throw std::runtime_error(std::format("Failed to load graph '{}': {}", Filesystem::ToUtf8(path), e.what()));
    }
 }
 

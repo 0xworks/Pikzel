@@ -1465,7 +1465,7 @@ SceneRenderer::FindMaterialTextures(const MaterialAsset& material) {
    if (!areTexturesReady) {
       return std::nullopt;
    }
-   // A texture that failed to load is replaced by a placeholder, as a missing one is.
+   // A texture that failed to load or upload is replaced by a placeholder, as a missing one is.
    const auto textureOr = [&](const std::optional<AssetId>& texture, const Texture& placeholder) -> const Texture& {
       if (texture) {
          if (const TextureSlot& textureSlot = m_Textures.at(*texture); textureSlot.resource) {
@@ -1523,7 +1523,11 @@ SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration time
 
    // Handles the ids in loading whose assets have finished loading, removing each from
    // loading once it is dealt with. process returns false to leave an id waiting.
-   const auto processLoaded = [&](std::vector<AssetId>& loading, auto& slots, auto&& process) {
+   //
+   // An asset whose upload fails (its data is not valid, or memory or the descriptor pool has
+   // run out) is marked as failed, as one that did not load is, and the rest carry on. A lost
+   // device is not the asset's fault, and nothing after it can succeed, so that is passed on.
+   const auto processLoaded = [&](const std::string_view type, std::vector<AssetId>& loading, auto& slots, auto&& process) {
       std::erase_if(loading, [&](const AssetId id) {
          if (isOverBudget()) {
             return false;
@@ -1538,23 +1542,37 @@ SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration time
          if (!slot.asset.IsReady()) {
             return false;
          }
-         return process(slot);
+         try {
+            return process(slot);
+         } catch (const DeviceLostError&) {
+            throw;
+         } catch (const std::exception& e) {
+            PKZL_CORE_LOG_ERROR("Failed to upload {} '{}' ({}) to the GPU: {}", type, slot.asset.Get()->name, id, e.what());
+            // Nothing has been drawn with the resource, if it was made before the failure, so no
+            // frame in flight is using it.
+            slot.resource.reset();
+            slot.isFailed = true;
+            slot.asset = {};
+            // Failing takes time too, so it counts towards the budget.
+            hasUploaded = true;
+            return true;
+         }
       });
    };
 
-   processLoaded(m_LoadingMeshes, m_Meshes, [&](MeshSlot& slot) {
+   processLoaded("mesh", m_LoadingMeshes, m_Meshes, [&](MeshSlot& slot) {
       slot.resource.emplace(UploadMesh(m_Device, *slot.asset.Get()));
-      slot.asset = {};
       hasUploaded = true;
       for (const GpuSubmesh& submesh : slot.resource->submeshes) {
          if (submesh.material) {
             RequestMaterial(*submesh.material);
          }
       }
+      slot.asset = {};
       return true;
    });
 
-   processLoaded(m_LoadingMaterials, m_Materials, [&](MaterialSlot& slot) {
+   processLoaded("material", m_LoadingMaterials, m_Materials, [&](MaterialSlot& slot) {
       const MaterialAsset& material = *slot.asset.Get();
       const std::optional<MaterialTextures> textures = FindMaterialTextures(material);
       if (!textures) {
@@ -1566,7 +1584,7 @@ SceneRenderer::UploadLoadedAssets(const std::chrono::steady_clock::duration time
       return true;
    });
 
-   processLoaded(m_LoadingTextures, m_Textures, [&](TextureSlot& slot) {
+   processLoaded("texture", m_LoadingTextures, m_Textures, [&](TextureSlot& slot) {
       slot.resource.emplace(UploadTexture(m_Device, *slot.asset.Get()));
       slot.asset = {};
       hasUploaded = true;
@@ -1787,8 +1805,8 @@ SceneRenderer::GetSubmeshMaterial(const MeshInstance& instance, const std::size_
 // and for the sky, whenever its colors are edited. Turning or brightening an environment
 // costs nothing here, since Render applies both as it draws.
 //
-// A panorama still loading, or one that failed, is replaced by the sky, so the scene is
-// always lit by something.
+// A panorama still loading, or one that failed to load or be prepared, is replaced by the sky, so
+// the scene is always lit by something. As in UploadLoadedAssets, a lost device is passed on.
 const EnvironmentMaps&
 SceneRenderer::PrepareEnvironment(const SkyLight& skyLight) {
    PKZL_PROFILE_FUNCTION();
@@ -1806,7 +1824,14 @@ SceneRenderer::PrepareEnvironment(const SkyLight& skyLight) {
             slot.isFailed = true;
             slot.asset = {};
          } else if (slot.asset.IsReady()) {
-            slot.resource.emplace(m_Device, slot.asset.Get()->panorama);
+            try {
+               slot.resource.emplace(m_Device, slot.asset.Get()->panorama);
+            } catch (const DeviceLostError&) {
+               throw;
+            } catch (const std::exception& e) {
+               PKZL_CORE_LOG_ERROR("Failed to upload environment '{}' ({}) to the GPU: {}", slot.asset.Get()->name, skyLight.Panorama, e.what());
+               slot.isFailed = true;
+            }
             slot.asset = {};
          }
       }

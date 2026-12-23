@@ -244,6 +244,9 @@ UiRenderer::FindSet(const UiDrawCommand& command) {
          const std::string& error = slot.font.IsFailed() ? slot.font.GetError() : slot.texture.GetError();
          PKZL_CORE_LOG_ERROR("The UI could not load {} {}: {}", command.source == UiTextureSource::Font ? "font" : "texture", command.asset, error);
       }
+   } catch (const DeviceLostError&) {
+      // Not the asset's fault, and nothing after it can succeed.
+      throw;
    } catch (const std::exception& e) {
       slot.isFailed = true;
       PKZL_CORE_LOG_ERROR("The UI could not upload {}: {}", command.asset, e.what());

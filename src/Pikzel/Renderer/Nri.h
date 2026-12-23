@@ -35,7 +35,8 @@ std::string_view ToString(nri::Result result);
 
 // Throws std::runtime_error if result is not SUCCESS. Most NRI failures (out of memory,
 // invalid arguments, a lost device) leave nothing sensible to do but stop, so they are
-// reported as exceptions with the name of the operation that failed.
+// reported as exceptions with the name of the operation that failed. A lost device is a
+// DeviceLostError (see GraphicsDevice.h), for code that can carry on after the others.
 void CheckNri(nri::Result result, std::string_view operation);
 
 // NRI stores texture dimensions in 16 bits. Throws std::runtime_error if value does not fit.

@@ -183,7 +183,7 @@ ProcessResult
 RunProcess(const std::filesystem::path& program, const std::span<const std::string> arguments, const std::filesystem::path& workingDirectory) {
    int pipeEnds[2];
    if (pipe(pipeEnds) != 0) {
-      throw std::runtime_error(std::format("Failed to create a pipe to run {}", program.string()));
+      throw std::runtime_error(std::format("Failed to create a pipe to run {}", Filesystem::ToUtf8(program)));
    }
 
    posix_spawn_file_actions_t actions;

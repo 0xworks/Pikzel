@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string_view>
 
 namespace nri {
@@ -74,6 +75,15 @@ struct GraphicsDeviceSettings {
 #else
    bool isSyncValidationEnabled = true;
 #endif
+};
+
+// Thrown by any GPU operation that finds the device lost: the driver crashed or was updated, or
+// the GPU was removed or reset. Nothing made from the device works again, so unlike other
+// failures (one texture too many for memory, say), there is no carrying on without whatever was
+// being done.
+class DeviceLostError : public std::runtime_error {
+public:
+   using std::runtime_error::runtime_error;
 };
 
 // The GPU device: the root object from which all other GPU objects are created.

@@ -200,14 +200,26 @@ Run(const std::filesystem::path& gameDirectory) {
    }
 
    // Each scene is fully loaded before its first frame, so the game does not start with its models
-   // popping in. The scene's own file, and the prefabs in it, are small, and read at once; its
-   // meshes, materials and textures load in the background meanwhile, while the loading screen is
-   // drawn. The scene's time starts once they are all loaded and the screen has faded out. Returns
-   // false if the window was closed meanwhile. Throws, leaving the scene that was playing, if the
-   // scene cannot be loaded or read.
+   // popping in. The scene's own file, and the prefabs in it, are small, and read at once, by
+   // loadScene. Throws, leaving the scene that was playing, if the scene cannot be loaded or read.
    const auto loadScene = [&](const pk::AssetId scene) {
       loadingStart = std::chrono::steady_clock::now();
       session.LoadScene(scene);
+   };
+   // The scene's meshes, materials and textures load in the background, while the loading screen
+   // is drawn. The scene's time starts once they are all loaded and the screen has faded out.
+   // Returns false if the window was closed meanwhile.
+   //
+   // What the last scene had on the GPU is released first, or every scene played would stay there.
+   // A scene that is loaded again (a level restarted) uses the same assets, so they are kept. This
+   // is called between frames, as it must be: ReleaseAssets waits for those in flight, but not for
+   // one still being recorded.
+   pk::AssetId rendererScene;
+   const auto loadSceneAssets = [&](const pk::AssetId scene) {
+      if (scene != rendererScene) {
+         sceneRenderer.ReleaseAssets();
+         rendererScene = scene;
+      }
       sceneRenderer.RequestAssets(world.GetScene());
       sceneRenderer.RequestMaterials(pk::ListScriptMaterials(world.GetScene()));
       std::optional<float> fadeOutStart;
@@ -238,7 +250,8 @@ Run(const std::filesystem::path& gameDirectory) {
       world.ResumeInput();
       return true;
    };
-   if (!loadScene(settings.startupScene)) {
+   loadScene(settings.startupScene);
+   if (!loadSceneAssets(settings.startupScene)) {
       device.WaitIdle();
       return;
    }
@@ -306,13 +319,16 @@ Run(const std::filesystem::path& gameDirectory) {
       // The game asked for another scene (Scene.Load). The frame it asked from is not drawn: the
       // loading screen replaces it. A scene that cannot be loaded leaves the game where it was.
       if (const pk::AssetId scene = world.GetRequestedScene(); !scene.IsNull()) {
+         bool isLoaded = false;
          try {
-            if (!loadScene(scene)) {
-               break;
-            }
+            loadScene(scene);
+            isLoaded = true;
          } catch (const std::exception& e) {
             PKZL_LOG_ERROR("The game asked for scene {}, which could not be loaded: {}", scene, e.what());
             world.RequestScene({});
+         }
+         if (isLoaded && !loadSceneAssets(scene)) {
+            break;
          }
          exposedCamera = {};
          isMissingCameraReported = false;

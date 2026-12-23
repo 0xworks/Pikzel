@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/Mirror.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Renderer/Camera.h"
@@ -279,7 +280,7 @@ ClipViewerPanel::BuildPreview() {
    }
    const auto model = std::ranges::find(source->assets, AssetType::Model, &AssetInfo::type);
    if (model == source->assets.end()) {
-      m_Problem = std::format("'{}' has no model to play its clip on.", source->path.generic_string());
+      m_Problem = std::format("'{}' has no model to play its clip on.", Filesystem::ToUtf8(source->path.generic_u8string()));
       return;
    }
    m_Model = model->id;

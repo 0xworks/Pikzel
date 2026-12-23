@@ -66,13 +66,13 @@ The alternative was a second `SceneRenderer` per extra view, as the clip viewer 
 
 The scene must not depend on the renderer: it has to work headlessly, in tools and on servers with no GPU. So a `MeshInstance` holds no GPU data, only the id of a mesh asset (see [AssetSystem.md](AssetSystem.md)). The renderer turns ids into GPU resources itself, as it meets them.
 
-It keeps three caches, keyed by asset id: meshes (a vertex and an index buffer, and the submeshes as ranges of them), materials (a constant buffer and a descriptor set) and textures. Each entry holds an `AssetHandle` while the asset is loading, then the GPU resource once it has been uploaded, at which point the handle is dropped and the CPU copy is freed. An asset that fails to load is remembered as failed, so it is reported once rather than requested every frame.
+It keeps three caches, keyed by asset id: meshes (a vertex and an index buffer, and the submeshes as ranges of them), materials (a constant buffer and a descriptor set) and textures. Each entry holds an `AssetHandle` while the asset is loading, then the GPU resource once it has been uploaded, at which point the handle is dropped and the CPU copy is freed. An asset that fails to load is remembered as failed, so it is reported once rather than requested every frame. So is one that loads but cannot be uploaded, because its data is not valid, or GPU memory or the descriptor pool has run out: the error is logged with the asset's name, and the rest of the scene carries on without it. (With validation on, as in a debug build, running out ends the program instead: see [Validation](Renderer.md#validation).) The exception is a lost device (`DeviceLostError`), which no later upload or frame can succeed after, so it is passed on to the program.
 
 Loading proceeds in stages, each started by the one before:
 
 1. Gathering draws meets a `MeshInstance` whose mesh is not in the cache, and asks the asset manager for it. Loading happens on the background job pool; the frame goes on without it.
 2. At the start of each frame (`BeginFrame`), the renderer uploads what has finished loading (`UploadLoadedAssets`). An uploaded mesh asks for its materials.
-3. A loaded material asks for its textures, and is created once they have all been uploaded, since its descriptor set binds them. A texture that failed to load is replaced by white, as a missing one is.
+3. A loaded material asks for its textures, and is created once they have all been uploaded, since its descriptor set binds them. A texture that failed is replaced by white, as a missing one is. A material that failed is replaced by the default one, a sky light's panorama by the simple sky, and a mesh that failed is not drawn.
 
 Uploads happen on the main thread, because they record GPU commands, and stop once they have taken 4 ms, so a large scene streams in over several frames rather than stalling one. An upload waits for the GPU to finish copying (`GraphicsDevice::RunCommands`), so a single large texture can still exceed the budget; copying through a staging ring on a transfer queue, without waiting, is the full solution when streaming large worlds needs it.
 
@@ -84,7 +84,7 @@ The materials a mesh instance is drawn with are its mesh's, except where the ins
 
 `ReplaceMaterial(id, material)` updates a material's GPU copy to an edited version, for previewing a material in the editor before it is saved. It updates the copy in place, making a new constant buffer and rewriting the existing descriptor set, rather than making a new material, which would allocate and release a descriptor set for every step of a dragged slider. It waits for the GPU first, as the frames in flight may be using the material.
 
-`InvalidateAssets(ids)` forgets the given assets after a recompile (see [AssetSystem.md](AssetSystem.md#reloading)), along with any material whose descriptor set used a forgotten texture. They are loaded again the next time something draws them. `ReleaseAssets()` forgets everything, for when the scene is replaced. Both wait for the GPU to go idle first, since frames in flight may still be using the resources. Nothing else is unloaded yet: a mesh that leaves the scene stays uploaded until one of these is called.
+`InvalidateAssets(ids)` forgets the given assets after a recompile (see [AssetSystem.md](AssetSystem.md#reloading)), along with any material whose descriptor set used a forgotten texture. They are loaded again the next time something draws them. `ReleaseAssets()` forgets everything, for when the scene is replaced, in the editor and the player. Both wait for the GPU to go idle first, since frames in flight may still be using the resources. Nothing else is unloaded yet: a mesh that leaves the scene stays uploaded until one of these is called.
 
 ### Why the renderer owns the GPU resources
 

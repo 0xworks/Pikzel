@@ -57,7 +57,7 @@ The engine classes also take on what NRI leaves to the caller:
 - **Lifetime.** Every class that owns NRI objects destroys them in its destructor. `Buffer`, `Texture`, `Sampler` and `Pipeline` are move-only. `GraphicsDevice` and `SwapChain` cannot be moved, because other objects refer to them.
 - **Memory.** `Buffer` and `Texture` create the resource, allocate and bind memory, create the views they need, upload any initial data, and free everything.
 - **Synchronisation.** `SwapChain` handles frames in flight, semaphores, fences and back buffer layout transitions.
-- **Errors.** `CheckNri` turns a failed `nri::Result` into a `std::runtime_error` naming the operation. NRI's diagnostic messages, including validation errors, go to the engine log.
+- **Errors.** `CheckNri` turns a failed `nri::Result` into a `std::runtime_error` naming the operation, or a `DeviceLostError` (a kind of it) if the device was lost, for code that can carry on after other failures. NRI's diagnostic messages, including validation errors, go to the engine log.
 
 `CommandList` is a lightweight, non-owning view of a command buffer owned by `SwapChain`. `BeginRendering()` also sets the viewport and scissor to cover the whole color target, since nearly every pass wants that. `BindVertexBuffer()` takes the vertex stride from the bound pipeline, so the stride is stated once, in `GraphicsPipelineSettings`.
 
@@ -348,3 +348,5 @@ As an example of what it catches: a shadow map must move from `ShaderResource` b
 D3D12 has no equivalent enabled yet. Its debug layer validates resource states only when GPU-based validation is enabled, which the engine does not do. So barrier changes should be checked on Vulkan.
 
 On any validation error, NRI's default `AbortExecution` callback triggers a debug break. In a debugger it stops at the offending call, and without one the program ends, so errors cannot be scrolled past unnoticed.
+
+NRI makes no distinction between those and an operation that failed for want of something, such as GPU memory or room in the descriptor pool: it breaks for both. So with validation off, as in a release build, `GraphicsDevice` replaces the callback with one that does nothing. The failure then reaches `CheckNri`, whose exception a caller can handle, as the scene renderer does for an asset it cannot upload (see [SceneRenderer.md](SceneRenderer.md#assets-on-demand)). With validation on, running out still ends the program.

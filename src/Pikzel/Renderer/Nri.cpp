@@ -1,4 +1,5 @@
 #include "Pikzel/Renderer/Nri.h"
+#include "Pikzel/Renderer/GraphicsDevice.h"
 
 #include <format>
 #include <limits>
@@ -35,6 +36,9 @@ ToString(const nri::Result result) {
 
 void
 CheckNri(const nri::Result result, const std::string_view operation) {
+   if (result == nri::Result::DEVICE_LOST) {
+      throw DeviceLostError(std::format("{} failed: {}", operation, ToString(result)));
+   }
    if (result != nri::Result::SUCCESS) {
       throw std::runtime_error(std::format("{} failed: {}", operation, ToString(result)));
    }

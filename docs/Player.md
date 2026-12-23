@@ -149,6 +149,8 @@ The player and `PikzelRun` start a game the same way, through `GameSession` (`Ga
 
 The startup scene is loaded fully before the game's first frame, so the game does not open with models popping in. Assets a scene uses later stream in over a few frames, as they do everywhere.
 
+When the game changes to another scene, the GPU copies of the last one's meshes, materials and textures are released (`SceneRenderer::ReleaseAssets`) before the new one's load, so that they do not pile up over a long game. Assets both scenes use are loaded again, behind the loading screen, which is simpler than working out which those are. A scene that is loaded again, as when a level is restarted, keeps them.
+
 ### The loading screen
 
 Until something is presented to a new window, the system fills it with a blank background, white on Windows, which used to show for the moment the player spent creating the graphics device and loading the scene. Now the window opens hidden (`WindowSettings::isVisible`), the loading screen's first frame is presented into it, and only then is it shown.

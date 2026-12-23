@@ -232,7 +232,7 @@ ChooseClip(AssetId& clip, const char* none, const AssetInfo* skeleton, const Ass
                ImGui::SeparatorText("Retargeted from other models");
                hasOthers = true;
             }
-            choose(asset, std::format("{}  ({})", asset.name, source.path.filename().string()));
+            choose(asset, std::format("{}  ({})", asset.name, Filesystem::ToUtf8(source.path.filename())));
          }
       }
       ImGui::EndCombo();

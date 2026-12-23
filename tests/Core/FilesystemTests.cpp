@@ -4,10 +4,13 @@
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstddef>
 #include <filesystem>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -36,6 +39,26 @@ TEST_CASE("The user's data directory is an existing directory", "[core][filesyst
    const std::filesystem::path directory = pk::Filesystem::GetUserDataDirectory();
    CHECK(directory.is_absolute());
    CHECK(std::filesystem::is_directory(directory));
+}
+
+
+// The name has characters outside any one Windows code page, which path::string() cannot convert, so
+// making the message would throw an error of its own in place of the one meant.
+TEST_CASE("An error names a file whose name is not ASCII, in UTF-8", "[core][filesystem]") {
+   using Catch::Matchers::ContainsSubstring;
+   using Catch::Matchers::MessageMatches;
+   const TemporaryDirectory directory("FilesystemUtf8");
+   const std::string name = "\xE6\xA8\xA1\xE5\x9E\x8B \xD0\x96.txt";
+   const std::filesystem::path path = directory.GetPath() / pk::Filesystem::FromUtf8(name);
+
+   CHECK_THROWS_MATCHES(pk::Filesystem::ReadBinaryFile(path), std::runtime_error, MessageMatches(ContainsSubstring("Failed to open file") && ContainsSubstring(name)));
+
+   // Its folder does not exist, so the file cannot be created.
+   CHECK_THROWS_MATCHES(pk::Filesystem::WriteFile(path / "File.txt", {}), std::runtime_error, MessageMatches(ContainsSubstring("Failed to create file") && ContainsSubstring(name)));
+
+   // A folder is in the file's place, so the file cannot replace it.
+   std::filesystem::create_directories(path / "Contents");
+   CHECK_THROWS_MATCHES(pk::Filesystem::WriteFile(path, {}), std::runtime_error, MessageMatches(ContainsSubstring("Failed to replace file") && ContainsSubstring(name)));
 }
 
 

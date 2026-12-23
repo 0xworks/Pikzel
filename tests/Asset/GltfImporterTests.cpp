@@ -1,9 +1,12 @@
 #include "PikzelAssetPipeline/GltfImporter.h"
+#include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <rtm/matrix3x4f.h>
 #include <rtm/vector4f.h>
@@ -126,6 +129,30 @@ CheckVector3(const rtm::vector4f& actual, const float x, const float y, const fl
    CHECK_THAT(rtm::vector_get_z(actual), WithinAbs(z, s_Tolerance));
 }
 
+}
+
+
+// The names have characters outside any one Windows code page, which path::string() cannot convert.
+// The buffer's name is written in the glTF as it is, in UTF-8.
+TEST_CASE("A glTF file whose name is not ASCII is imported", "[asset][gltf]") {
+   using Catch::Matchers::ContainsSubstring;
+   using Catch::Matchers::MessageMatches;
+   const TemporaryDirectory directory("GltfUtf8");
+   const std::string stem = "\xE6\xA8\xA1\xE5\x9E\x8B\xD0\x96";
+   const auto getPath = [&](const std::string& name) {
+      return directory.GetPath() / pk::Filesystem::FromUtf8(name);
+   };
+   std::string gltf(s_Gltf);
+   gltf.replace(gltf.find("Test.bin"), std::string_view("Test.bin").size(), stem + ".bin");
+   WriteFile(getPath(stem + ".gltf"), gltf);
+   WriteFile(getPath(stem + ".bin"), BuildBuffer());
+
+   CHECK(pk::ImportGltf(getPath(stem + ".gltf")).meshes.size() == 2);
+
+   // Errors name the file too.
+   WriteFile(getPath(stem + "2.gltf"), std::string_view("not glTF"));
+   CHECK_THROWS_MATCHES(pk::ImportGltf(getPath(stem + "2.gltf")), std::runtime_error, MessageMatches(ContainsSubstring("Failed to load") && ContainsSubstring(stem)));
+   CHECK_THROWS_MATCHES(pk::ImportGltf(getPath(stem + "3.gltf")), std::runtime_error, MessageMatches(ContainsSubstring("Failed to read") && ContainsSubstring(stem)));
 }
 
 

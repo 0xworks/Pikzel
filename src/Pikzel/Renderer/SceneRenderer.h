@@ -403,7 +403,8 @@ private:
    };
 
    // The GPU side of one asset: while it loads, the handle to it; once uploaded, the
-   // resource. A failed asset is remembered, so it is not requested again every frame.
+   // resource. An asset that fails to load or upload is remembered, so it is not requested again
+   // every frame.
    template<typename Asset, typename Resource>
    struct GpuAssetSlot {
       AssetHandle<Asset> asset;
@@ -431,7 +432,8 @@ private:
    void BindEnvironment(const EnvironmentMaps& maps);
 
    // Uploads assets that have finished loading, until timeBudget has passed (at least one
-   // is always uploaded). Returns whether any asset is still waiting.
+   // is always uploaded). Returns whether any asset is still waiting. An asset that cannot be
+   // uploaded is logged and marked as failed. Throws DeviceLostError if the device is lost.
    bool UploadLoadedAssets(std::chrono::steady_clock::duration timeBudget);
 
    // The textures to bind for a material, if every texture it names is on the GPU (or failed to

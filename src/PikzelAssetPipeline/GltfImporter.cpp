@@ -1043,13 +1043,13 @@ fastgltf::Asset
 Parse(const std::filesystem::path& path, const fastgltf::Options options) {
    auto data = fastgltf::GltfDataBuffer::FromPath(path);
    if (data.error() != fastgltf::Error::None) {
-      throw std::runtime_error(std::format("Failed to read '{}': {}", path.string(), fastgltf::getErrorMessage(data.error())));
+      throw std::runtime_error(std::format("Failed to read '{}': {}", Filesystem::ToUtf8(path), fastgltf::getErrorMessage(data.error())));
    }
 
    fastgltf::Parser parser(s_SupportedExtensions);
    auto asset = parser.loadGltf(data.get(), path.parent_path(), options);
    if (asset.error() != fastgltf::Error::None) {
-      throw std::runtime_error(std::format("Failed to load '{}': {}", path.string(), fastgltf::getErrorMessage(asset.error())));
+      throw std::runtime_error(std::format("Failed to load '{}': {}", Filesystem::ToUtf8(path), fastgltf::getErrorMessage(asset.error())));
    }
    return std::move(asset.get());
 }
@@ -1107,7 +1107,7 @@ ImportGltf(const std::filesystem::path& path, const FindImageFileTexture& findTe
       for (const std::string& feature : context.ignoredFeatures) {
          list += list.empty() ? feature : ", " + feature;
       }
-      PKZL_CORE_LOG_WARN("'{}' uses features the importer does not support, which were skipped: {}", path.filename().string(), list);
+      PKZL_CORE_LOG_WARN("'{}' uses features the importer does not support, which were skipped: {}", Filesystem::ToUtf8(path.filename()), list);
    }
 
    std::size_t submeshCount = 0;
@@ -1115,7 +1115,7 @@ ImportGltf(const std::filesystem::path& path, const FindImageFileTexture& findTe
       submeshCount += mesh.submeshes.size();
    }
    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startTime).count();
-   PKZL_CORE_LOG_INFO("Imported '{}' in {} ms: {} nodes, {} meshes ({} submeshes), {} vertices, {} triangles, {} materials, {} images, {} skins, {} animations", path.filename().string(), milliseconds, model.nodes.size(), model.meshes.size(), submeshCount, model.vertices.size(), model.indices.size() / 3, model.materials.size(), model.images.size(), model.skins.size(), model.animations.size());
+   PKZL_CORE_LOG_INFO("Imported '{}' in {} ms: {} nodes, {} meshes ({} submeshes), {} vertices, {} triangles, {} materials, {} images, {} skins, {} animations", Filesystem::ToUtf8(path.filename()), milliseconds, model.nodes.size(), model.meshes.size(), submeshCount, model.vertices.size(), model.indices.size() / 3, model.materials.size(), model.images.size(), model.skins.size(), model.animations.size());
 
    return model;
 }

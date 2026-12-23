@@ -42,6 +42,11 @@ NriMessageCallback(const nri::Message messageType, const char* file, const uint3
 }
 
 
+// Does nothing, in place of NRI's default, which is a debug break (see its use below).
+void
+NriContinueAfterError(void*) {}
+
+
 // Sets an environment variable for this process, unless it is already set.
 void
 SetEnvironmentVariableDefault(const char* name, const char* value) {
@@ -136,6 +141,14 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
    deviceCreationDesc.graphicsAPI = ToNri(settings.api);
    deviceCreationDesc.adapterDesc = &adapterDesc;
    deviceCreationDesc.callbackInterface.MessageCallback = NriMessageCallback;
+   // By default NRI triggers a debug break after reporting any error, which ends a program that is
+   // not in a debugger. With validation on, that is wanted: the error is most likely a mistake in
+   // the engine. Without it, what is left is mostly running out of something, such as memory, which
+   // CheckNri reports as an exception that the caller may be able to carry on after (see
+   // SceneRenderer::UploadLoadedAssets), so the program must live to throw it.
+   if (!settings.isApiValidationEnabled && !settings.isNriValidationEnabled) {
+      deviceCreationDesc.callbackInterface.AbortExecution = NriContinueAfterError;
+   }
    deviceCreationDesc.enableGraphicsAPIValidation = settings.isApiValidationEnabled;
    deviceCreationDesc.enableNRIValidation = settings.isNriValidationEnabled;
 

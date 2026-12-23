@@ -233,7 +233,7 @@ ImGuiLayer::SaveSettings() {
    std::ofstream file(m_SettingsPath, std::ios::binary);
    file << settings;
    if (!file) {
-      PKZL_LOG_WARN("Failed to save the editor layout to '{}'", m_SettingsPath.string());
+      PKZL_LOG_WARN("Failed to save the editor layout to '{}'", Filesystem::ToUtf8(m_SettingsPath));
    }
 }
 

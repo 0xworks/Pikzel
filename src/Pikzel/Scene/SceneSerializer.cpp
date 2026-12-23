@@ -354,7 +354,7 @@ LoadScene(const std::filesystem::path& path, const ComponentRegistry& registry) 
    try {
       return DeserializeScene(text, registry, path.parent_path());
    } catch (const std::exception& e) {
-      throw std::runtime_error(std::format("Failed to load scene '{}': {}", path.string(), e.what()));
+      throw std::runtime_error(std::format("Failed to load scene '{}': {}", Filesystem::ToUtf8(path), e.what()));
    }
 }
 

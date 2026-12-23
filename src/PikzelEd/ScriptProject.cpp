@@ -420,7 +420,7 @@ ScriptProject::PrepareSolution() const {
    m_Builder.WriteProps();
    const std::filesystem::path libraryDirectory = m_Builder.GetLibraryDirectory();
    const std::filesystem::path solution = libraryDirectory / projectFile.stem().concat(".slnx");
-   const std::string relativeProject = Filesystem::ToUtf8(projectFile.lexically_relative(libraryDirectory).generic_string());
+   const std::string relativeProject = Filesystem::ToUtf8(projectFile.lexically_relative(libraryDirectory).generic_u8string());
    WriteTextFile(solution, std::format(SolutionFileFormat, relativeProject));
    return solution;
 }
