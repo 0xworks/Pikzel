@@ -1896,6 +1896,85 @@ public readonly partial struct Sight : IComponent<Sight> {
    }
 }
 
+// The SteeringAgent component.
+public readonly partial struct SteeringAgent : IComponent<SteeringAgent> {
+   private const int ComponentIndex = 26;
+
+   internal SteeringAgent(Entity entity) {
+      Entity = entity;
+   }
+
+   // The entity whose component this is.
+   public Entity Entity { get; }
+
+   static int IComponent<SteeringAgent>.ComponentIndex => ComponentIndex;
+
+   static SteeringAgent IComponent<SteeringAgent>.Create(Entity entity) => new(entity);
+
+   // In m/s. Edited from 0 to 100.
+   public float MaxSpeed {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 0);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 0, value);
+   }
+
+   // In m/s². Edited from 0 to 1000.
+   public float MaxAcceleration {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 1);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 1, value);
+   }
+
+   // In m. Edited from 0 to 100.
+   public float ArriveDistance {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 2);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 2, value);
+   }
+
+   // In m. Edited from 0.01 to 10.
+   public float Radius {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 3);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 3, value);
+   }
+
+   // In s. Edited from 0 to 5.
+   public float AvoidTime {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 4);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 4, value);
+   }
+
+   public bool IsAvoiding {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 5);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 5, value);
+   }
+
+   public bool HasGoal {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 6);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 6, value);
+   }
+
+   // In m.
+   public Vector3 Goal {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 7);
+      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 7, value);
+   }
+
+   // In m/s.
+   public Vector3 GoalVelocity {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 8);
+      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 8, value);
+   }
+
+   // In m/s.
+   public Vector3 Velocity {
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 9);
+      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 9, value);
+   }
+
+   // Read only: the engine writes it.
+   public bool IsBlocked {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 10);
+   }
+}
+
 // The component and field each index above stands for, by name, which the engine checks
 // against its own components before it runs any script (see ScriptComponents.h).
 internal static class ComponentTable {
@@ -2203,6 +2282,19 @@ internal static class ComponentTable {
             {"name":"lastSeenPosition","type":"Vector3","isEditable":false},
             {"name":"lastSeenVelocity","type":"Vector3","isEditable":false},
             {"name":"timeSinceSeen","type":"Float","isEditable":false}
+         ]},
+         {"name": "SteeringAgent", "fields": [
+            {"name":"maxSpeed","type":"Float","isEditable":true},
+            {"name":"maxAcceleration","type":"Float","isEditable":true},
+            {"name":"arriveDistance","type":"Float","isEditable":true},
+            {"name":"radius","type":"Float","isEditable":true},
+            {"name":"avoidTime","type":"Float","isEditable":true},
+            {"name":"isAvoiding","type":"Bool","isEditable":true},
+            {"name":"hasGoal","type":"Bool","isEditable":true},
+            {"name":"goal","type":"Vector3","isEditable":true},
+            {"name":"goalVelocity","type":"Vector3","isEditable":true},
+            {"name":"velocity","type":"Vector3","isEditable":true},
+            {"name":"isBlocked","type":"Bool","isEditable":false}
          ]}
       ]
       """;

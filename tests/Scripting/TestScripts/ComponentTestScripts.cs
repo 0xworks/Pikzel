@@ -43,6 +43,21 @@ public class ComponentRoundTripScript : Script {
 }
 
 
+// Sends its SteeringAgent to a moving goal on its first frame, and stops it on its second.
+public class SteeringScript : Script {
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      SteeringAgent agent = Entity.Get<SteeringAgent>();
+      if (++_frame == 1) {
+         agent.SteerTo(new Vector3(1.0f, 2.0f, 3.0f), new Vector3(4.0f, 0.0f, 0.0f));
+      } else if (_frame == 2) {
+         agent.Stop();
+      }
+   }
+}
+
+
 // Asks for components the entity does or does not have, and uses one it does not have, once in
 // OnCreate and once more in OnUpdate: the second is not reported again. Then the test destroys
 // the lamp, whose Light the script keeps using.

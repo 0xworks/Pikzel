@@ -49,6 +49,10 @@ LayerMask(const uint32_t layer) {
    return layer < MaxCollisionLayers ? 1u << layer : 0u;
 }
 
+// The layers that hold what a level is built of, as opposed to what moves about in it: what blocks
+// a view, and what something flying steers round.
+inline constexpr uint32_t SceneryLayers = LayerMask(CollisionLayer::Default) | LayerMask(CollisionLayer::Static);
+
 // A project's collision layers: their names, and which pairs collide.
 struct CollisionLayers {
    // Each layer's name, by index. There is always at least one layer (Default), and at most

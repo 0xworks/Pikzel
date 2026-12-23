@@ -358,6 +358,8 @@ TEST_CASE("A suspended character is put back moving as its Transform was", "[phy
    Walk(fixture, character, rtm::vector_set(4.0f, 1.0f, 0.0f), 0.3f);
    CHECK_THAT(controller.GroundVelocity.x, WithinAbs(4.0f, 0.01f));
    CHECK_THAT(controller.GroundVelocity.y, WithinAbs(1.0f, 0.01f));
+   CHECK_THAT(rtm::vector_get_x(fixture.physics.GetLinearVelocity(character)), WithinAbs(4.0f, 0.01f));
+   CHECK_THAT(rtm::vector_get_y(fixture.physics.GetLinearVelocity(character)), WithinAbs(1.0f, 0.01f));
 
    // Put back with its Transform on the ground, the first frame reports the move's speed across
    // the ground, not the speed it had before it was suspended.
@@ -370,4 +372,36 @@ TEST_CASE("A suspended character is put back moving as its Transform was", "[phy
 
    Walk(fixture, character, rtm::vector_set(4.0f, 0.0f, 0.0f), FrameTime);
    CHECK_THAT(controller.GroundVelocity.x, WithinAbs(4.0f, 0.01f));
+}
+
+
+TEST_CASE("A character's velocity in the world includes the ground's", "[physics][character]") {
+   // A kinematic character is not carried by a platform. Standing still on one that slides away, it
+   // moves backwards over it, but not in the world.
+   PhysicsFixture fixture;
+   const pk::Entity platform = fixture.AddBox(rtm::vector_set(0.0f, -0.1f, 0.0f), rtm::vector_set(3.0f, 0.1f, 3.0f));
+   fixture.scene.Add<pk::RigidBody>(platform, pk::RigidBody{.Type = pk::BodyType::Kinematic});
+   const pk::Entity character = AddCharacter(fixture, rtm::vector_zero());
+   CHECK(rtm::vector_length3(fixture.physics.GetLinearVelocity(character)) == 0.0f);
+   fixture.Simulate(0.5f);
+   const pk::CharacterController& controller = fixture.scene.Get<pk::CharacterController>(character);
+
+   const auto walkOnPlatform = [&](const float speed) {
+      for (int frame = 0; frame < 30; ++frame) {
+         pk::Transform& transform = fixture.scene.Get<pk::Transform>(platform);
+         transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_set(FrameTime, 0.0f, 0.0f));
+         Walk(fixture, character, rtm::vector_set(speed, 0.0f, 0.0f), 0.5f * FrameTime);
+      }
+   };
+   walkOnPlatform(0.0f);
+   REQUIRE(controller.IsGrounded);
+   CHECK_THAT(controller.GroundVelocity.x, WithinAbs(-1.0f, 0.05f));
+   CHECK_THAT(rtm::vector_get_x(fixture.physics.GetLinearVelocity(character)), WithinAbs(0.0f, 0.01f));
+
+   walkOnPlatform(3.0f);
+   CHECK_THAT(controller.GroundVelocity.x, WithinAbs(2.0f, 0.05f));
+   CHECK_THAT(rtm::vector_get_x(fixture.physics.GetLinearVelocity(character)), WithinAbs(3.0f, 0.01f));
+
+   fixture.physics.Teleport(fixture.scene, character, rtm::vector_zero());
+   CHECK(rtm::vector_length3(fixture.physics.GetLinearVelocity(character)) == 0.0f);
 }

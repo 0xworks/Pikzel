@@ -145,7 +145,8 @@ public:
    // Whether the toolbar's physics toggle is on, for the editor to give Render the colliders to
    // draw.
    bool IsPhysicsViewEnabled() const;
-   // Whether the toolbar's AI toggle is on, for the editor to give Render what the scene's AI sees.
+   // Whether the toolbar's AI toggle is on, for the editor to give Render what the scene's AI sees
+   // and where it is going.
    bool IsAiViewEnabled() const;
    // Whether the toolbar's scripts toggle is on, for the editor to give Render the lines scripts
    // drew (see ScriptSystem::GetDebugLines).

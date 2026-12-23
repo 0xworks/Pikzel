@@ -496,6 +496,8 @@ struct SuspendedCharacter {
 
 struct KinematicCharacter {
    KinematicCharacterMoverState mover;
+   // How fast its last move went, in world space, in metres per second.
+   b3Vec3 velocity = {0.0f, 0.0f, 0.0f};
    // The entities the capsule touched, and the sensors it was inside, as of its last move.
    std::vector<Entity> touching;
    std::vector<Entity> sensors;
@@ -1265,6 +1267,7 @@ struct PhysicsWorld::Impl {
             // would say how fast it moved before it was suspended.
             if (const std::optional<rtm::float3f> velocity = FindResumedVelocity(entity)) {
                controller.GroundVelocity = *velocity;
+               character.velocity = {velocity->x, velocity->y, velocity->z};
             }
             return;
          }
@@ -1275,6 +1278,7 @@ struct PhysicsWorld::Impl {
          const b3Vec3 move = b3SubPos(ToB3Pos(world.Translation), start);
          MoveKinematicCharacter(worldId, controller, state, move, MakeCharacterQueryFilter(layers, controller.Layer), -Gravity, deltaTime);
          const b3Vec3 velocity = b3MulSV(1.0f / deltaTime, b3SubPos(state.position, start));
+         character.velocity = velocity;
          const b3Vec3 groundVelocity = b3Sub(velocity, state.groundVelocity);
          controller.GroundVelocity = {groundVelocity.x, groundVelocity.y, groundVelocity.z};
 
@@ -1993,6 +1997,12 @@ PhysicsWorld::IsCharacterSuspended(const Entity entity) const {
 
 
 bool
+PhysicsWorld::IsRunning() const {
+   return B3_IS_NON_NULL(m_Impl->worldId);
+}
+
+
+bool
 PhysicsWorld::HasBody(const Entity entity) const {
    return m_Impl->FindBody(entity) != nullptr;
 }
@@ -2059,8 +2069,15 @@ PhysicsWorld::SetAngularVelocity(const Entity entity, const rtm::vector4f veloci
 
 rtm::vector4f
 PhysicsWorld::GetLinearVelocity(const Entity entity) const {
-   const PhysicsBody* body = m_Impl->FindBody(entity);
-   return body != nullptr ? FromB3Vector(b3Body_GetLinearVelocity(body->id)) : rtm::vector_zero();
+   if (const PhysicsBody* body = m_Impl->FindBody(entity)) {
+      return FromB3Vector(b3Body_GetLinearVelocity(body->id));
+   }
+   // Kinematic and suspended characters have no body.
+   if (const auto found = m_Impl->suspendedCharacters.find(entity); found != m_Impl->suspendedCharacters.end()) {
+      return rtm::vector_load3(&found->second.velocity);
+   }
+   const auto found = m_Impl->characters.find(entity);
+   return found != m_Impl->characters.end() ? FromB3Vector(found->second.velocity) : rtm::vector_zero();
 }
 
 
@@ -2094,6 +2111,7 @@ PhysicsWorld::Teleport(Scene& scene, const Entity entity, const rtm::vector4f po
       found->second.mover.position = ToB3Pos(position);
       found->second.mover.springSpeed = 0.0f;
       found->second.mover.probe.reset();
+      found->second.velocity = {0.0f, 0.0f, 0.0f};
    }
    if (DynamicCharacter* character = m_Impl->FindDynamicCharacter(entity)) {
       character->mover.Teleport(ToB3Pos(position));

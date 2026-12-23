@@ -16,6 +16,10 @@ target_sources(
       AI/AiSystems.cpp
       AI/Sight.h
       AI/Sight.cpp
+      AI/Steering.h
+      AI/Steering.cpp
+      AI/SteeringAgent.h
+      AI/SteeringAgent.cpp
 
       Animation/AnimationGraph.h
       Animation/AnimationGraph.cpp

@@ -102,7 +102,7 @@ A body is placed by its entity's world transform and its results written back re
 `PhysicsWorld` reads and drives a dynamic body by its entity, for gameplay and for scripts (see "Physics from scripts" in [Scripting.md](Scripting.md)):
 
 - `GetBodyType` (empty for an entity with no body) and `GetMass`, as Box3D worked it out from the colliders' densities.
-- `GetLinearVelocity`, `SetLinearVelocity`, `GetAngularVelocity`, `SetAngularVelocity`.
+- `GetLinearVelocity`, `SetLinearVelocity`, `GetAngularVelocity`, `SetAngularVelocity`. `GetLinearVelocity` also works for a kinematic or suspended character, which has no body: it is how fast its last move went.
 - `ApplyImpulse`, at the centre of mass or at a world point, and `ApplyAngularImpulse`: an instant change of momentum, for a kick or a jump.
 - `ApplyForce`, at the centre of mass or at a world point, and `ApplyTorque`: a push over time, for thrust or wind.
 
@@ -185,7 +185,7 @@ The default `MaxPushForce` of 1,500 N moves a crate of a hundred kilograms or tw
 
 **Motors need a margin.** The shove reaches a body as one impulse at the start of a physics step, as if the force had acted over the whole step at once. Box3D limits a joint motor's impulse per sub-step (`maxMotorTorque × h`), so the motor cancels the shove over the first few sub-steps, and the body moves a little meanwhile, which a motor holding a speed of zero never takes back. A motor only just stronger than the push therefore yields, slowly: in `CharacterControllerTests.cpp`, a door the 1,500 N character pushes 0.9 m from its hinge (1,350 N·m) creeps open against 2,000 N·m, is held perfectly still by 3,000 N·m, and swings open against 1,000 N·m. A force spread over the sub-steps would avoid this, but the mover runs once a frame and the world may take any number of steps in it, so the force would act for the wrong time. About twice the push's torque is enough.
 
-**How fast it really went.** After moving it, physics writes `GroundVelocity`: how far the character got this frame over the frame's length, less the velocity of the ground under it where the ray hit. Measured from where the character ended up rather than where it was asked to go, it is smaller against something in the way. Relative to the ground, it is what animation should show (see [Gameplay.md](Gameplay.md#player-character)): a kinematic character on a moving platform is not carried, and slides over it, which it reports as walking backwards over it.
+**How fast it really went.** After moving it, physics writes `GroundVelocity`: how far the character got this frame over the frame's length, less the velocity of the ground under it where the ray hit. Measured from where the character ended up rather than where it was asked to go, it is smaller against something in the way. Relative to the ground, it is what animation should show (see [Gameplay.md](Gameplay.md#player-character)): a kinematic character on a moving platform is not carried, and slides over it, which it reports as walking backwards over it. Its velocity in the world, for aiming at it say, is `PhysicsWorld::GetLinearVelocity`.
 
 **Jumping.** Gameplay sets `VerticalSpeed`, and gravity brings it back down. `PlayerCharacter` does this when the jump action is pressed and the controller says the character is on the ground, at `JumpSpeed` (rising `JumpSpeed² / 2g`, a little less with gravity applied once a frame).
 

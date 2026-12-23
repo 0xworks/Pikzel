@@ -36,9 +36,9 @@ struct Sight {
    // The share of the target's test points that can be seen now (see LookForTarget), from 0 to 1.
    float VisibleShare = 0.0f;
    // Where the target's origin was, and how it was moving, in world space, when last seen. Kept
-   // while it cannot be seen, and after it is destroyed. A character's velocity is over the ground
-   // it stands on (CharacterController::GroundVelocity), another target's is its body's, and one
-   // with neither has none.
+   // while it cannot be seen, and after it is destroyed. The velocity is as physics has it
+   // (PhysicsWorld::GetLinearVelocity), with that of any platform the target stands on; a target
+   // that is neither a character nor a body has none.
    rtm::vector4f LastSeenPosition = rtm::vector_zero();
    rtm::vector4f LastSeenVelocity = rtm::vector_zero();
    // Seconds since the target was last seen: zero while it can be. Negative if it never has been.
@@ -77,8 +77,8 @@ struct SightLines {
 // CharacterController is looked for at three points up its capsule: the centres of its two
 // hemispheres, and halfway between them. Any other is looked for at its origin.
 //
-// Only colliders on the Default and Static layers block the view, and never the target's own or the
-// looking entity's. So characters, ragdolls and debris hide nothing.
+// Only colliders on the scenery layers block the view (see SceneryLayers in
+// Physics/CollisionLayers.h), and never the target's own or the looking entity's. So characters, ragdolls and debris hide nothing.
 //
 // Changes nothing, so tools can call it to show what an entity sees. Before the physics world's
 // first Update there are no colliders, and nothing blocks the view.
@@ -88,13 +88,6 @@ SightLines LookForTarget(const Scene& scene, const PhysicsWorld& physics, Entity
 class SightSystem : public GameplaySystem {
 public:
    void Update(GameplayContext& context) override;
-   void LateUpdate(GameplayContext& context) override;
-   void Reset() override;
-
-private:
-   // Whether physics has run since play started. Until it has, no collider is there to block the
-   // view, and everything would be seen through walls for a frame: enough to set off an alarm.
-   bool m_HasPhysicsRun = false;
 };
 
 }

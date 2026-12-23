@@ -1,5 +1,6 @@
 #include "PikzelEd/ViewportDebugLines.h"
 #include "Pikzel/AI/Sight.h"
+#include "Pikzel/AI/SteeringAgent.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/FootPlacement.h"
 #include "Pikzel/Scene/Components/JiggleBones.h"
@@ -38,6 +39,11 @@ constexpr std::array<float, 4> s_SightConeColor = {0.9f, 0.7f, 0.25f, 1.0f};
 constexpr std::array<float, 4> s_SightVisibleColor = {0.2f, 0.9f, 0.3f, 1.0f};
 constexpr std::array<float, 4> s_SightBlockedColor = {1.0f, 0.25f, 0.2f, 1.0f};
 constexpr std::array<float, 4> s_LastSeenColor = {0.1f, 0.85f, 1.0f, 1.0f};
+// Where a SteeringAgent is going, how it is moving, and where it looked for a way.
+constexpr std::array<float, 4> s_SteeringGoalColor = {1.0f, 0.3f, 0.9f, 1.0f};
+constexpr std::array<float, 4> s_SteeringVelocityColor = {0.35f, 0.5f, 1.0f, 1.0f};
+constexpr std::array<float, 4> s_SteeringClearColor = {0.2f, 0.9f, 0.3f, 1.0f};
+constexpr std::array<float, 4> s_SteeringBlockedColor = {1.0f, 0.25f, 0.2f, 1.0f};
 
 
 // Adds a cross of three lines, along the world axes, centred on the point.
@@ -192,6 +198,34 @@ AddSightLines(const World& world, std::vector<DebugLine>& lines) {
    });
 }
 
+
+// Adds lines showing the sphere each SteeringAgent flies as and, while the scene plays, its goal,
+// its velocity (as far as it goes in a second) and, if something is in its way, where it looks for a
+// way round, planned again from where it has ended up this frame.
+void
+AddSteeringLines(const World& world, std::vector<DebugLine>& lines) {
+   const Scene& scene = world.GetScene();
+   scene.Each<const SteeringAgent>([&](const Entity entity, const SteeringAgent& agent) {
+      const rtm::vector4f position = scene.ComputeWorldTransform(entity).Translation;
+      AddWireSphere(lines, position, agent.Radius, s_SteeringVelocityColor);
+      if (!world.IsSimulating()) {
+         return;
+      }
+      lines.push_back({.from = position, .to = rtm::vector_add(position, agent.Velocity), .color = s_SteeringVelocityColor});
+      if (!agent.HasGoal) {
+         return;
+      }
+      AddCross(lines, agent.Goal, 0.25f, s_SteeringGoalColor);
+      lines.push_back({.from = position, .to = agent.Goal, .color = s_SteeringGoalColor});
+      const SteeringPlan plan = PlanSteering(world.GetPhysics(), entity, position, agent, PhysicsWorld::FixedDeltaTime);
+      if (plan.lookCount > 1) {
+         for (const SteeringLook& look : plan.GetLooks()) {
+            lines.push_back({.from = look.from, .to = look.to, .color = look.isClear ? s_SteeringClearColor : s_SteeringBlockedColor});
+         }
+      }
+   });
+}
+
 }
 
 
@@ -208,6 +242,7 @@ AddViewportDebugLines(const ViewportPanel& viewport, World& world, const ScriptS
    }
    if (viewport.IsAiViewEnabled()) {
       AddSightLines(world, lines);
+      AddSteeringLines(world, lines);
    }
    if (viewport.IsScriptViewEnabled() && scripts != nullptr) {
       const std::span<const DebugLine> scriptLines = scripts->GetDebugLines();

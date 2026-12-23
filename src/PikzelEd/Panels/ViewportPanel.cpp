@@ -949,7 +949,7 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##Physics", DuotoneIcons::CubeTransparent, m_IsPhysicsViewEnabled, "Physics: draw every collider: static grey, kinematic blue, dynamic orange, and characters' capsules green. While playing, each character's ground spring: its ray (green if grounded, red if too steep, grey if not grounded) and a yellow cross where the ground would be at the spring's rest length.");
       ImGui::SameLine(0.0f, buttonSpacing);
-      toggleButton("##Ai", DuotoneIcons::Brain, m_IsAiViewEnabled, "AI: draw how far and how wide each Sight sees. While playing, a line to each point it looks for on its target (green if seen, red to whatever is in the way), and a cyan cross where it last saw it.");
+      toggleButton("##Ai", DuotoneIcons::Brain, m_IsAiViewEnabled, "AI: draw how far and how wide each Sight sees. While playing, a line to each point it looks for on its target (green if seen, red to whatever is in the way), and a cyan cross where it last saw it. Each Steering Agent's goal (magenta) and velocity (blue), and where it looked for a way round something (green if clear, red if not).");
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##Scripts", DuotoneIcons::Code, m_IsScriptViewEnabled, "Scripts: draw the lines scripts draw with DebugDraw while the game plays.");
 

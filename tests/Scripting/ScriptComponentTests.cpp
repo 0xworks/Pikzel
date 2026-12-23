@@ -1,3 +1,4 @@
+#include "Pikzel/AI/SteeringAgent.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobPool.h"
@@ -354,6 +355,22 @@ TEST_CASE("Scripts add and remove components", "[Scripting]") {
    REQUIRE(scene.Has<Light>(entity));
    CHECK(scene.Get<Light>(entity).Intensity == 12.0f);
    CHECK_FALSE(scene.Has<Collider>(entity));
+}
+
+
+TEST_CASE("Scripts give a steering agent its goal", "[Scripting]") {
+   ScriptFixture fixture;
+   const Entity entity = fixture.AddScripted("Drone", "Tests.SteeringScript");
+   fixture.GetScene().Add<SteeringAgent>(entity);
+
+   fixture.Frame();
+   const SteeringAgent& agent = fixture.GetScene().Get<SteeringAgent>(entity);
+   CHECK(agent.HasGoal);
+   CHECK(rtm::vector_all_near_equal3(agent.Goal, rtm::vector_set(1.0f, 2.0f, 3.0f), 1e-6f));
+   CHECK(rtm::vector_all_near_equal3(agent.GoalVelocity, rtm::vector_set(4.0f, 0.0f, 0.0f), 1e-6f));
+
+   fixture.Frame();
+   CHECK_FALSE(agent.HasGoal);
 }
 
 

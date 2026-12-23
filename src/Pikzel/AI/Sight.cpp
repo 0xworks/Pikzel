@@ -15,9 +15,6 @@ namespace Pikzel {
 
 namespace {
 
-constexpr uint32_t s_BlockingLayers = LayerMask(CollisionLayer::Default) | LayerMask(CollisionLayer::Static);
-
-
 Entity
 FindTarget(const Scene& scene, const Sight& sight) {
    return sight.Target.Value == 0 ? Entity{} : scene.FindEntity(sight.Target);
@@ -54,7 +51,7 @@ LookAt(const PhysicsWorld& physics, const Entity entity, const Transform& eye, c
    }
 
    // A target on a blocking layer, such as a crate, is hit by the ray on its near side.
-   const std::optional<PhysicsHit> hit = physics.CastRay(eye.Translation, direction, distance, entity, s_BlockingLayers);
+   const std::optional<PhysicsHit> hit = physics.CastRay(eye.Translation, direction, distance, entity, SceneryLayers);
    if (hit && hit->entity != target) {
       line.to = hit->point;
       line.result = SightResult::Blocked;
@@ -62,15 +59,6 @@ LookAt(const PhysicsWorld& physics, const Entity entity, const Transform& eye, c
    }
    line.result = SightResult::Visible;
    return line;
-}
-
-
-rtm::vector4f
-GetVelocity(const Scene& scene, const PhysicsWorld& physics, const Entity entity) {
-   if (const CharacterController* controller = scene.TryGet<CharacterController>(entity)) {
-      return rtm::vector_set(controller->GroundVelocity.x, controller->GroundVelocity.y, controller->GroundVelocity.z);
-   }
-   return physics.GetLinearVelocity(entity);
 }
 
 }
@@ -105,7 +93,9 @@ LookForTarget(const Scene& scene, const PhysicsWorld& physics, const Entity enti
 
 void
 SightSystem::Update(GameplayContext& context) {
-   if (!m_HasPhysicsRun) {
+   // On the first frame of play, physics has not run yet, so there are no colliders to block the
+   // view. Everything would be seen through walls for a frame: enough to set off an alarm.
+   if (!context.physics.IsRunning()) {
       return;
    }
    const Scene& scene = context.scene;
@@ -117,24 +107,12 @@ SightSystem::Update(GameplayContext& context) {
       if (sight.IsTargetVisible) {
          const Entity target = FindTarget(scene, sight);
          sight.LastSeenPosition = scene.ComputeWorldTransform(target).Translation;
-         sight.LastSeenVelocity = GetVelocity(scene, context.physics, target);
+         sight.LastSeenVelocity = context.physics.GetLinearVelocity(target);
          sight.TimeSinceSeen = 0.0f;
       } else if (sight.TimeSinceSeen >= 0.0f) {
          sight.TimeSinceSeen += context.deltaTime;
       }
    });
-}
-
-
-void
-SightSystem::LateUpdate(GameplayContext&) {
-   m_HasPhysicsRun = true;
-}
-
-
-void
-SightSystem::Reset() {
-   m_HasPhysicsRun = false;
 }
 
 }

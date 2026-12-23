@@ -365,6 +365,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [ ] Utility AI
 - [ ] Navigation meshes and pathfinding
 - [x] Sight (see [AI.md](AI.md))
+- [x] Steering: flying to a goal, round what is in the way
 - [ ] Hearing
 - [ ] Goal-oriented action planning
 

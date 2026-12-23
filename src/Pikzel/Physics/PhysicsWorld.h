@@ -309,6 +309,11 @@ public:
    // paused, does everything but move and advance.
    void Update(Scene& scene, float deltaTime);
 
+   // Whether there is a simulation: from the first Update until Clear. Without one there are no
+   // bodies, so queries hit nothing, and gameplay that asks what is in the way would be told that
+   // nothing is.
+   bool IsRunning() const;
+
    // Throws the simulation away: every body and ragdoll, the time accumulated towards the next step, and the
    // last frame's events. The next Update builds it again from the scene. The collision layers
    // are settings, and are kept.
@@ -403,7 +408,9 @@ public:
    float GetMass(Entity entity) const;
 
    // A body's velocity, in metres per second, in world space. Zero for a static body, or an
-   // entity without one.
+   // entity without one. A character's is how fast it really moved, whichever way it is moved, and
+   // while it is suspended: unlike CharacterController::GroundVelocity, it includes the movement of
+   // the ground under it.
    rtm::vector4f GetLinearVelocity(Entity entity) const;
 
    // Sets a dynamic body's velocity, as for a body thrown or launched. Does nothing to other

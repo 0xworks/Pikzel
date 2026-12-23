@@ -13,6 +13,7 @@
 #include <rtm/vector4f.h>
 
 #include <numbers>
+#include <utility>
 
 namespace pk = Pikzel;
 
@@ -220,6 +221,22 @@ TEST_CASE("Sight reports how the target was moving", "[ai][sight]") {
       fixture.Run(1);
       fixture.world.GetPhysics().SetLinearVelocity(ball, rtm::vector_set(3.0f, 0.0f, 0.0f));
       fixture.Run(5);
+   }
+
+   SECTION("A character walking on a moving platform") {
+      const pk::Entity target = fixture.AddTarget(0.0f, -10.0f);
+      const pk::Entity platform = fixture.AddBox("Platform", rtm::vector_set(0.0f, -0.05f, -10.0f), rtm::vector_set(3.0f, 0.1f, 3.0f));
+      fixture.scene.Add<pk::RigidBody>(platform, pk::RigidBody{.Type = pk::BodyType::Kinematic});
+      // Its velocity in the world counts, not the 2 m/s it walks forwards over the platform.
+      fixture.Run(30);
+      for (int frame = 0; frame < 30; ++frame) {
+         for (const auto [entity, speed] : {std::pair{target, 3.0f}, std::pair{platform, 1.0f}}) {
+            pk::Transform& transform = fixture.scene.Get<pk::Transform>(entity);
+            transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_set(speed * FrameTime, 0.0f, 0.0f));
+         }
+         fixture.Run(1);
+      }
+      CHECK_THAT(fixture.scene.Get<pk::CharacterController>(target).GroundVelocity.x, WithinAbs(2.0f, 0.1f));
    }
 
    REQUIRE(fixture.GetSight().IsTargetVisible);

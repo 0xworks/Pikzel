@@ -13,6 +13,7 @@ target_sources(
       LogListener.cpp
       TemporaryDirectory.h
       AI/SightTests.cpp
+      AI/SteeringTests.cpp
       Animation/AnimationGraphTests.cpp
       Animation/BlendTests.cpp
       Animation/BlendSpaceTests.cpp

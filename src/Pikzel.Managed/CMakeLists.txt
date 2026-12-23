@@ -48,6 +48,7 @@ pikzel_add_dotnet_project(
       "${CMAKE_CURRENT_SOURCE_DIR}/Texture.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Time.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Ui.cs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/AI/SteeringAgent.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Components/AnimationEvent.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Components/Animator.cs"
       "${CMAKE_CURRENT_SOURCE_DIR}/Components/AssetId.cs"
