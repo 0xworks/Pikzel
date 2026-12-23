@@ -736,6 +736,7 @@ DescribeScriptFieldDefault(const ScriptFieldValue& value) {
       case ScriptFieldType::Texture:
       case ScriptFieldType::Scene:
       case ScriptFieldType::AudioClip:
+      case ScriptFieldType::Material:
          return "none";
       default:
          // The defaults of entities and views of them are always none: a class cannot know the
@@ -1171,6 +1172,7 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
       case ScriptFieldType::Texture:
       case ScriptFieldType::Scene:
       case ScriptFieldType::AudioClip:
+      case ScriptFieldType::Material:
          return AssetComboValue(std::get<Guid>(value), GetAssetTypeName(GetScriptAssetFieldType(field.type)), context.assetDatabase);
       default: {
          // An Entity, or a view of one, chosen from the scene's entities.
@@ -1484,23 +1486,6 @@ DescribeMeshAsset(const AssetDatabase& assets, const AssetId id) {
       return std::string(*primitive);
    }
    return std::format("Missing {}", id);
-}
-
-
-// Sets the instance's override for a submesh, or clears it for a null material, keeping the list
-// no longer than its last override (see MeshInstance).
-void
-SetMaterialOverride(MeshInstance& instance, const std::size_t submesh, const AssetId material) {
-   if (submesh >= instance.Materials.size()) {
-      if (material.IsNull()) {
-         return;
-      }
-      instance.Materials.resize(submesh + 1);
-   }
-   instance.Materials[submesh].Material = material;
-   while (!instance.Materials.empty() && instance.Materials.back().Material.IsNull()) {
-      instance.Materials.pop_back();
-   }
 }
 
 }

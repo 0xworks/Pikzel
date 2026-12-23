@@ -86,8 +86,8 @@ VisitScriptEntityReferences(Script& script, const EntityReferenceVisitor& visit)
 }
 
 
-// The assets a Script's asset fields name (prefabs, fonts, textures, scenes, audio clips), for the scene's
-// dependencies (see AssetReferences.h), so that tools can tell what a scene's scripts use.
+// The assets a Script's asset fields name (prefabs, fonts, textures, scenes, audio clips, materials),
+// for the scene's dependencies (see AssetReferences.h), so that tools can tell what a scene's scripts use.
 void
 VisitScriptAssetReferences(const Script& script, const AssetReferenceVisitor& visit) {
    const std::optional<std::vector<ScriptFieldEntry>> entries = ReadScriptFields(script.Fields);
@@ -108,6 +108,31 @@ VisitScriptAssetReferences(const Script& script, const AssetReferenceVisitor& vi
    }
 }
 
+
+// Adds the materials that a Script's fields name to materials.
+void
+AddScriptMaterials(const Script& script, std::vector<AssetId>& materials) {
+   const std::optional<std::vector<ScriptFieldEntry>> entries = ReadScriptFields(script.Fields);
+   if (!entries) {
+      return;
+   }
+   const auto add = [&](const ScriptValue& value) {
+      if (const AssetId id = std::get<Guid>(value); !id.IsNull()) {
+         materials.push_back(id);
+      }
+   };
+   for (const ScriptFieldEntry& entry : *entries) {
+      if (!entry.value || entry.value->type != ScriptFieldType::Material) {
+         continue;
+      }
+      if (entry.value->isList) {
+         std::ranges::for_each(entry.value->items, add);
+      } else {
+         add(entry.value->value);
+      }
+   }
+}
+
 }
 
 
@@ -118,6 +143,16 @@ RegisterScriptComponents(ComponentRegistry& registry) {
       .JsonObjectField<&Script::Fields>("fields")
       .EntityReferences<&VisitScriptEntityReferences>()
       .AssetReferences<&VisitScriptAssetReferences>();
+}
+
+
+std::vector<AssetId>
+ListScriptMaterials(const Scene& scene) {
+   std::vector<AssetId> materials;
+   scene.Each<const Script>([&](Entity, const Script& script) {
+      AddScriptMaterials(script, materials);
+   });
+   return materials;
 }
 
 
@@ -159,6 +194,7 @@ ScriptSystem::Update(GameplayContext& context) {
    m_Destroyed.clear();
    m_Created.clear();
    m_CreatedFields.clear();
+   m_CreatedMaterials.clear();
    m_Updated.clear();
    // Lines last until scripts next run, so they stay on screen while the game is paused.
    m_DebugLines.lines.clear();
@@ -189,6 +225,7 @@ ScriptSystem::Update(GameplayContext& context) {
          const std::string& className = instance->second;
          m_Created.push_back({.entity = handle, .className = className.data(), .classNameLength = ToCount(className.size())});
          m_CreatedFields.push_back(script.Fields);
+         AddScriptMaterials(script, m_CreatedMaterials);
       }
       m_Updated.push_back(handle);
    });
@@ -338,6 +375,7 @@ ScriptSystem::Reset() {
    m_DebugLines = {};
    m_Prefabs.Clear();
    m_ElapsedTime = 0.0f;
+   m_CreatedMaterials.clear();
    // Session 0 is never used, so that no live entity's script handle is ever 0, the null handle.
    m_Session = m_Session == std::numeric_limits<uint32_t>::max() ? 1 : m_Session + 1;
 }
@@ -346,6 +384,12 @@ ScriptSystem::Reset() {
 std::span<const DebugLine>
 ScriptSystem::GetDebugLines() const {
    return m_DebugLines.lines;
+}
+
+
+std::span<const AssetId>
+ScriptSystem::GetCreatedMaterials() const {
+   return m_CreatedMaterials;
 }
 
 

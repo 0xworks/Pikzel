@@ -56,6 +56,7 @@
 #include "Pikzel/Scene/Components/Camera.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/World.h"
+#include "Pikzel/Scripting/ScriptSystem.h"
 #include "Pikzel/UI/UiContext.h"
 #include "Pikzel/UI/UiDrawList.h"
 #include "PikzelPlayer/FrameRateCounter.h"
@@ -208,6 +209,7 @@ Run(const std::filesystem::path& gameDirectory) {
       loadingStart = std::chrono::steady_clock::now();
       session.LoadScene(scene);
       sceneRenderer.RequestAssets(world.GetScene());
+      sceneRenderer.RequestMaterials(pk::ListScriptMaterials(world.GetScene()));
       std::optional<float> fadeOutStart;
       while (!window.ShouldClose()) {
          pk::Window::PollEvents();
@@ -290,6 +292,7 @@ Run(const std::filesystem::path& gameDirectory) {
       pk::InputFrame input = window.ConsumeInputFrame();
       frameRateCounter.Update(input, deltaTime);
       world.Update(std::move(input), deltaTime);
+      sceneRenderer.RequestMaterials(session.GetScriptSystem().GetCreatedMaterials());
       // The game ended itself (Application.Quit). The frame it asked from is not drawn: the window
       // is about to close.
       if (world.IsQuitRequested()) {

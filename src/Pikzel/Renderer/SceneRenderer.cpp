@@ -1602,6 +1602,14 @@ SceneRenderer::RequestAssets(const Scene& scene) {
 }
 
 
+void
+SceneRenderer::RequestMaterials(const std::span<const AssetId> materials) {
+   for (const AssetId id : materials) {
+      RequestMaterial(id);
+   }
+}
+
+
 bool
 SceneRenderer::ContinueLoadingAssets(const std::chrono::steady_clock::duration timeBudget) {
    const bool isUploadWaiting = UploadLoadedAssets(timeBudget);

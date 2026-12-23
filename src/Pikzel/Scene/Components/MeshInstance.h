@@ -47,4 +47,20 @@ FindMaterialOverride(const MeshInstance& instance, const std::size_t submesh) {
    return std::nullopt;
 }
 
+
+// Draws submesh with material on this instance, or, if material is null, with the mesh's own again.
+inline void
+SetMaterialOverride(MeshInstance& instance, const std::size_t submesh, const AssetId material) {
+   if (submesh >= instance.Materials.size()) {
+      if (material.IsNull()) {
+         return;
+      }
+      instance.Materials.resize(submesh + 1);
+   }
+   instance.Materials[submesh].Material = material;
+   while (!instance.Materials.empty() && instance.Materials.back().Material.IsNull()) {
+      instance.Materials.pop_back();
+   }
+}
+
 }

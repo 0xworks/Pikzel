@@ -6,6 +6,7 @@
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/FootPlacement.h"
 #include "Pikzel/Scene/Components/Identity.h"
+#include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <rtm/quatf.h>
@@ -36,10 +37,15 @@ namespace Pikzel {
 namespace {
 
 // Kinds of component reported missing (see ReportMissingComponent): a table component by its
-// index past this, and the Animator, for its own functions.
+// index past this, and those with functions of their own.
 constexpr int32_t TableComponentKind = 1000;
 constexpr int32_t AnimatorComponentKind = 101;
 constexpr int32_t FootPlacementComponentKind = 105;
+constexpr int32_t MeshInstanceComponentKind = 106;
+
+// More submeshes than any mesh has: a script's submesh index past it is a mistake, which would
+// otherwise make a list of that length.
+constexpr int32_t MaxSubmeshCount = 1024;
 
 
 // What a field function is about to do with a field.
@@ -651,6 +657,57 @@ SetFootPlacementTarget(ScriptContext* context, const uint64_t handle, const int3
    });
 }
 
+
+// The live entity's MeshInstance, or null, having reported why not, or that submesh is no index of
+// a submesh.
+MeshInstance*
+ResolveMeshInstance(ScriptContext* context, const uint64_t handle, const int32_t submesh) {
+   if (!IsScriptContextValid(context)) {
+      return nullptr;
+   }
+   const Entity entity = ResolveScriptEntity(*context, handle);
+   if (entity.IsNull()) {
+      return nullptr;
+   }
+   MeshInstance* instance = context->scene.TryGet<MeshInstance>(entity);
+   if (instance == nullptr) {
+      ReportMissingComponent(*context, handle, MeshInstanceComponentKind, "MeshInstance");
+      return nullptr;
+   }
+   if (submesh < 0 || submesh >= MaxSubmeshCount) {
+      PKZL_LOG_ERROR("A script used material {} of a MeshInstance: they are numbered from 0, one for each part of the mesh. It was ignored.", submesh);
+      return nullptr;
+   }
+   return instance;
+}
+
+
+int32_t
+GetMeshMaterial(ScriptContext* context, const uint64_t handle, const int32_t submesh, ScriptGuid* material) {
+   return CallSafely("GetMeshMaterial", 0, [&] {
+      const MeshInstance* instance = ResolveMeshInstance(context, handle, submesh);
+      if (instance == nullptr || material == nullptr) {
+         return 0;
+      }
+      const AssetId id = FindMaterialOverride(*instance, static_cast<size_t>(submesh)).value_or(AssetId{});
+      *material = {.high = id.High, .low = id.Low};
+      return 1;
+   });
+}
+
+
+int32_t
+SetMeshMaterial(ScriptContext* context, const uint64_t handle, const int32_t submesh, const ScriptGuid* material) {
+   return CallSafely("SetMeshMaterial", 0, [&] {
+      MeshInstance* instance = ResolveMeshInstance(context, handle, submesh);
+      if (instance == nullptr || material == nullptr) {
+         return 0;
+      }
+      SetMaterialOverride(*instance, static_cast<size_t>(submesh), AssetId{.High = material->high, .Low = material->low});
+      return 1;
+   });
+}
+
 }
 
 
@@ -688,6 +745,9 @@ SetScriptComponentApiFunctions(NativeApi& api) {
    api.setAnimatorWarpTarget = &SetAnimatorWarpTarget;
    api.setAnimatorTargetTransform = &SetAnimatorTargetTransform;
    api.setFootPlacementTarget = &SetFootPlacementTarget;
+
+   api.getMeshMaterial = &GetMeshMaterial;
+   api.setMeshMaterial = &SetMeshMaterial;
 }
 
 }

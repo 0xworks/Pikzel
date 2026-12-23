@@ -217,6 +217,11 @@ public:
    void RequestAssets(const Scene& scene);
    bool ContinueLoadingAssets(std::chrono::steady_clock::duration timeBudget);
 
+   // Starts loading materials that nothing in the scene is drawn with yet, but may be: a mesh given
+   // a material that is not on the GPU is not drawn until it is. They count among what LoadAssets
+   // and ContinueLoadingAssets load; otherwise, they stream in as Render is called.
+   void RequestMaterials(std::span<const AssetId> materials);
+
    // Forgets the GPU copies of the given assets, so that they are loaded again when next
    // drawn: for after they have been recompiled. Materials using a forgotten texture are
    // forgotten too. Waits for the GPU to finish any frames in flight, which may be using

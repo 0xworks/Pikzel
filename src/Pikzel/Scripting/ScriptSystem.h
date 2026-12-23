@@ -65,6 +65,10 @@ struct Script {
 // Registers Script with the registry.
 void RegisterScriptComponents(ComponentRegistry& registry);
 
+// The materials that the fields of the scene's scripts name, for whoever shows the scene to load
+// before it starts (see "Materials" below).
+std::vector<AssetId> ListScriptMaterials(const Scene& scene);
+
 // What the script system did in the last frame, and in all, for tests and tools.
 struct ScriptStatistics {
    // Calls into managed code, since the system was made: at most two a frame, one to run the
@@ -158,6 +162,16 @@ struct ScriptStatistics {
 // The system only collects them; drawing them is up to whoever shows the scene (see
 // GetDebugLines).
 //
+// Materials
+// ---------
+// A script changes what a mesh is drawn with by swapping one material for another
+// (MeshInstance.SetMaterial). The renderer does not draw a mesh until all its materials are on the
+// GPU, so swapping in one that has never been drawn would make the mesh vanish for a few frames.
+// The materials a script may swap in are known beforehand, from its fields, so whoever shows the
+// scene has the renderer load them early (SceneRenderer::RequestMaterials): those of a scene's
+// scripts with the scene (ListScriptMaterials), and those of scripts spawned later in the frame
+// each starts (GetCreatedMaterials). The system only says which they are, and knows no renderer.
+//
 // Hot reload
 // ----------
 // ReloadScripts loads a rebuilt game assembly in place of the running one, between frames. The
@@ -196,6 +210,10 @@ public:
    // The lines scripts drew in the last frame they ran (see "Debug lines" above), for a viewport
    // to pass to the renderer (SceneView::debugLines). Valid until the next Update or Reset.
    std::span<const DebugLine> GetDebugLines() const;
+
+   // The materials that the fields of the scripts started in the last frame they ran name (see
+   // "Materials" above). Valid until the next Update or Reset.
+   std::span<const AssetId> GetCreatedMaterials() const;
 
    // Loads the game assembly at path in place of the running one, recreating every script
    // instance from it (see "Hot reload" above). Call it between frames, outside World::Update.
@@ -271,6 +289,7 @@ private:
    std::vector<ScriptCreate> m_Created;
    // The Fields of the entities in m_Created, copied, for the call to point at.
    std::vector<std::string> m_CreatedFields;
+   std::vector<AssetId> m_CreatedMaterials;
    std::vector<uint64_t> m_Updated;
    std::vector<ScriptAnimationEvent> m_AnimationEvents;
    std::vector<ScriptPhysicsEvent> m_PhysicsEvents;

@@ -125,6 +125,26 @@ public class ReadOnlyFieldsScript : Script {
 }
 
 
+// Swaps the materials its entity's mesh is drawn with: gives part 1 one of its fields', then, the next
+// update, gives it back to the mesh, and tries a part no mesh has.
+public class MaterialScript : Script {
+   public Material Alarm;
+   public Material[] Others = [];
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      MeshInstance mesh = Entity.Get<MeshInstance>();
+      if (++_frame == 1) {
+         mesh.SetMaterial(1, Alarm);
+         mesh.SetMaterial(-1, Alarm);
+         Log.Info($"Material own={mesh.GetMaterial(0).IsNull} given={mesh.GetMaterial(1) == Alarm} others={Others.Length}");
+      } else {
+         mesh.SetMaterial(1, Material.Null);
+      }
+   }
+}
+
+
 // Drives the Animator's graph inputs, as the C++ PlayerCharacter does: a Float, a Bool, a Vector3
 // and a Quaternion input, a trigger, and a target, then reads them back.
 public class AnimatorInputScript : Script {

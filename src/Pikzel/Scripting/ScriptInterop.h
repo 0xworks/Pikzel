@@ -508,6 +508,13 @@ struct NativeApi {
    // rotation.
    int32_t (*setFootPlacementTarget)(ScriptContext* context, uint64_t entity, int32_t leg, const ScriptVector3* position, const ScriptQuaternion* rotation, float weight);
 
+   // The material a MeshInstance draws one of its mesh's submeshes with in place of the mesh's own
+   // (Pikzel.MeshInstance, see Scene/Components/MeshInstance.h): null for the mesh's own. An entity
+   // without a MeshInstance is reported (once) and refused, as is a submesh that is negative or past
+   // any a mesh could have. The mesh may not be loaded, so one past its last is not noticed.
+   int32_t (*getMeshMaterial)(ScriptContext* context, uint64_t entity, int32_t submesh, ScriptGuid* material);
+   int32_t (*setMeshMaterial)(ScriptContext* context, uint64_t entity, int32_t submesh, const ScriptGuid* material);
+
    // The UI (Pikzel.Ui and Pikzel.UiCanvas, see UI/UiContext.h), drawn this frame on a canvas:
    // 0 for the screen, the only canvas so far. Text (UTF-8), rectangles, images and buttons are
    // each placed by an anchor (a UiAnchor) and an offset, in the UI's units, or by the layout

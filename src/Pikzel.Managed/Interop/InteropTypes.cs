@@ -303,6 +303,9 @@ internal unsafe struct NativeApi {
 
    public delegate* unmanaged<void*, ulong, int, Vector3*, Quaternion*, float, int> SetFootPlacementTarget;
 
+   public delegate* unmanaged<void*, ulong, int, AssetId*, int> GetMeshMaterial;
+   public delegate* unmanaged<void*, ulong, int, AssetId*, int> SetMeshMaterial;
+
    public delegate* unmanaged<void*, ulong, byte*, int, UiTextData*, int> DrawUiText;
    public delegate* unmanaged<void*, ulong, byte*, int, UiTextData*, Vector2*, int> MeasureUiText;
    public delegate* unmanaged<void*, ulong, int, Vector2*, Vector2*, Color*, int> DrawUiRect;

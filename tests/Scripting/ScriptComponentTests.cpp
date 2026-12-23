@@ -9,11 +9,13 @@
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Light.h"
+#include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/SceneComponents.h"
 #include "Pikzel/Scene/World.h"
 #include "Pikzel/Scripting/ScriptApi.h"
 #include "Pikzel/Scripting/ScriptComponents.h"
+#include "Pikzel/Scripting/ScriptFields.h"
 #include "Pikzel/Scripting/ScriptHost.h"
 #include "Pikzel/Scripting/ScriptInterop.h"
 #include "Pikzel/Scripting/ScriptSystem.h"
@@ -36,6 +38,7 @@
 #include <limits>
 #include <memory>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -83,10 +86,13 @@ struct ScriptFixture {
    AssetManager assets{{.directory = directory.GetPath()}, backgroundJobs};
    JobPool jobs;
    World world{assets, jobs, {}};
+   ScriptSystem* scripts = nullptr;
 
    ScriptFixture() {
       REQUIRE(host.LoadGameAssembly(GetTestScriptsPath()));
-      world.AddGameplaySystem(std::make_unique<ScriptSystem>(host, GetScriptTestComponents(), assets));
+      auto system = std::make_unique<ScriptSystem>(host, GetScriptTestComponents(), assets);
+      scripts = system.get();
+      world.AddGameplaySystem(std::move(system));
    }
 
    Scene& GetScene() {
@@ -455,6 +461,36 @@ TEST_CASE("A component the program does not register is never found", "[Scriptin
    float value = 0.0f;
    CHECK(fixture.api.getFloatField(&fixture.context, fixture.Handle(entity), player, field, &value) == 0);
    CHECK(capture.Contains("which this program does not register"));
+}
+
+
+TEST_CASE("Scripts swap a mesh's materials", "[Scripting]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   Scene& scene = fixture.GetScene();
+   constexpr AssetId alarm{.High = 0xa1a, .Low = 1};
+   constexpr AssetId other{.High = 0xa1a, .Low = 2};
+   const Entity entity = fixture.AddScripted("Lamp", "Tests.MaterialScript");
+   scene.Add<MeshInstance>(entity);
+   Script& script = scene.Get<Script>(entity);
+   script.Fields = SetScriptField(script.Fields, "Alarm", {.type = ScriptFieldType::Material, .value = alarm});
+   script.Fields = SetScriptField(script.Fields, "Others", {.type = ScriptFieldType::Material, .isList = true, .items = {ScriptValue(other), ScriptValue(Guid{})}});
+
+   // What the renderer is asked to load: every material the fields name, and no null.
+   CHECK_THAT(ListScriptMaterials(scene), Equals(std::vector<AssetId>{alarm, other}));
+
+   fixture.Frame();
+   CHECK_THAT(capture.GetMessages("Material own"), Equals(std::vector<std::string>{"Material own=True given=True others=2"}));
+   CHECK(capture.Contains("A script used material -1 of a MeshInstance"));
+   // Part 0 keeps the mesh's own.
+   CHECK(scene.Get<MeshInstance>(entity).Materials == std::vector<MaterialOverride>{{}, {.Material = alarm}});
+   const std::span<const AssetId> created = fixture.scripts->GetCreatedMaterials();
+   CHECK_THAT(std::vector<AssetId>(created.begin(), created.end()), Equals(std::vector<AssetId>{alarm, other}));
+
+   // Given back, it leaves no overrides behind, and no script started this frame.
+   fixture.Frame();
+   CHECK(scene.Get<MeshInstance>(entity).Materials.empty());
+   CHECK(fixture.scripts->GetCreatedMaterials().empty());
 }
 
 

@@ -1771,6 +1771,9 @@ Editor::Play() {
    }
    m_EditSnapshot = CaptureScene(m_SceneDocument.world.GetScene(), m_Components);
    m_EditHistory = std::exchange(m_SceneDocument.history, UndoHistory());
+   // The materials scripts may swap in are on the GPU before any script runs, as in the player.
+   m_SceneRenderer.RequestMaterials(ListScriptMaterials(m_SceneDocument.world.GetScene()));
+   m_SceneRenderer.LoadAssets(m_SceneDocument.world.GetScene());
    m_SceneDocument.world.SetSimulating(true);
    m_SceneDocument.context.isPlaying = true;
    // Every play starts out showing what the game shows.
@@ -1857,6 +1860,7 @@ Editor::LoadRequestedPlayScene() {
          scene.UpdateWorldTransforms();
       }
       world.SetScene(std::move(scene));
+      m_SceneRenderer.RequestMaterials(ListScriptMaterials(world.GetScene()));
       m_SceneRenderer.LoadAssets(world.GetScene());
       // Edits made while playing the old scene name its entities, not this one's.
       m_SceneDocument.history = UndoHistory();
@@ -1909,6 +1913,9 @@ Editor::UpdateScene(InputFrame gameInput, const float deltaTime) {
    viewport.hasPointer = m_SceneDocument.context.isInputCaptured && ui.IsCursorVisible();
    ui.SetViewport(viewport);
    m_SceneDocument.world.Update(std::move(gameInput), deltaTime);
+   if (m_ScriptSystem != nullptr) {
+      m_SceneRenderer.RequestMaterials(m_ScriptSystem->GetCreatedMaterials());
+   }
    UpdateGameCursor();
    // The clip viewer's preview has a clock of its own, which pausing the scene leaves running.
    m_ClipViewer->Update(std::min(deltaTime, World::MaxDeltaTime));
