@@ -27,7 +27,8 @@ struct EntityChange {
 // menu ("Move Lamp").
 struct SceneEdit {
    std::string description;
-   // Parents before their children (see CaptureSubtree).
+   // Parents before their children (see CaptureSubtree), unless some swapped places, when no order
+   // has them first both before and after.
    std::vector<EntityChange> changes;
 };
 

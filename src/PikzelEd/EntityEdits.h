@@ -58,7 +58,8 @@ void RevertPrefabChanges(EditorContext& context, Entity instanceRoot);
 // created, destroyed or moved any of them, such as updating a prefab instance: an entity in only
 // before was destroyed, one in only after created. The changes are put in an order that restores
 // parents before their children both ways (undoing and redoing), whichever hierarchy each side
-// had. Entities captured more than once on a side (an instance inside another, captured with
+// had, if there is one: none is when a parent and child swapped places, which UndoHistory allows
+// for. Entities captured more than once on a side (an instance inside another, captured with
 // both) count once.
 void RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<EntitySnapshot> before, std::vector<EntitySnapshot> after);
 

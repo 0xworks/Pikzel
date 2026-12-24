@@ -111,10 +111,11 @@ AutosaveCopy::Write(const AssetId sourceId, std::string text) {
    if (m_SourceId == sourceId && text == m_Text) {
       return;
    }
+   m_Autosave.Write(sourceId, m_Extension, text);
+   // Only once the new file is written, so that failing to write it does not lose the old one.
    if (m_SourceId && *m_SourceId != sourceId) {
       Remove();
    }
-   m_Autosave.Write(sourceId, m_Extension, text);
    m_SourceId = sourceId;
    m_Text = std::move(text);
 }

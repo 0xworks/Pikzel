@@ -74,7 +74,8 @@ public:
 
    // Writes text as the recovery file for the source with id sourceId, unless it already holds
    // it. If a recovery file for another id was written before (the document has been saved as
-   // another file since), that one is removed. Throws std::runtime_error if it cannot be written.
+   // another file since), that one is then removed. Throws std::runtime_error, leaving any earlier
+   // file, if it cannot be written.
    void Write(AssetId sourceId, std::string text);
 
    // Removes the recovery file this wrote or recovered from, if any: once the document is saved,

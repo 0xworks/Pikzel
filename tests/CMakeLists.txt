@@ -153,6 +153,21 @@ target_sources(
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/TestNodes.h"
 )
 
+# The editor's undo, entity edits and auto-save, which need no window (see PikzelEdCore in
+# src/PikzelEd/CMakeLists.txt). Left out when the editor is not built.
+if(TARGET Pikzel::PikzelEdCore)
+   target_sources(
+      PikzelTests
+      PRIVATE
+         Editor/AutosaveTests.cpp
+         Editor/EditorTestUtils.h
+         Editor/EntityEditsTests.cpp
+         Editor/SnapshotHistoryTests.cpp
+         Editor/UndoHistoryTests.cpp
+   )
+   target_link_libraries(PikzelTests PRIVATE Pikzel::PikzelEdCore)
+endif()
+
 # Shared test helpers, such as TemporaryDirectory.h, are included by name from here, and the
 # math nodes from the example's directory.
 target_include_directories(PikzelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/examples/NodeGraph")

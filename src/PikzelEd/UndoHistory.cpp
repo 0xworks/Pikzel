@@ -1,8 +1,9 @@
 #include "PikzelEd/UndoHistory.h"
 #include "Pikzel/Scene/Scene.h"
-#include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/EditorContext.h"
 
 #include <ranges>
+#include <unordered_set>
 #include <utility>
 
 namespace Pikzel {
@@ -16,19 +17,35 @@ GetId(const EntityChange& change) {
 
 
 // Makes the scene match one side of an edit, in two passes. First every entity that has a
-// state on this side is restored, in order, so parents are recreated before their children
-// (undoing a deletion or redoing an import). Then every entity that has none is destroyed, in
-// reverse, so children go before their parents, unless destroying the parent already took
-// them. Restoring first means a destroyed entity's children that the edit keeps have already
-// been moved elsewhere by then.
+// state on this side is restored, parents before their children, so that each parent has been
+// recreated (undoing a deletion or redoing an import) and moved to its own place first. Then
+// every entity that has none is destroyed, in reverse, so children go before their parents,
+// unless destroying the parent already took them. Restoring first means a destroyed entity's
+// children that the edit keeps have already been moved elsewhere by then.
+//
+// The changes are normally in an order that has parents first on both sides, and one time round
+// the loop restores them all. No order does when a parent and child swapped places, as they can
+// in a step that replaces the whole scene (see EditorDocument::ReplaceContents), so an entity
+// whose parent is still waiting to be restored is left for the next time round. A side is a tree,
+// so every time round restores something.
 Entity
 Apply(Scene& scene, const ComponentRegistry& registry, const SceneEdit& edit, const bool isUndo) {
    const auto getState = [isUndo](const EntityChange& change) -> const std::optional<EntitySnapshot>& {
       return isUndo ? change.before : change.after;
    };
+   std::unordered_set<Id> waiting;
    for (const EntityChange& change : edit.changes) {
-      if (const std::optional<EntitySnapshot>& state = getState(change)) {
-         RestoreEntity(scene, registry, *state);
+      if (getState(change)) {
+         waiting.insert(GetId(change));
+      }
+   }
+   while (!waiting.empty()) {
+      for (const EntityChange& change : edit.changes) {
+         const std::optional<EntitySnapshot>& state = getState(change);
+         if (state && waiting.contains(state->id) && !waiting.contains(state->parent)) {
+            RestoreEntity(scene, registry, *state);
+            waiting.erase(state->id);
+         }
       }
    }
    for (const EntityChange& change : edit.changes | std::views::reverse) {

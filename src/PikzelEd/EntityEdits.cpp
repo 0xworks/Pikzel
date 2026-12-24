@@ -11,7 +11,7 @@
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/Scene.h"
-#include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/EditorContext.h"
 #include "Pikzel/Scene/PrefabLibrary.h"
 #include "PikzelEd/UndoHistory.h"
 
@@ -265,8 +265,10 @@ RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<
             sorted.push_back(id);
          }
       }
-      // Only parents that swapped places on the two sides could stop it, which no single edit
-      // does; the rest go in as they are rather than being lost.
+      // Only parents that swapped places on the two sides stop it, which takes more than one edit
+      // by hand, but can happen when the whole scene is replaced (recovered or reverted). No
+      // order serves both ways then, so the rest go in as they are, and UndoHistory finds the
+      // order for each side when it applies the step.
       if (sorted.size() == placedCount) {
          for (const Id id : order) {
             if (placed.insert(id).second) {
@@ -332,7 +334,7 @@ DeleteEntity(EditorContext& context, const Entity entity) {
       edit.changes.push_back({.before = std::move(snapshot)});
    }
 
-   if (context.selection == entity || scene.IsAncestorOf(entity, context.selection)) {
+   if (!context.selection.IsNull() && (context.selection == entity || scene.IsAncestorOf(entity, context.selection))) {
       context.selection = {};
    }
    scene.DestroyEntity(entity);

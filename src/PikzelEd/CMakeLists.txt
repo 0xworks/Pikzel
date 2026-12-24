@@ -4,6 +4,32 @@
 # not depend on it, or on Dear ImGui. Editor sources live under src/PikzelEd and are included
 # by their path from src, e.g. "PikzelImGui/Theme.h", like the engine's.
 
+# PikzelEdCore: the editing code that needs no window, GPU or ImGui. Code inside an executable
+# cannot be linked by another program, so this is a library, for the unit tests to link as well as
+# the editor: a mistake here can lose a user's work. It links only the engine, which keeps ImGui
+# out of it.
+add_library(PikzelEdCore STATIC)
+add_library(Pikzel::PikzelEdCore ALIAS PikzelEdCore)
+
+target_sources(
+   PikzelEdCore
+   PRIVATE
+      Autosave.h
+      Autosave.cpp
+      EditorContext.h
+      EditorContext.cpp
+      EntityEdits.h
+      EntityEdits.cpp
+      SnapshotHistory.h
+      UndoHistory.h
+      UndoHistory.cpp
+)
+
+target_include_directories(PikzelEdCore PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(PikzelEdCore PUBLIC Pikzel::Pikzel)
+pikzel_set_compile_options(PikzelEdCore)
+set_target_properties(PikzelEdCore PROPERTIES FOLDER "Editor")
+
 add_executable(PikzelEd)
 
 target_sources(
@@ -14,8 +40,6 @@ target_sources(
       AssetPreviewScene.cpp
       AssetThumbnails.h
       AssetThumbnails.cpp
-      Autosave.h
-      Autosave.cpp
       CodeEditor.h
       CodeEditor.cpp
       Editor.h
@@ -24,8 +48,6 @@ target_sources(
       EditorDocument.cpp
       EditorCamera.h
       EditorCamera.cpp
-      EntityEdits.h
-      EntityEdits.cpp
       FileDialogs.h
       FileDialogs.cpp
       PhysicsDebugLines.h
@@ -45,7 +67,6 @@ target_sources(
       ScenePreview.h
       ScenePreview.cpp
       ScriptProject.h
-      SnapshotHistory.h
       ScriptProject.cpp
       SelectionOutline.h
       SelectionOutline.cpp
@@ -55,8 +76,6 @@ target_sources(
       TransformGizmo.cpp
       Trash.h
       Trash.cpp
-      UndoHistory.h
-      UndoHistory.cpp
       ViewportDebugLines.h
       ViewportDebugLines.cpp
       ViewportGrid.h
@@ -131,7 +150,7 @@ target_include_directories(PikzelEd PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # ImGuizmo draws and drives the viewport's transform gizmo (see TransformGizmo.h).
 # nativefiledialog-extended shows the operating system's file dialogs (see FileDialogs.h).
 # nlohmann/json reads and writes the list of recent projects (see RecentProjects.h).
-target_link_libraries(PikzelEd PRIVATE Pikzel::PikzelImGui Pikzel::PikzelAssetPipeline imguizmo::imguizmo nfd::nfd nlohmann_json::nlohmann_json)
+target_link_libraries(PikzelEd PRIVATE Pikzel::PikzelEdCore Pikzel::PikzelImGui Pikzel::PikzelAssetPipeline imguizmo::imguizmo nfd::nfd nlohmann_json::nlohmann_json)
 
 # Runs C# scripts, so needs the engine's managed assembly built.
 add_dependencies(PikzelEd PikzelManaged)

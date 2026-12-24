@@ -12,6 +12,8 @@ Without a project, the editor starts with the project launcher (see [Choosing a 
 
 The editor is split in two. `src/PikzelEd` is the editor program: its panels, viewport, undo history and project handling. `src/PikzelImGui` is a static library holding what any program with an ImGui interface built on the engine needs: the ImGui layer and its renderer backend, the theme and fonts, the standard widgets, and the widgets for described fields. Code inside an executable cannot be linked by another program, so keeping these in a library lets examples and other tools (the `NodeGraph` example's graph editor, a future asset viewer) look and behave like the editor without linking it. `examples/HelloImGui` is the smallest such program: an `ImGuiLayer` over a window and swap chain, and a struct edited through `DrawField`. The engine library itself has no ImGui dependency.
 
+Within `src/PikzelEd`, the code that changes a document but draws nothing is a small static library of its own, `PikzelEdCore`: `EditorContext`, `UndoHistory`, `SnapshotHistory`, the entity edits and `Autosave`. The editor links it, and so do the unit tests (`tests/Editor`), which could not link code inside the editor's executable. This is the code that can lose a user's work if it is wrong, so it is the part most worth testing. It links the engine and not ImGui, so using ImGui in it fails to build. `EditorDocument` stays in the executable, since it asks ImGui and the gizmo whether an edit is under way.
+
 | Type | File | Responsibility |
 |---|---|---|
 | `Editor` | `PikzelEd/Editor.h` | Owns the window, device, swap chain, project assets, renderers, scene and panels; runs the frame loop; opens, saves and plays scenes. |
@@ -25,7 +27,8 @@ The editor is split in two. `src/PikzelEd` is the editor program: its panels, vi
 | `DrawField`, `RotationEditor` | `PikzelImGui/FieldWidgets.h` | A property row for a described field of any struct, chosen by its `FieldType`; rotations edited as Euler angles. |
 | `GraphEditor`, `GraphHistory` | `PikzelImGui/GraphEditor.h`, `GraphHistory.h` | The node graph editor widget and its undo history (see [NodeGraph.md](NodeGraph.md#the-editor)). |
 | `ScopedId`, `ScopedStyle`, ... | `PikzelImGui/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
-| `Panel`, `EditorContext` | `PikzelEd/Panels/Panel.h` | A dockable window; the state panels share (scene, selection, undo history, assets). |
+| `Panel` | `PikzelEd/Panels/Panel.h` | A dockable window. |
+| `EditorContext` | `PikzelEd/EditorContext.h` | The state panels share and entity edits work on (scene, selection, undo history, assets). |
 | `AssetBrowserPanel` | `PikzelEd/Panels/AssetBrowserPanel.h` | Folders, content and details panes over the Assets folder; creating, renaming and deleting files; import settings; dragging assets out. |
 | `AssetThumbnails` | `PikzelEd/AssetThumbnails.h` | Thumbnails of textures, materials, meshes and models, rendered into one atlas texture. |
 | `BoneMaskEditorPanel` | `PikzelEd/Panels/BoneMaskEditorPanel.h` | Edits one bone mask file: a weight for each joint of its skeleton. |
@@ -326,7 +329,7 @@ The cost is memory: a step holds whole copies of the entities it changed, rather
 
 Steps name entities by `Id`, not `Entity` handle. Undoing an import destroys its entities and redoing recreates them, and the recreated entities may land in different storage slots, which would invalidate any handle a later step held. Their `Id`s are the same, so the steps after stay valid.
 
-A step is applied in two passes: first every entity with a state on the side being restored is restored, in the step's order, which is parents before children; then every entity without one is destroyed, children first. Restoring in order is what lets undoing a deletion recreate a subtree, since a child can only be recreated under a parent that already exists.
+A step is applied in two passes: first every entity with a state on the side being restored is restored, in the step's order, which is parents before children; then every entity without one is destroyed, children first. Restoring in order is what lets undoing a deletion recreate a subtree, since a child can only be recreated under a parent that already exists. One order usually has parents first both before and after the step. None does when a parent and child swapped places, as they can in a step that replaces the whole scene (recovering unsaved changes, or Revert Scene), so an entity whose parent has yet to be restored waits until it has been.
 
 ## Editing the hierarchy
 
