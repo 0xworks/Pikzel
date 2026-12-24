@@ -9,6 +9,7 @@
 #include "Pikzel/Renderer/GpuLight.h"
 #include "Pikzel/Renderer/GpuProfiler.h"
 #include "Pikzel/Renderer/LevelOfDetail.h"
+#include "Pikzel/Renderer/LightSelection.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Shader.h"
 #include "Pikzel/Renderer/ShaderTypes.h"
@@ -88,7 +89,7 @@ constexpr float s_ShadowFadeFraction = 0.2f;
 // buildings, where walls and window frames had moved apart.
 constexpr float s_ShadowLodTexelError = 0.25f;
 
-// How many spot and point lights can cast shadows; the brightest are chosen. Must match
+// How many spot and point lights can cast shadows (see LightSelection.h for which). Must match
 // MAX_SPOT_SHADOWS in Model.slang, which keeps per-light values in float4s, so at most 4.
 constexpr uint32_t s_MaxSpotShadows = 4;
 constexpr uint32_t s_MaxPointShadows = 4;
@@ -980,10 +981,10 @@ ChooseShadowLight(FrameConstants& frameConstants) {
 }
 
 
-// Chooses the spot and point lights that cast shadows, the brightest of each type up to
-// s_MaxSpotShadows and s_MaxPointShadows, and works out the passes that render their shadow
-// maps. Records each chosen light's shadowIndex and the shaders' shadow parameters in the
-// frame constants.
+// Works out the passes that render the shadow maps of the spot and point lights chosen to have
+// them (see LightSelection.h), at most s_MaxSpotShadows and s_MaxPointShadows. The selection's
+// lights are those in the frame constants, in the same order. Records each chosen light's
+// shadowIndex and the shaders' shadow parameters in the frame constants.
 //
 // A spot light sees the scene through a perspective projection along its axis, wide enough
 // for its outer cone. A point light shines everywhere, so it needs six: a cube of 90 degree
@@ -996,29 +997,21 @@ ChooseShadowLight(FrameConstants& frameConstants) {
 // near plane is scaled with the scene; anything nearer the light than that casts no
 // shadow.
 LocalShadows
-ChooseLocalShadows(FrameConstants& frameConstants, const float sceneRadius, bool& hasWarnedAboutSpotCone) {
+SetUpLocalShadows(FrameConstants& frameConstants, const LightSelection& selection, const float sceneRadius, bool& hasWarnedAboutSpotCone) {
    const float nearDistance = sceneRadius * 1e-3f;
    frameConstants.pointShadowNear = nearDistance;
 
-   // Light indices by brightness, brightest first.
-   std::vector<uint32_t> order(frameConstants.lightCount);
-   for (uint32_t i = 0; i < frameConstants.lightCount; ++i) {
-      order[i] = i;
-   }
-   std::ranges::stable_sort(order, [&](const uint32_t a, const uint32_t b) {
-      return std::ranges::max(frameConstants.lights[a].intensity) > std::ranges::max(frameConstants.lights[b].intensity);
-   });
-
    LocalShadows shadows;
-   for (const uint32_t i : order) {
+   for (uint32_t i = 0; i < frameConstants.lightCount; ++i) {
+      if (!selection.lights[i].hasShadow) {
+         continue;
+      }
       GpuLight& light = frameConstants.lights[i];
       const rtm::vector4f position = rtm::vector_load3(light.position.data());
       const float range = light.inverseRange > 0.0f ? 1.0f / light.inverseRange : std::numeric_limits<float>::infinity();
 
-      if (light.type == GpuLightType::Spot && shadows.spotCount < s_MaxSpotShadows) {
-         // The outer angle, recovered from the cone falloff: it is where cosAngle * scale +
-         // offset reaches 0.
-         const float outerAngle = std::acos(std::clamp(-light.spotOffset / light.spotScale, -1.0f, 1.0f));
+      if (light.type == GpuLightType::Spot) {
+         const float outerAngle = GetSpotOuterAngle(light);
          if (outerAngle > s_MaxSpotShadowAngle && !hasWarnedAboutSpotCone) {
             PKZL_LOG_WARN("A spot light's cone is {:.0f} degrees wide; its shadows cover only the middle {:.0f}", 2.0f * outerAngle * 180.0f / s_Pi, 2.0f * s_MaxSpotShadowAngle * 180.0f / s_Pi);
             hasWarnedAboutSpotCone = true;
@@ -1037,7 +1030,7 @@ ChooseLocalShadows(FrameConstants& frameConstants, const float sceneRadius, bool
          // At distance 1 the map is 2 * tan(halfAngle) across, spread over its texels.
          frameConstants.spotShadowTexelScales[index] = 2.0f * std::tan(halfAngle) / static_cast<float>(s_SpotShadowMapSize);
          shadows.passes.push_back({.viewProjection = viewProjection, .lightPosition = position, .range = range, .layer = index});
-      } else if (light.type == GpuLightType::Point && shadows.pointCount < s_MaxPointShadows) {
+      } else {
          const uint32_t index = shadows.pointCount++;
          light.shadowIndex = index;
          const rtm::matrix4x4f projection = CreatePerspectiveMatrix(s_Pi / 2.0f, 1.0f, nearDistance);
@@ -2332,27 +2325,32 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const BoundingBox bounds = GatherDraws(scene, view.position).value_or(BoundingBox{rtm::vector_set(-1.0f), rtm::vector_set(1.0f)});
    const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds.max, bounds.min))), 1e-3f);
 
-   // The lights. The order the scene gives them in is unspecified, which only matters when
-   // there are more than the shader can take.
-   FrameConstants frameConstants = {};
-   std::size_t sceneLightCount = 0;
+   const float aspectRatio = static_cast<float>(colorTarget.GetWidth()) / static_cast<float>(colorTarget.GetHeight());
+   const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);
+   const rtm::matrix4x4f viewProjection = rtm::matrix_mul(view.viewMatrix, projection);
+
+   // The lights: those with the most effect on this view, as many as the shader can take.
    //
    // The atmosphere's sun is given above the atmosphere, and reaches the scene through it, dimmed
    // and reddened by the air it crosses (see ComputeSunTransmittance), as its disc in the sky is.
+   m_SceneLights.clear();
    scene.Each<const Light, const WorldTransform>([&](const Entity entity, const Light& light, const WorldTransform& world) {
-      if (frameConstants.lightCount < s_MaxLights) {
-         GpuLight& gpuLight = frameConstants.lights[frameConstants.lightCount++];
-         gpuLight = ToGpuLight(light, world.Matrix);
-         if (m_IsAtmosphere && entity == m_SunEntity) {
-            for (std::size_t i = 0; i < 3; ++i) {
-               gpuLight.intensity[i] *= m_SunTransmittance[i];
-            }
+      GpuLight& gpuLight = m_SceneLights.emplace_back(SceneLight{.id = entity.GetHandle(), .light = ToGpuLight(light, world.Matrix)}).light;
+      if (m_IsAtmosphere && entity == m_SunEntity) {
+         for (std::size_t i = 0; i < 3; ++i) {
+            gpuLight.intensity[i] *= m_SunTransmittance[i];
          }
       }
-      ++sceneLightCount;
    });
-   if (sceneLightCount > s_MaxLights && !m_HasWarnedAboutLightCount) {
-      PKZL_LOG_WARN("The scene has {} lights. Only {} are used.", sceneLightCount, s_MaxLights);
+   // AcquireViewResources has counted this view, so it is the last of those so far.
+   m_LightHistories.resize(std::max(m_LightHistories.size(), m_ViewCount));
+   const LightSelection lightSelection = SelectLights(m_SceneLights, viewProjection, view.position, {.lightCount = s_MaxLights, .spotShadowCount = s_MaxSpotShadows, .pointShadowCount = s_MaxPointShadows}, m_LightHistories[m_ViewCount - 1]);
+   FrameConstants frameConstants = {};
+   for (const LightSelection::Entry& entry : lightSelection.lights) {
+      frameConstants.lights[frameConstants.lightCount++] = entry.light;
+   }
+   if (lightSelection.reachingCount > s_MaxLights && !m_HasWarnedAboutLightCount) {
+      PKZL_LOG_WARN("{} lights reach what the camera sees. Only the {} with the most effect are used.", lightSelection.reachingCount, s_MaxLights);
       m_HasWarnedAboutLightCount = true;
    }
 
@@ -2381,11 +2379,8 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    frameConstants.ambientOcclusionStrength = std::clamp(view.ambientOcclusionStrength, 0.0f, 1.0f);
    frameConstants.isShadowFilterWide = view.isShadowFilterWide ? 1 : 0;
    ChooseShadowLight(frameConstants);
-   const LocalShadows localShadows = ChooseLocalShadows(frameConstants, radius, m_HasWarnedAboutSpotCone);
+   const LocalShadows localShadows = SetUpLocalShadows(frameConstants, lightSelection, radius, m_HasWarnedAboutSpotCone);
 
-   const float aspectRatio = static_cast<float>(colorTarget.GetWidth()) / static_cast<float>(colorTarget.GetHeight());
-   const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);
-   const rtm::matrix4x4f viewProjection = rtm::matrix_mul(view.viewMatrix, projection);
    frameConstants.viewProjection = ToFloat4x4(viewProjection);
    rtm::vector_store3(view.position, frameConstants.cameraPosition.data());
    rtm::vector_store3(view.forward, frameConstants.cameraForward.data());

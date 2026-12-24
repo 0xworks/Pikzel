@@ -11,6 +11,7 @@
 #include "Pikzel/Renderer/EnvironmentMaps.h"
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/GpuAssets.h"
+#include "Pikzel/Renderer/LightSelection.h"
 #include "Pikzel/Renderer/Pipeline.h"
 #include "Pikzel/Renderer/Sampler.h"
 #include "Pikzel/Renderer/SceneView.h"
@@ -75,8 +76,8 @@ struct ScissorRect;
 //
 //  1. cascaded shadow maps for the brightest directional light, fitted to the camera's view
 //     of the scene's bounds (see ShadowCascades.h);
-//  2. shadow maps for the brightest spot lights (one perspective map each) and point lights
-//     (a cube of six maps each);
+//  2. shadow maps for the spot lights (one perspective map each) and point lights (a cube of six
+//     maps each) with the most effect on the view (see LightSelection.h);
 //  3. opaque and alpha-tested surfaces in the camera's view, nearest first, into the view's
 //     HDR target (see below);
 //  4. the environment, as a skybox behind them (unless the SkyLight hides it);
@@ -167,9 +168,8 @@ struct ScissorRect;
 //
 // Each view renders its own shadow maps, into the same textures: the cascades are fitted to
 // the view's camera, so they differ from view to view. The barriers around each view's shadow
-// passes order its writes after the previous view's reads. The spot and point lights' maps do
-// not depend on the view, and are rendered again anyway; rendering them once in BeginFrame
-// would save that work, at the cost of splitting the light setup between the two calls.
+// passes order its writes after the previous view's reads. The spot and point lights' maps
+// are rendered again too, as each view chooses for itself which lights have them.
 //
 // Surfaces are shaded with the OpenPBR Surface model (Pbr.slang), lit by the lights and by
 // image-based lighting from the environment. See docs/SceneRenderer.md and
@@ -640,6 +640,13 @@ private:
    std::vector<VisibleItem> m_VisibleOpaqueItems;
    // Blended and transmissive surfaces: drawn after the opaque ones, back to front.
    std::vector<DrawItem> m_TransparentItems;
+
+   // The scene's lights, gathered afresh for each view to choose from. Kept to reuse its memory.
+   std::vector<SceneLight> m_SceneLights;
+   // What each view was last lit with (see LightHistory). Views have no names, so one is taken to
+   // be the same as the last frame's in the same place in the order of Render calls. If it is not,
+   // the only harm is that lights of about equal effect may be chosen differently.
+   std::vector<LightHistory> m_LightHistories;
 
    bool m_HasWarnedAboutLightCount = false;
    bool m_HasWarnedAboutSkyLightCount = false;

@@ -305,7 +305,7 @@ which is 1 at *d* = 0 and `transmission_color` at *d* = *D*: a thin sliver of ti
 
 ## Lights in the shader
 
-The CPU packs each light into a 64-byte `GpuLight` (`Light` in `Pbr.slang`). Everything that does not vary per pixel is precomputed: world-space position and direction, color times intensity, `1 / range`, and the spot cone's scale and offset. Up to 16 lights go into a fixed array in the per-frame constant buffer, which is the simplest scheme that works. Scenes with many lights will need them in a structured buffer, culled per screen tile or cluster, so that each pixel only loops over the lights that reach it.
+The CPU packs each light into a 64-byte `GpuLight` (`Light` in `Pbr.slang`). Everything that does not vary per pixel is precomputed: world-space position and direction, color times intensity, `1 / range`, and the spot cone's scale and offset. Up to 16 lights go into a fixed array in each view's constant buffer, which is the simplest scheme that works (see [Choosing lights](#choosing-lights) for which). Views with many lights in sight will need them in a structured buffer, culled per screen tile or cluster, so that each pixel only loops over the lights that reach it.
 
 **Range.** Real lights never fall to zero, so a light's influence would never end. glTF lets a light give a range, and recommends a window function that brings it smoothly to zero there. The engine uses the one from Karis, *Real Shading in Unreal Engine 4* (2013):
 
@@ -317,11 +317,25 @@ The distance is kept above 1 cm, so that a surface touching a light does not rec
 
 **Spot cones.** The intensity falls from full at the inner cone angle to zero at the outer one. It is interpolated in the *cosine* of the angle from the axis, which the shader already has from a dot product, so no `acos` is needed per pixel. The result is squared for a softer edge. `cosAngle × scale + offset` is precomputed on the CPU, which saves two cosines and a division per pixel.
 
+### Choosing lights
+
+A scene may have more lights than the array has room for, so each view chooses its own (`SelectLights`, in `Renderer/LightSelection.h`):
+
+1. **Leave out lights that reach nothing in view.** A point light reaches a sphere of its range, and a spot light a cone, which is tested by the sphere around it. This costs the image nothing, and saves the light's shadow passes, so it is done however few lights there are. A light with no range reaches everything and is always kept, so give lights a range where possible.
+2. **Take directional lights first.** They light the whole view.
+3. **Rank the rest by `intensity / distance²`**, with the distance from the camera. This is not the light arriving at the camera, which would be zero for a street lamp whose range stops short of the viewer, but an estimate of how much of the image the light accounts for. What it gives a surface at distance h falls as 1/h², and the area it spreads over grows as h², so the two cancel; seen from the camera, that area shrinks with the square of the distance. The distance counts as at least 1 m, so that a faint glow beside the camera does not outrank everything.
+
+The best 16 are used, and the best four spot and four point lights among them have shadow maps.
+
+**Holding steady.** Two lights with about the same effect would swap places over and over as the camera sways, and flicker. So a light chosen last frame counts for a quarter more than it has, and gives way only to one that is clearly better. The same goes for having a shadow. The renderer remembers each view's choice for this (`LightHistory`).
+
+**What it does not do.** The ranking does not know about walls, so a lamp in the next room counts as much as one in this one. And with more than 16 lights in sight, or more than four of a type with shadows, some still appear, or gain their shadows, at a distance as the camera moves. The renderer warns once when a view has more than 16 to choose from. Culling lights per tile or cluster would remove the limit on lights, though not on shadows.
+
 ## Shadows
 
 Without shadows, every light reaches every surface that faces it, however much is in the way. The scene renderer shadows one light, the brightest directional light, with a **shadow map**: the scene's depth rendered from the light's point of view. While shading, a point is moved into the light's view and compared with the depth stored there. If the map holds something nearer to the light, the point is in shadow. The renderer features this uses (depth-only passes, depth bias, comparison samplers, border addressing, the transitions) are described in [Renderer](Renderer.md#depth-only-passes-and-sampled-depth).
 
-The brightest directional light casts shadows from cascaded maps that follow the camera. Up to four spot lights and four point lights, the brightest of each, cast shadows too, from maps rendered once at load time (see [Spot and point lights](#spot-and-point-lights)). The sun in an HDR panorama casts none: lit only by a panorama, a model has no shadows.
+The brightest directional light casts shadows from cascaded maps that follow the camera. Up to four spot lights and four point lights, those of each with the most effect on the view, cast shadows too (see [Spot and point lights](#spot-and-point-lights)). The sun in an HDR panorama casts none: lit only by a panorama, a model has no shadows.
 
 A directional light is infinitely far away and its rays are parallel, so it sees the scene through an **orthographic** projection: a box aligned with the light's direction, in which size does not change with distance (`CreateOrthographicMatrix`). As with the camera's projection, depth is reversed (1 near the light, 0 far away), but here it is linear in distance, and the far plane is finite.
 
@@ -358,7 +372,7 @@ Both use the engine's reversed-Z perspective projection, with the far plane at i
 
 **Cube face orientation.** The GPU lays out each cube face as seen from inside the cube, and that layout is left-handed: on the +X face, for example, texture u runs towards −Z. A right-handed camera looking down +X has +Z on its right, the mirror image. `CreateCubeFaceViewMatrix` therefore mirrors view-space x, so that each face is rendered exactly as the GPU will sample it, and the cube can be looked up with the world-space direction as it is. Like any mirroring transform it reverses every triangle's winding, so the cube's passes cull front faces where they would otherwise cull back faces, the same swap the renderer makes for mirrored nodes. A unit test checks every face against the GPU's lookup rules, which is much easier than debugging a wrong face from a picture.
 
-**Rendered every frame.** These maps depend only on the lights and the scene, not the camera, so in a static scene they could be rendered once. The scene renderer renders them every frame anyway, because it does not know what has moved: with no record of changes, re-rendering is the only way to be sure the maps are current. The cost is up to 28 extra depth passes per frame, kept down by culling (below). Engines with many lights usually update a few lights' maps per frame, or cache the static part of the scene and render only moving objects on top; both need to know what moved, and can be added when profiling shows the passes matter. See [SceneRenderer](SceneRenderer.md#local-shadow-maps).
+**Rendered every frame.** What a map holds depends only on its light and the scene, not the camera, so in a static scene it could be rendered once, for as long as the light keeps it. The scene renderer renders them every frame anyway, because it does not know what has moved: with no record of changes, re-rendering is the only way to be sure the maps are current. The cost is up to 28 extra depth passes per frame, kept down by culling (below). Engines with many lights usually update a few lights' maps per frame, or cache the static part of the scene and render only moving objects on top; both need to know what moved, and can be added when profiling shows the passes matter. See [SceneRenderer](SceneRenderer.md#local-shadow-maps).
 
 **Culling.** Each pass draws only casters inside its view (`IsSphereInFrustum`, which reads the view's planes straight out of its view-projection matrix) and within the light's range, if it has one. A cube face sees only a sixth of the space around the light, so most casters are skipped from most faces: in the shadow test scene, 45 draws instead of 104.
 
