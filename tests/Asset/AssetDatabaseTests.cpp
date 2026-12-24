@@ -107,6 +107,18 @@ Touch(const std::filesystem::path& path) {
 }
 
 
+// Makes writing source's .meta file fail, on every platform and whatever the user's permissions, by
+// putting a folder in the way of the temporary file it is written through. Returns the folder, which
+// can be removed to let the .meta be written.
+std::filesystem::path
+BlockMeta(const std::filesystem::path& source) {
+   std::filesystem::path blocker = source;
+   blocker += ".meta.tmp";
+   std::filesystem::create_directories(blocker);
+   return blocker;
+}
+
+
 // A project with Assets/Models/Triangle.gltf.
 struct TestProject {
    explicit TestProject(const std::string_view name)
@@ -446,8 +458,6 @@ TEST_CASE("An invalid .meta file is reported and left alone", "[asset][database]
 }
 
 
-// A folder in the way of the temporary file a .meta is written through makes writing it fail, on
-// every platform and whatever the user's permissions.
 TEST_CASE("A refresh that fails leaves the database as it was", "[asset][database]") {
    const TestProject project("DatabaseFailedRefresh");
    pk::AssetDatabase database(project.directory.GetPath());
@@ -458,13 +468,11 @@ TEST_CASE("A refresh that fails leaves the database as it was", "[asset][databas
    const pk::AssetSource before = database.GetSources().front();
    REQUIRE_FALSE(before.assets.empty());
 
-   // Before Triangle.gltf in order of path, so that the scan fails before reaching it.
-   const std::filesystem::path panorama = project.GetModels() / "Panorama.hdr";
-   std::filesystem::path blocker = panorama;
-   blocker += ".meta.tmp";
-   WritePanorama(panorama);
-   std::filesystem::create_directories(blocker);
+   // With no Assets folder there is nothing to scan.
+   const std::filesystem::path hidden = project.directory.GetPath() / "Hidden";
+   std::filesystem::rename(database.GetAssetsDirectory(), hidden);
    CHECK_THROWS(database.Refresh());
+   std::filesystem::rename(hidden, database.GetAssetsDirectory());
 
    REQUIRE(database.GetSources().size() == 1);
    CHECK(database.GetSources().front().id == before.id);
@@ -476,10 +484,68 @@ TEST_CASE("A refresh that fails leaves the database as it was", "[asset][databas
    // The sources known before can still be compiled.
    database.StartCompile(std::span(&before.id, 1), jobs);
    CHECK(database.WaitForCompile().compiledCount == 1);
+}
 
-   std::filesystem::remove(blocker);
+
+TEST_CASE("A source whose .meta file cannot be written is skipped, and the rest are found", "[asset][database]") {
+   // No workers: the imports run on the test's thread, in order.
+   pk::JobPool jobs;
+   const TestProject project("DatabaseUnwritableMeta");
+   pk::AssetDatabase database(project.directory.GetPath());
    database.Refresh();
-   CHECK(database.GetSources().size() == 2);
+   database.CompileStale(jobs);
+   REQUIRE(database.GetSources().size() == 1);
+   const pk::AssetSource triangle = database.GetSources().front();
+   REQUIRE_FALSE(triangle.assets.empty());
+
+   SECTION("a new source") {
+      // Before the other new source, and Triangle.gltf, in order of path.
+      const std::filesystem::path blocked = project.GetModels() / "Blocked.hdr";
+      WritePanorama(blocked);
+      WritePanorama(project.GetModels() / "Panorama.hdr");
+      const std::filesystem::path blocker = BlockMeta(blocked);
+
+      database.Refresh();
+      CHECK(database.GetSources().size() == 2);
+      CHECK(database.FindSource(std::filesystem::path("Models") / "Panorama.hdr") != nullptr);
+      CHECK(database.FindSource(triangle.id) != nullptr);
+      REQUIRE(database.GetSourcesWithoutId().size() == 1);
+      CHECK(database.GetSourcesWithoutId().front().path == std::filesystem::path("Models") / "Blocked.hdr");
+      CHECK_FALSE(database.GetSourcesWithoutId().front().error.empty());
+
+      std::filesystem::remove(blocker);
+      database.Refresh();
+      CHECK(database.GetSources().size() == 3);
+      CHECK(database.GetSourcesWithoutId().empty());
+   }
+   SECTION("a copy that needs a new id") {
+      const std::filesystem::path copy = project.directory.GetPath() / "Assets" / "Zcopy";
+      WriteTriangle(copy);
+      std::filesystem::copy_file(project.GetModels() / "Triangle.gltf.meta", copy / "Triangle.gltf.meta");
+      BlockMeta(copy / "Triangle.gltf");
+
+      database.Refresh();
+      REQUIRE(database.GetSources().size() == 1);
+      CHECK(database.GetSources().front().path == triangle.path);
+      REQUIRE(database.GetSourcesWithoutId().size() == 1);
+      CHECK(database.GetSourcesWithoutId().front().path == std::filesystem::path("Zcopy") / "Triangle.gltf");
+   }
+   SECTION("a compiled source whose .meta was deleted keeps its compiled assets") {
+      const std::filesystem::path meta = project.GetModels() / "Triangle.gltf.meta";
+      const std::filesystem::path saved = project.directory.GetPath() / "Saved.meta";
+      std::filesystem::rename(meta, saved);
+      BlockMeta(project.GetModels() / "Triangle.gltf");
+
+      database.Refresh();
+      CHECK(database.GetSources().empty());
+      CHECK(database.GetSourcesWithoutId().size() == 1);
+
+      std::filesystem::rename(saved, meta);
+      database.Refresh();
+      REQUIRE(database.GetSources().size() == 1);
+      CHECK(database.GetSources().front().id == triangle.id);
+      CHECK(database.GetSources().front().state == pk::AssetSourceState::Compiled);
+   }
 }
 
 

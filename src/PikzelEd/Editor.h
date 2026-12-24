@@ -346,6 +346,9 @@ private:
    // it updates, already says and only the window regaining the focus asked. Gives up on a package
    // waiting for them.
    void ReportAssetProblem(std::string& lastProblem, std::string problem, bool isOutsideChange);
+   // Reports the sources the last refresh left out, as ReportAssetProblem does, or if there are none
+   // forgets the last refresh's problem.
+   void ReportSourcesWithoutId(bool isOutsideChange);
    // The compile when the project opens, which the editor waits for, drawing its progress
    // meanwhile (see "Compiling assets" above). Returns false if the window was closed first.
    // Throws std::runtime_error if the project's Assets folder cannot be read.
@@ -380,7 +383,8 @@ private:
    void OpenScriptProject();
    // Reads the project's settings again, as they may have been edited by hand while the editor
    // was in the background, and gives the game the input actions they now define. Settings that
-   // cannot be read are reported, and the ones already loaded kept.
+   // cannot be read are reported, once for as long as the problem stays the same, and the ones
+   // already loaded kept.
    void ReloadProjectSettings();
    // Saves the project's collision layers, and has the world use them.
    void SetCollisionLayers(const CollisionLayers& layers);
@@ -601,9 +605,12 @@ private:
    // one compiles changes made outside the editor, which a toast reports (see Toasts.h).
    bool m_IsOutsideChangeQueued = false;
    bool m_IsCompilingOutsideChanges = false;
-   // Why the last refresh, and the last compile, failed. Empty once one succeeds.
+   // Why the last refresh, and the last compile, failed, or what the refresh left out. Empty once
+   // one succeeds.
    std::string m_RefreshProblem;
    std::string m_CompileProblem;
+   // Why the project's settings could not be read again. Empty once they can.
+   std::string m_SettingsProblem;
    bool m_IsDemoWindowOpen = false;
    // Set by the File menu to leave the editor at the end of the frame.
    std::optional<EditorExit> m_ExitRequest;

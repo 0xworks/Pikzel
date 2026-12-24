@@ -1047,8 +1047,13 @@ Editor::ReloadProjectSettings() {
       m_SceneDocument.world.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
       m_SceneDocument.world.GetAudio().SetMix(m_ProjectSettings.audioMix);
       m_PrefabEditor->SetCollisionLayers(m_ProjectSettings.collisionLayers);
+      m_SettingsProblem.clear();
    } catch (const std::exception& e) {
-      m_Toasts.Show(std::format("{} The settings loaded before are still in use.", e.what()), ToastKind::Error);
+      // Read every time the window regains the focus, so the same problem is not shown again.
+      if (m_SettingsProblem != e.what()) {
+         m_SettingsProblem = e.what();
+         m_Toasts.Show(std::format("{} The settings loaded before are still in use.", m_SettingsProblem), ToastKind::Error);
+      }
    }
 }
 
@@ -1402,7 +1407,7 @@ Editor::UpdateAssetCompile() {
    if (std::exchange(m_IsAssetRefreshQueued, false)) {
       try {
          m_AssetDatabase.Refresh();
-         m_RefreshProblem.clear();
+         ReportSourcesWithoutId(isOutsideChange);
       } catch (const std::exception& e) {
          // The sources found by the last refresh still stand, and those asked for are compiled
          // below as ever. Not queued again: it is tried when something next asks for it, such as
@@ -1442,6 +1447,21 @@ Editor::ReportAssetProblem(std::string& lastProblem, std::string problem, const 
 }
 
 
+void
+Editor::ReportSourcesWithoutId(const bool isOutsideChange) {
+   const std::vector<SourceWithoutId>& sources = m_AssetDatabase.GetSourcesWithoutId();
+   if (sources.empty()) {
+      m_RefreshProblem.clear();
+      return;
+   }
+   const std::string first = Filesystem::ToUtf8(sources.front().path.generic_u8string());
+   std::string problem = sources.size() == 1
+                            ? std::format("'{}' is left out of the project, as its .meta file could not be written. {}", first, sources.front().error)
+                            : std::format("{} files are left out of the project, as their .meta files could not be written. The first is '{}'. {}", sources.size(), first, sources.front().error);
+   ReportAssetProblem(m_RefreshProblem, std::move(problem), isOutsideChange);
+}
+
+
 // A compile started in the background, waited for here by drawing frames until FinishCompile
 // has it, so the window shows what is happening rather than nothing. The frame pool imports too:
 // nothing else uses it until the scene opens, and a full compile is many seconds even so. Closing
@@ -1457,6 +1477,7 @@ Editor::CompileAssetsAtStartup() {
    } catch (const std::exception& e) {
       throw std::runtime_error(std::format("The project '{}' could not be opened, as there is a problem with its Assets folder. {}", Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory().filename()), e.what()));
    }
+   ReportSourcesWithoutId(false);
    const auto start = std::chrono::steady_clock::now();
    bool isStarted = false;
    while (true) {

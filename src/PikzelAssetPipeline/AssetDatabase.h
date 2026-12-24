@@ -246,6 +246,17 @@ struct AssetSource {
    std::vector<AssetId> dependencies;
 };
 
+// A source file left out of the database, as its .meta file, which gives it its id, could not be
+// written.
+struct SourceWithoutId {
+   // Relative to the Assets folder.
+   std::filesystem::path path;
+   // Why the .meta file could not be written.
+   std::string error;
+
+   bool operator==(const SourceWithoutId&) const = default;
+};
+
 // What a compile did.
 struct CompileResult {
    uint32_t compiledCount = 0;
@@ -288,9 +299,11 @@ public:
    // with an error logged, rather than having their .meta replaced. Removes the import
    // records and compiled assets of sources that no longer exist. Not while compiling.
    //
-   // Throws if the folder cannot be scanned or a new source's .meta file cannot be written, such as
-   // when the folder is read-only. The sources found by the last successful Refresh then stay as
-   // they were, and can still be used and compiled.
+   // A source whose .meta cannot be written, such as when its folder is read-only, is skipped too,
+   // and listed by GetSourcesWithoutId. Its error is logged once, not by every Refresh it lasts for.
+   //
+   // Throws if the folder cannot be scanned. The sources found by the last successful Refresh then
+   // stay as they were, and can still be used and compiled.
    void Refresh();
 
    // Compiles every stale source, importing them in parallel on jobs (see "Compiling in
@@ -357,6 +370,10 @@ public:
    // .meta files found by the last Refresh whose source file does not exist.
    const std::vector<std::filesystem::path>& GetOrphanedMetaFiles() const;
 
+   // Sources the last Refresh skipped because their .meta files could not be written, ordered by
+   // path. The next Refresh tries them again.
+   const std::vector<SourceWithoutId>& GetSourcesWithoutId() const;
+
    // Saves new import settings for a model source to its .meta file. The source is then
    // stale, and the next CompileStale compiles it with them. Throws std::runtime_error for a
    // source of another kind, which has no settings, or one being compiled in the background.
@@ -419,6 +436,7 @@ private:
 
    std::vector<AssetSource> m_Sources;
    std::vector<std::filesystem::path> m_OrphanedMetaFiles;
+   std::vector<SourceWithoutId> m_SourcesWithoutId;
    // Every compiled asset, by id: an index into m_Sources and into its assets.
    std::unordered_map<AssetId, std::pair<std::size_t, std::size_t>> m_AssetIndex;
    // The node types graph sources are compiled with.

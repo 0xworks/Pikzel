@@ -15,8 +15,8 @@
 // path through each clip, frame by frame, for when a contact is not found where one is expected. The editor's clip
 // viewer shows the same, for one clip at a time; this is for measuring many at once, and from scripts.
 //
-// It exits with 1 if any source has failed to compile, including one that failed before and has not changed since,
-// so a build script can stop on a broken asset.
+// It exits with 1 if any source has failed to compile, including one that failed before and has not changed since, or was
+// skipped because its .meta file could not be written, so a build script can stop on a broken asset.
 //
 // Scenes are compiled by reading them with the engine's components, to list the assets they use (see
 // SceneDependencyReader in PikzelAssetPipeline/AssetDatabase.h), so the compiler registers the same components the editor and
@@ -213,7 +213,8 @@ CompileProject(const Arguments& arguments) {
    if (!arguments.contactsModel.empty()) {
       PrintContacts(database, arguments);
    }
-   return failedCount == 0;
+   // Refresh has logged those it skipped.
+   return failedCount == 0 && database.GetSourcesWithoutId().empty();
 }
 
 }

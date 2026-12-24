@@ -1077,6 +1077,7 @@ AssetDatabase::Refresh() {
    // positions in m_Sources, so one must never change without the other.
    std::vector<AssetSource> sources;
    std::vector<std::filesystem::path> orphanedMetaFiles;
+   std::vector<SourceWithoutId> sourcesWithoutId;
 
    std::vector<std::filesystem::path> sourcePaths;
    std::vector<std::filesystem::path> metaPaths;
@@ -1100,20 +1101,33 @@ AssetDatabase::Refresh() {
       const std::string relativeName = Filesystem::ToUtf8(sourcePath.lexically_relative(m_AssetsDirectory).generic_u8string());
       const AssetImporter importer = *FindImporter(sourcePath);
       MetaFile meta{.importer = importer};
-      if (std::filesystem::exists(metaPath)) {
+      const bool hasMeta = std::filesystem::exists(metaPath);
+      if (hasMeta) {
          try {
             meta = ReadMeta(ReadTextFile(metaPath), importer);
          } catch (const std::exception& e) {
             PKZL_CORE_LOG_ERROR("'{}' is skipped: its .meta file is invalid ({}). Fix or delete the .meta file; deleting it gives the source a new id, breaking references to its assets.", relativeName, e.what());
             continue;
          }
-         if (const auto owner = idOwners.find(meta.id); owner != idOwners.end()) {
-            PKZL_CORE_LOG_WARN("'{}' has the same id as '{}' (probably copied with its .meta file), so it is given a new one", relativeName, Filesystem::ToUtf8(owner->second.generic_u8string()));
+      }
+      try {
+         if (!hasMeta) {
+            meta = CreateMeta(sourcePath, importer, relativeName);
+         } else if (const auto owner = idOwners.find(meta.id); owner != idOwners.end()) {
             meta.id = GenerateGuid();
             WriteTextFile(metaPath, WriteMeta(meta));
+            PKZL_CORE_LOG_WARN("'{}' has the same id as '{}' (probably copied with its .meta file), so it is given a new one", relativeName, Filesystem::ToUtf8(owner->second.generic_u8string()));
          }
-      } else {
-         meta = CreateMeta(sourcePath, importer, relativeName);
+      } catch (const std::exception& e) {
+         // Skipped, rather than used with an id that is only in memory: it would have another
+         // next time, and anything saved meanwhile that refers to it would be broken.
+         const SourceWithoutId& skipped = sourcesWithoutId.emplace_back(SourceWithoutId{.path = sourcePath.lexically_relative(m_AssetsDirectory), .error = e.what()});
+         // The editor refreshes whenever its window regains the focus, so a problem that lasts is
+         // logged only when it is new.
+         if (!std::ranges::contains(m_SourcesWithoutId, skipped)) {
+            PKZL_CORE_LOG_ERROR("'{}' is skipped: its .meta file could not be written ({})", relativeName, e.what());
+         }
+         continue;
       }
       idOwners.emplace(meta.id, sourcePath.lexically_relative(m_AssetsDirectory));
 
@@ -1132,12 +1146,15 @@ AssetDatabase::Refresh() {
 
    m_Sources = std::move(sources);
    m_OrphanedMetaFiles = std::move(orphanedMetaFiles);
+   m_SourcesWithoutId = std::move(sourcesWithoutId);
    RebuildAssetIndex();
 
    // Sources that have gone leave their compiled assets behind; remove them, so the
-   // Library does not fill up with assets nothing can refer to.
+   // Library does not fill up with assets nothing can refer to. Left for a later refresh while
+   // any source has no id, as what looks abandoned may be that source's: its .meta may have been
+   // deleted, and be about to be restored from version control.
    std::error_code error;
-   if (std::filesystem::is_directory(m_ImportsDirectory, error)) {
+   if (m_SourcesWithoutId.empty() && std::filesystem::is_directory(m_ImportsDirectory, error)) {
       std::vector<std::filesystem::path> staleRecords;
       for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(m_ImportsDirectory)) {
          const std::optional<AssetId> id = ParseGuid(Filesystem::ToUtf8(entry.path().stem()));
@@ -1644,6 +1661,12 @@ AssetDatabase::FindAsset(const AssetId id) const {
 const std::vector<std::filesystem::path>&
 AssetDatabase::GetOrphanedMetaFiles() const {
    return m_OrphanedMetaFiles;
+}
+
+
+const std::vector<SourceWithoutId>&
+AssetDatabase::GetSourcesWithoutId() const {
+   return m_SourcesWithoutId;
 }
 
 

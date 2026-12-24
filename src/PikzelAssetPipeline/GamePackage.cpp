@@ -230,6 +230,10 @@ CollectPackageAssets(const AssetDatabase& database, const AssetId startupScene) 
          assets.push_back(info.id);
       }
    }
+   for (const SourceWithoutId& source : database.GetSourcesWithoutId()) {
+      ++failedCount;
+      PKZL_LOG_ERROR("'{}' is not compiled, as its .meta file could not be written: {}", Filesystem::ToUtf8(source.path.generic_u8string()), source.error);
+   }
    // A game shipped without one of its assets would fail later, and less clearly.
    if (failedCount > 0) {
       throw std::runtime_error(std::format("{} source{} did not compile, so the game is not packaged", failedCount, failedCount == 1 ? "" : "s"));
