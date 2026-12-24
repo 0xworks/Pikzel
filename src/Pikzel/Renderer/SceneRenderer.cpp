@@ -2087,13 +2087,13 @@ SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
       }
    });
 
-   // Opaque draws are sorted by pipeline, mesh and material, so that each is bound as few
+   // Opaque draws are sorted by pipeline (cut-outs have their own), mesh and material, so that each is bound as few
    // times as possible; the depth buffer takes care of visibility. Meshes and materials are
    // grouped by address, which serves as well as any other order for grouping. This is the order
    // the depth-only passes use; the main pass has its own (see SortVisibleOpaqueItems).
    std::ranges::sort(m_OpaqueItems, [&](const DrawItem& a, const DrawItem& b) {
       const auto key = [&](const DrawItem& item) {
-         return std::tuple(item.material->isDoubleSided, item.isMirrored, item.mesh, item.material);
+         return std::tuple(item.material->isAlphaTested, item.material->isDoubleSided, item.isMirrored, item.mesh, item.material);
       };
       return key(a) < key(b);
    });
@@ -2111,11 +2111,11 @@ SceneRenderer::GatherDraws(const Scene& scene, const rtm::vector4f& eye) {
 
 
 void
-SceneRenderer::SortVisibleOpaqueItems(const rtm::matrix4x4f& viewProjection, const rtm::vector4f& eye) {
+SceneRenderer::SortVisibleOpaqueItems(const Frustum& frustum, const rtm::vector4f& eye) {
    m_VisibleOpaqueItems.clear();
    for (const DrawItem& item : m_OpaqueItems) {
       const rtm::vector4f center = item.GetCenter();
-      if (IsSphereInFrustum(viewProjection, center, item.radius)) {
+      if (IsSphereInFrustum(frustum, center, item.radius)) {
          m_VisibleOpaqueItems.push_back({.item = &item, .distance = rtm::vector_distance3(center, eye)});
       }
    }
@@ -2344,7 +2344,8 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    });
    // AcquireViewResources has counted this view, so it is the last of those so far.
    m_LightHistories.resize(std::max(m_LightHistories.size(), m_ViewCount));
-   const LightSelection lightSelection = SelectLights(m_SceneLights, viewProjection, view.position, {.lightCount = s_MaxLights, .spotShadowCount = s_MaxSpotShadows, .pointShadowCount = s_MaxPointShadows}, m_LightHistories[m_ViewCount - 1]);
+   const Frustum frustum = CreateFrustum(viewProjection);
+   const LightSelection lightSelection = SelectLights(m_SceneLights, frustum, view.position, {.lightCount = s_MaxLights, .spotShadowCount = s_MaxSpotShadows, .pointShadowCount = s_MaxPointShadows}, m_LightHistories[m_ViewCount - 1]);
    FrameConstants frameConstants = {};
    for (const LightSelection::Entry& entry : lightSelection.lights) {
       frameConstants.lights[frameConstants.lightCount++] = entry.light;
@@ -2459,9 +2460,10 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       for (std::size_t i = 0; i < localShadows.passes.size(); ++i) {
          const LocalShadowPassData& pass = localShadows.passes[i];
          const RenderTarget target = (pass.isPointLight ? m_PointShadowMaps : m_SpotShadowMaps).GetRenderTarget(pass.layer);
+         const Frustum passFrustum = CreateFrustum(pass.viewProjection);
          const auto isVisible = [&](const DrawItem& item) {
             const rtm::vector4f center = item.GetCenter();
-            return rtm::vector_distance3(center, pass.lightPosition) - item.radius <= pass.range && IsSphereInFrustum(pass.viewProjection, center, item.radius);
+            return rtm::vector_distance3(center, pass.lightPosition) - item.radius <= pass.range && IsSphereInFrustum(passFrustum, center, item.radius);
          };
          // Few objects are in reach of a local light, and those are mostly near it.
          const auto chooseLod = [](const DrawItem& item) {
@@ -2505,7 +2507,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       const Texture& prepassDepth = *resources.prepassDepth;
       commandList.TransitionTexture(prepassDepth, TextureState::Undefined, TextureState::DepthAttachment);
       const auto isVisible = [&](const DrawItem& item) {
-         return IsSphereInFrustum(viewProjection, item.GetCenter(), item.radius);
+         return IsSphereInFrustum(frustum, item.GetCenter(), item.radius);
       };
       DrawDepthOnly(commandList, m_DepthPrepassPipelines, prepassDepth.GetRenderTarget(), resources.depthPrepassSet, false, isVisible, chooseViewLod);
       commandList.TransitionTexture(prepassDepth, TextureState::DepthAttachment, TextureState::ShaderResource);
@@ -2567,9 +2569,9 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    // What the main pass draws: only what the camera can see. The shadow passes, above, cull
    // against their own views, since what is out of the camera's sight can still cast a shadow
    // into it. Erasing keeps the transparent draws' back to front order.
-   SortVisibleOpaqueItems(viewProjection, view.position);
+   SortVisibleOpaqueItems(frustum, view.position);
    std::erase_if(m_TransparentItems, [&](const DrawItem& item) {
-      return !IsSphereInFrustum(viewProjection, item.GetCenter(), item.radius);
+      return !IsSphereInFrustum(frustum, item.GetCenter(), item.radius);
    });
 
    // Only transmissive surfaces read the scene colour copy. Merely blended ones, such as plain

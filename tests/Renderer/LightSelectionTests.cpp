@@ -1,4 +1,5 @@
 #include "Pikzel/Renderer/Camera.h"
+#include "Pikzel/Renderer/Frustum.h"
 #include "Pikzel/Renderer/LightSelection.h"
 #include "Pikzel/Scene/Components/Light.h"
 
@@ -57,7 +58,7 @@ MakeDirectional(const uint32_t id, const float intensity) {
 
 pk::LightSelection
 Select(const std::vector<pk::SceneLight>& lights, pk::LightHistory& history, const pk::LightLimits& limits = s_Limits, const rtm::vector4f cameraPosition = rtm::vector_zero()) {
-   return pk::SelectLights(lights, MakeViewProjection(), cameraPosition, limits, history);
+   return pk::SelectLights(lights, pk::CreateFrustum(MakeViewProjection()), cameraPosition, limits, history);
 }
 
 
@@ -163,7 +164,7 @@ TEST_CASE("A spot light counts as in view wherever its cone reaches", "[renderer
             const rtm::vector4f eye = rtm::vector_add(point, rtm::vector_set(0.0f, 0.0f, 0.001f));
             const auto view = pk::CreateLookAtMatrix(eye, point, rtm::vector_set(0.0f, 1.0f, 0.0f));
             const auto viewProjection = rtm::matrix_mul(view, pk::CreateOrthographicMatrix(0.001f, 0.001f, 0.0f, 0.002f));
-            CHECK(pk::IsLightInView(light, viewProjection));
+            CHECK(pk::IsLightInView(light, pk::CreateFrustum(viewProjection)));
          }
       }
    }

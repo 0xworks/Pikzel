@@ -19,7 +19,7 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | `ChooseReferenceIlluminance` | `examples/ModelViewer/Main.cpp` | ModelViewer's light meter: chooses what illuminance to expose for. |
 | `ChooseShadowLight`, `FitShadowCascades`, `CreateShadowPipeline` | `Renderer/SceneRenderer.cpp` | Chooses the shadow-casting light, fits the shadow cascades to the camera's view of the scene, and renders them each frame. |
 | `ChooseLocalShadows` | `Renderer/SceneRenderer.cpp` | Chooses the spot and point lights that cast shadows and sets up the passes that render their maps, each frame. |
-| `CreateCubeFaceViewMatrix`, `IsSphereInFrustum` | `Renderer/Camera.h`, `Renderer/Frustum.h` | The view for each face of a point light's shadow cube, and culling casters against each shadow map's view. |
+| `CreateCubeFaceViewMatrix`, `CreateFrustum`, `IsSphereInFrustum` | `Renderer/Camera.h`, `Renderer/Frustum.h` | The view for each face of a point light's shadow cube, and culling casters against each shadow map's view. |
 | `ComputeCascadeSplits`, `FitShadowCascade` | `Renderer/ShadowCascades.h` | Splits the camera's view into cascades and fits a directional light's shadow map to each. |
 | `CreateOrthographicMatrix` | `Renderer/Camera.h` | The reversed-Z orthographic projection a directional light's shadow map is rendered with. |
 | `HdrImageData` | `Asset/Image.h` | A decoded high dynamic range image. |
@@ -374,7 +374,7 @@ Both use the engine's reversed-Z perspective projection, with the far plane at i
 
 **Rendered every frame.** What a map holds depends only on its light and the scene, not the camera, so in a static scene it could be rendered once, for as long as the light keeps it. The scene renderer renders them every frame anyway, because it does not know what has moved: with no record of changes, re-rendering is the only way to be sure the maps are current. The cost is up to 28 extra depth passes per frame, kept down by culling (below). Engines with many lights usually update a few lights' maps per frame, or cache the static part of the scene and render only moving objects on top; both need to know what moved, and can be added when profiling shows the passes matter. See [SceneRenderer](SceneRenderer.md#local-shadow-maps).
 
-**Culling.** Each pass draws only casters inside its view (`IsSphereInFrustum`, which reads the view's planes straight out of its view-projection matrix) and within the light's range, if it has one. A cube face sees only a sixth of the space around the light, so most casters are skipped from most faces: in the shadow test scene, 45 draws instead of 104.
+**Culling.** Each pass draws only casters inside its view (`IsSphereInFrustum`, against planes that `CreateFrustum` reads straight out of the view's view-projection matrix, once per pass) and within the light's range, if it has one. A cube face sees only a sixth of the space around the light, so most casters are skipped from most faces: in the shadow test scene, 45 draws instead of 104.
 
 **Normal offset.** A perspective map's texels grow with distance from the light, so the normal offset grows with it: 1.5 texels at the point's distance from the light, scaled by `1 − N·L` (with the same floor) as for the cascades.
 

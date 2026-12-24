@@ -56,11 +56,11 @@ SortByEffect(std::vector<RankedLight>& lights, const std::vector<uint32_t>& chos
 
 
 LightSelection
-SelectLights(const std::span<const SceneLight> sceneLights, const rtm::matrix4x4f& viewProjection, const rtm::vector4f cameraPosition, const LightLimits& limits, LightHistory& history) {
+SelectLights(const std::span<const SceneLight> sceneLights, const Frustum& frustum, const rtm::vector4f cameraPosition, const LightLimits& limits, LightHistory& history) {
    std::vector<RankedLight> ranked;
    ranked.reserve(sceneLights.size());
    for (const SceneLight& sceneLight : sceneLights) {
-      if (IsLightInView(sceneLight.light, viewProjection)) {
+      if (IsLightInView(sceneLight.light, frustum)) {
          ranked.push_back({.light = &sceneLight, .effect = EstimateEffect(sceneLight.light, cameraPosition)});
       }
    }
@@ -103,7 +103,7 @@ GetSpotOuterAngle(const GpuLight& light) {
 
 
 bool
-IsLightInView(const GpuLight& light, const rtm::matrix4x4f& viewProjection) {
+IsLightInView(const GpuLight& light, const Frustum& frustum) {
    // A light with no range reaches everything.
    if (light.type == GpuLightType::Directional || light.inverseRange <= 0.0f) {
       return true;
@@ -111,7 +111,7 @@ IsLightInView(const GpuLight& light, const rtm::matrix4x4f& viewProjection) {
    const float range = 1.0f / light.inverseRange;
    const rtm::vector4f position = rtm::vector_load3(light.position.data());
    if (light.type == GpuLightType::Point) {
-      return IsSphereInFrustum(viewProjection, position, range);
+      return IsSphereInFrustum(frustum, position, range);
    }
 
    // A spot light reaches a cone with a rounded end, which fits in a smaller sphere than the whole
@@ -121,14 +121,14 @@ IsLightInView(const GpuLight& light, const rtm::matrix4x4f& viewProjection) {
    // behind the light, and only the whole range will do.
    const float outerAngle = GetSpotOuterAngle(light);
    if (outerAngle >= std::numbers::pi_v<float> / 2.0f) {
-      return IsSphereInFrustum(viewProjection, position, range);
+      return IsSphereInFrustum(frustum, position, range);
    }
    const float cosAngle = std::cos(outerAngle);
    const bool isNarrow = outerAngle < std::numbers::pi_v<float> / 4.0f;
    const float centerDistance = isNarrow ? range / (2.0f * cosAngle) : range * cosAngle;
    const float radius = isNarrow ? centerDistance : range * std::sin(outerAngle);
    const rtm::vector4f center = rtm::vector_mul_add(rtm::vector_load3(light.direction.data()), centerDistance, position);
-   return IsSphereInFrustum(viewProjection, center, radius);
+   return IsSphereInFrustum(frustum, center, radius);
 }
 
 }

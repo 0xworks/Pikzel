@@ -41,6 +41,7 @@ class Scene;
 class SwapChain;
 struct SkyLight;
 struct Frame;
+struct Frustum;
 struct MeshInstance;
 class RenderTarget;
 struct ScissorRect;
@@ -468,7 +469,7 @@ private:
    // so that the depth test rejects most hidden pixels before they are shaded: shading costs far
    // more than the extra mesh and material binds. Pipelines are still grouped, with alpha-tested
    // surfaces last, since a shader that can discard limits early depth testing.
-   void SortVisibleOpaqueItems(const rtm::matrix4x4f& viewProjection, const rtm::vector4f& eye);
+   void SortVisibleOpaqueItems(const Frustum& frustum, const rtm::vector4f& eye);
 
    // Draws every posed skeleton as lines, if the view asks for them (see
    // SceneView::isSkeletonViewEnabled), and the view's debug lines, inside the tone mapping

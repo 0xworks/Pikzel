@@ -19,7 +19,7 @@ This document describes the first layer of the renderer: getting a GPU device, p
 | `Shader` | `Renderer/Shader.h` | Loads one entry point compiled at build time (SPIR-V or DXIL, for the device's API). |
 | `Float4x4`, `Float3x4`, `ToFloat4x4`, `ToFloat3x4` | `Renderer/ShaderTypes.h` | Fixed-layout types that mirror shader data, converted explicitly from RTM. |
 | `CreateLookAtMatrix`, `CreatePerspectiveMatrix`, `CreateOrthographicMatrix`, `CreateCubeFaceViewMatrix` | `Renderer/Camera.h` | View and projection matrices in the engine's coordinate conventions. |
-| `IsSphereInFrustum` | `Renderer/Frustum.h` | Whether a bounding sphere can appear in a view, for culling draws. |
+| `Frustum`, `IsSphereInFrustum` | `Renderer/Frustum.h` | The planes around what a view sees, and whether a bounding sphere can appear in it, for culling draws. |
 | `ComputeCascadeSplits`, `FitShadowCascade` | `Renderer/ShadowCascades.h` | Cascaded shadow map fitting for a directional light: where each cascade begins and ends, and the light's view-projection for each. |
 | `Format` | `Renderer/Format.h` | The texture, depth and vertex formats the engine uses. |
 | `CompareOp` | `Renderer/CompareOp.h` | Comparisons for the depth test and for comparison samplers. |
