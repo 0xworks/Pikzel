@@ -1524,14 +1524,18 @@ PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& c
 
    // Every material in the project, named with the model it comes from, as several models'
    // materials often share names ("Material.001"). A material file's name is its file's.
-   std::vector<std::pair<std::string, AssetId>> choices = {{std::string(*FindPrimitiveAssetName(GetPrimitiveMaterialId())), GetPrimitiveMaterialId()}};
-   for (const AssetSource& source : assets.GetSources()) {
-      for (const AssetInfo& asset : source.assets) {
-         if (asset.type == AssetType::Material) {
-            choices.emplace_back(source.importer == AssetImporter::Material ? asset.name : std::format("{} ({})", asset.name, Filesystem::ToUtf8(source.path.filename())), asset.id);
+   // Listed only while a list is open, as a project may have thousands.
+   const auto listMaterials = [&assets] {
+      std::vector<std::pair<std::string, AssetId>> choices = {{std::string(*FindPrimitiveAssetName(GetPrimitiveMaterialId())), GetPrimitiveMaterialId()}};
+      for (const AssetSource& source : assets.GetSources()) {
+         for (const AssetInfo& asset : source.assets) {
+            if (asset.type == AssetType::Material) {
+               choices.emplace_back(source.importer == AssetImporter::Material ? asset.name : std::format("{} ({})", asset.name, Filesystem::ToUtf8(source.path.filename())), asset.id);
+            }
          }
       }
-   }
+      return choices;
+   };
 
    for (std::size_t i = 0; i < mesh->submeshes.size(); ++i) {
       const ScopedId id(static_cast<int>(i));
@@ -1547,8 +1551,9 @@ PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& c
          if (ImGui::Selectable(ownName.c_str(), !current)) {
             chosen = AssetId{};
          }
-         for (const auto& [name, choice] : choices) {
-            const ScopedId choiceId(&choice);
+         int choiceIndex = 0;
+         for (const auto& [name, choice] : listMaterials()) {
+            const ScopedId choiceId(choiceIndex++);
             if (ImGui::Selectable(name.c_str(), current == choice)) {
                chosen = choice;
             }

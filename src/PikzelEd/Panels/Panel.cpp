@@ -46,6 +46,14 @@ Panel::DrawContents(EditorContext& context) {
 }
 
 
+void
+Panel::Render(CommandList&, uint32_t) {}
+
+
+void
+Panel::InvalidateAssets(std::span<const AssetId>) {}
+
+
 const std::string&
 Panel::GetName() const {
    return m_Name;

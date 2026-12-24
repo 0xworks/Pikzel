@@ -608,7 +608,7 @@ AssetBrowserPanel::InvalidateAssets(const std::span<const AssetId> ids) {
 
 
 void
-AssetBrowserPanel::RenderThumbnails(CommandList& commandList, const uint32_t inFlightIndex) {
+AssetBrowserPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
    m_Thumbnails.Render(commandList, inFlightIndex);
 }
 
@@ -716,6 +716,7 @@ AssetBrowserPanel::OnImGui(EditorContext&) {
       ImGui::EndTable();
    }
    DrawDeleteConfirmation();
+   DrawUnappliedSettingsPopup();
 
    if (std::exchange(m_IsRefreshRequested, false)) {
       m_Callbacks.onRefresh();
@@ -743,17 +744,7 @@ AssetBrowserPanel::OnImGui(EditorContext&) {
       }
    }
    if (std::exchange(m_IsApplyRequested, false)) {
-      try {
-         const AssetSource* source = m_Database.FindSource(m_EditedSettingsSource);
-         if (source != nullptr && source->importer == AssetImporter::Texture) {
-            m_Database.SetImportSettings(m_EditedSettingsSource, m_EditedTextureSettings);
-         } else {
-            m_Database.SetImportSettings(m_EditedSettingsSource, m_EditedSettings);
-         }
-         m_ReimportRequest = m_EditedSettingsSource;
-      } catch (const std::exception& e) {
-         m_Toasts.Show(e.what(), ToastKind::Error);
-      }
+      ApplySettings();
    }
    if (const std::optional<AssetId> source = std::exchange(m_ReimportRequest, std::nullopt)) {
       m_Callbacks.onCompile({&*source, 1});
@@ -1480,21 +1471,152 @@ AssetBrowserPanel::DrawUsedBy(const std::span<const AssetInfo> assets) {
 }
 
 
-// The settings shown are a copy, edited freely and written to the source only when applied. A
-// different source being selected starts the copy afresh.
-void
-AssetBrowserPanel::StartEditingSettings(const AssetSource& source) {
-   if (m_EditedSettingsSource != source.id) {
-      m_EditedSettingsSource = source.id;
-      m_EditedSettings = source.settings;
-      m_EditedTextureSettings = source.textureSettings;
+// Settings that match the source's are not edits, and nor are those that are as they were taken:
+// the source's have then been changed elsewhere, such as by version control.
+bool
+AssetBrowserPanel::HasUnappliedSettings() const {
+   const AssetSource* source = m_Database.FindSource(m_EditedSettingsSource);
+   if (source == nullptr) {
+      return false;
    }
+   if (source->importer == AssetImporter::Texture) {
+      return m_EditedTextureSettings != source->textureSettings && m_EditedTextureSettings != m_OriginalTextureSettings;
+   }
+   // Clips' events are the clip viewer's to change.
+   ModelImportSettings edited = m_EditedSettings;
+   ModelImportSettings original = m_OriginalSettings;
+   SyncClipEvents(edited, source->settings);
+   SyncClipEvents(original, source->settings);
+   return edited != source->settings && edited != original;
+}
+
+
+std::string
+AssetBrowserPanel::GetEditedSettingsName() const {
+   const AssetSource* source = m_Database.FindSource(m_EditedSettingsSource);
+   return source != nullptr ? Filesystem::ToUtf8(source->path.filename()) : std::string();
+}
+
+
+bool
+AssetBrowserPanel::ApplySettings() {
+   if (!HasUnappliedSettings()) {
+      return true;
+   }
+   const AssetSource& source = *m_Database.FindSource(m_EditedSettingsSource);
+   try {
+      if (IsBeingCompiled(source)) {
+         throw std::runtime_error("it is being compiled. Apply them again once that is done.");
+      }
+      if (source.importer == AssetImporter::Texture) {
+         m_Database.SetImportSettings(source.id, m_EditedTextureSettings);
+      } else {
+         SyncClipEvents(m_EditedSettings, source.settings);
+         m_Database.SetImportSettings(source.id, m_EditedSettings);
+      }
+   } catch (const std::exception& e) {
+      m_Toasts.Show(std::format("The import settings of '{}' were not applied: {}", GetEditedSettingsName(), e.what()), ToastKind::Error);
+      return false;
+   }
+   m_Callbacks.onCompile({&m_EditedSettingsSource, 1});
+   return true;
+}
+
+
+// With nothing unapplied, the copy is taken again every time, so that it follows the source's
+// settings if they change elsewhere.
+bool
+AssetBrowserPanel::StartEditingSettings(const AssetSource& source) {
+   if (HasUnappliedSettings()) {
+      if (m_EditedSettingsSource == source.id) {
+         return true;
+      }
+      if (!m_IsSettingsPopupOpen) {
+         m_IsSettingsPopupRequested = true;
+      }
+      return false;
+   }
+   m_EditedSettingsSource = source.id;
+   m_EditedSettings = source.settings;
+   m_EditedTextureSettings = source.textureSettings;
+   m_OriginalSettings = source.settings;
+   m_OriginalTextureSettings = source.textureSettings;
+   return true;
+}
+
+
+void
+AssetBrowserPanel::SelectEditedSource() {
+   if (const AssetSource* source = m_Database.FindSource(m_EditedSettingsSource)) {
+      SetLocation({.folder = source->path.parent_path()});
+      m_Selection = {.path = source->path};
+   }
+}
+
+
+// What was selected stays selected while this asks, and its settings are shown once the edits have
+// been applied or discarded. Cancelling goes back to the edits. So does anything else that closes
+// the popup, as the editor's own popup does if it opens over it (see
+// AssetEditorPanel::DrawUnappliedEditsPopup), rather than asking again at once.
+void
+AssetBrowserPanel::DrawUnappliedSettingsPopup() {
+   constexpr const char* popupName = "Import Settings Not Applied";
+   if (std::exchange(m_IsSettingsPopupRequested, false)) {
+      ImGui::OpenPopup(popupName);
+      m_IsSettingsPopupOpen = true;
+   }
+   if (!ImGui::BeginPopupModal(popupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      if (m_IsSettingsPopupOpen && !ImGui::IsPopupOpen(popupName)) {
+         m_IsSettingsPopupOpen = false;
+         SelectEditedSource();
+      }
+      return;
+   }
+   const auto close = [this] {
+      m_IsSettingsPopupOpen = false;
+      ImGui::CloseCurrentPopup();
+   };
+   const AssetSource* source = m_Database.FindSource(m_EditedSettingsSource);
+   // The file may be deleted outside the editor meanwhile, and the edits with it.
+   if (source == nullptr) {
+      close();
+      ImGui::EndPopup();
+      return;
+   }
+   ImGui::TextUnformatted(std::format("The import settings of '{}' have changes that have not been applied.", GetEditedSettingsName()).c_str());
+   ImGui::Spacing();
+   const bool isBeingCompiled = IsBeingCompiled(*source);
+   {
+      const ScopedDisabled disabled(isBeingCompiled);
+      if (ImGui::Button("Apply & Reimport")) {
+         close();
+         if (!ApplySettings()) {
+            SelectEditedSource();
+         }
+      }
+   }
+   if (isBeingCompiled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip("It is being compiled. The changes can be applied once that is done.");
+   }
+   ImGui::SameLine();
+   if (ImGui::Button("Discard")) {
+      close();
+      m_EditedSettingsSource = {};
+   }
+   ImGui::SameLine();
+   if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+      close();
+      SelectEditedSource();
+   }
+   ImGui::EndPopup();
 }
 
 
 void
 AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
-   StartEditingSettings(source);
+   if (!StartEditingSettings(source)) {
+      return;
+   }
    SyncClipEvents(m_EditedSettings, source.settings);
 
    if (const PropertyTable table("ImportSettings"); table) {
@@ -1506,7 +1628,7 @@ AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
       ImGui::SetItemTooltip("How many frames a second animations are resampled at to make clips.");
    }
    DrawClipSettings(source);
-   if (DrawApplyButtons(source, m_EditedSettings != source.settings)) {
+   if (DrawApplyButtons(source)) {
       m_EditedSettings = source.settings;
    }
 }
@@ -1514,7 +1636,9 @@ AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
 
 void
 AssetBrowserPanel::DrawTextureSettings(const AssetSource& source) {
-   StartEditingSettings(source);
+   if (!StartEditingSettings(source)) {
+      return;
+   }
    if (const PropertyTable table("ImportSettings"); table) {
       static constexpr std::array<const char*, 2> colorSpaces = {"Data (linear)", "Color (sRGB)"};
       int colorSpace = static_cast<int>(m_EditedTextureSettings.colorSpace);
@@ -1531,7 +1655,7 @@ AssetBrowserPanel::DrawTextureSettings(const AssetSource& source) {
       }
       ImGui::SetItemTooltip("How the texture is compressed, to a quarter of its size. Automatic uses Normal Map for a normal map named as one, and Standard for anything else. Normal Map keeps only red and green. None is exact, for gradients and lookup tables. An image whose size is not a multiple of 4 each way is never compressed.");
    }
-   if (DrawApplyButtons(source, m_EditedTextureSettings != source.textureSettings)) {
+   if (DrawApplyButtons(source)) {
       m_EditedTextureSettings = source.textureSettings;
    }
 }
@@ -1541,9 +1665,9 @@ AssetBrowserPanel::DrawTextureSettings(const AssetSource& source) {
 // Unchanged, the source can be reimported with the settings it has. Only one or the other is
 // offered, so that there is no reimporting that quietly ignores changes not yet applied.
 bool
-AssetBrowserPanel::DrawApplyButtons(const AssetSource& source, const bool isChanged) {
+AssetBrowserPanel::DrawApplyButtons(const AssetSource& source) {
    ImGui::Spacing();
-   if (!isChanged) {
+   if (!HasUnappliedSettings()) {
       if (ImGui::Button(PKZL_ICON_ARROWS_COUNTER_CLOCKWISE " Reimport")) {
          m_ReimportRequest = source.id;
       }

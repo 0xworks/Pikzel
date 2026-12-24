@@ -1,12 +1,17 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
 #include "PikzelEd/EditorContext.h"
 
 #include <imgui.h>
 
+#include <cstdint>
+#include <span>
 #include <string>
 
 namespace Pikzel {
+
+class CommandList;
 
 // The type of the drag and drop payload for an entity dragged from the hierarchy, which other
 // panels may accept. The payload is the entity's Id, which, unlike its handle, cannot come to
@@ -42,6 +47,14 @@ public:
    // hierarchy, properties and viewport of its own (see PrefabEditorPanel). The panel's own
    // window, name and open state play no part.
    void DrawContents(EditorContext& context);
+
+   // Records rendering whatever images the panel draws for itself, such as a preview. Called every
+   // frame after the UI, whether or not the panel is open. Most panels have none.
+   virtual void Render(CommandList& commandList, uint32_t inFlightIndex);
+   // Forgets what the panel keeps of assets that a compile changed, so that it reads them again.
+   // Called once the asset manager has forgotten its own copies (AssetManager::Invalidate). Most
+   // panels keep nothing.
+   virtual void InvalidateAssets(std::span<const AssetId> ids);
 
    const std::string& GetName() const;
    // The icon, the name and the window's ID (see above).

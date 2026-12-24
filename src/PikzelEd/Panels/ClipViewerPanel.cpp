@@ -12,12 +12,12 @@
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
-#include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelEd/SunLight.h"
 #include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
@@ -51,9 +51,6 @@ namespace {
 // The textures start small; the first frame resizes them to the panel.
 constexpr uint32_t s_InitialSize = 64;
 
-// The preview's sun, as bright as the editor's default scene's, and exposed for it.
-constexpr float s_SunIlluminance = 100'000.0f;
-
 // Breadcrumbs are dropped this often, in seconds of the editor's time, while the character
 // moves, and fade away over s_BreadcrumbLifetime.
 constexpr float s_BreadcrumbInterval = 1.0f / 15.0f;
@@ -64,13 +61,7 @@ constexpr float s_BreadcrumbLifetime = 3.0f;
 // the side of it seen first is lit, and a sky to go with it.
 void
 AddLighting(Scene& scene) {
-   const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
-   const rtm::vector4f to = rtm::vector_normalize3(rtm::vector_set(-0.4f, -0.8f, -0.45f));
-   const rtm::vector4f axis = rtm::vector_cross3(from, to);
-   const float w = 1.0f + rtm::vector_dot3(from, to);
-   const Entity sun = scene.CreateEntity("Sun");
-   scene.Get<Transform>(sun).Rotation = rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), w));
-   scene.Add<Light>(sun, Light{.Type = LightType::Directional, .Color = {1.0f, 0.96f, 0.9f}, .Intensity = s_SunIlluminance});
+   AddSun(scene, rtm::vector_set(-0.4f, -0.8f, -0.45f));
    scene.Add<SkyLight>(scene.CreateEntity("Sky Light"));
 }
 
@@ -216,7 +207,7 @@ ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& im
 , m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
 , m_Image(imGuiRenderer, m_ColorTexture)
 , m_Grid(device, ViewportPanel::ColorFormat, ViewportPanel::DepthFormat)
-, m_Ev100(ComputeMeteredEv100(s_SunIlluminance)) {
+, m_Ev100(ComputeMeteredEv100(SunIlluminance)) {
    // Opened by choosing a clip to view.
    SetOpenByDefault(false);
 }
@@ -420,7 +411,7 @@ ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) 
    }
    m_IsImagePlaced = false;
 
-   // As the viewport renders the scene (see ViewportPanel::Render).
+   // As the viewport renders the scene (see ViewportPanel::RenderScene).
    commandList.TransitionTexture(m_ColorTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
    commandList.TransitionTexture(m_DepthTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
    m_AreTexturesNew = false;

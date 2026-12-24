@@ -49,7 +49,7 @@ public:
    void Open(AssetId source);
 
    // Forgets the skeleton's joints, which a recompile may have changed.
-   void InvalidateAssets(std::span<const AssetId> ids);
+   void InvalidateAssets(std::span<const AssetId> ids) override;
 
    bool HasUnappliedEdits() const override;
    const std::string& GetAssetName() const override;

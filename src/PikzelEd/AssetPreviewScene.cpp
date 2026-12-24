@@ -1,4 +1,5 @@
 #include "PikzelEd/AssetPreviewScene.h"
+#include "PikzelEd/SunLight.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Renderer/Exposure.h"
@@ -11,7 +12,6 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 
-#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <span>
@@ -34,22 +34,12 @@ FindModel(const AssetDatabase& database, const AssetId id) {
 }
 
 
-// The rotation turning -Z, a light's unturned direction, to direction.
-rtm::quatf
-RotationTowards(const rtm::vector4f direction) {
-   const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
-   const rtm::vector4f to = rtm::vector_normalize3(direction);
-   const rtm::vector4f axis = rtm::vector_cross3(from, to);
-   const float w = 1.0f + rtm::vector_dot3(from, to);
-   return rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), w));
-}
-
 }
 
 
 float
 GetPreviewEv100() {
-   return ComputeMeteredEv100(PreviewSunIlluminance) - 0.5f;
+   return ComputeMeteredEv100(SunIlluminance) - 0.5f;
 }
 
 
@@ -59,14 +49,12 @@ AddPreviewLighting(Scene& scene, const std::optional<AssetId> panorama, const bo
       scene.Add<SkyLight>(scene.CreateEntity("Sky Light"), SkyLight{.Panorama = *panorama});
       return;
    }
-   const Entity sun = scene.CreateEntity("Sun");
-   scene.Get<Transform>(sun).Rotation = RotationTowards(rtm::vector_set(0.45f, -0.6f, -0.65f));
-   scene.Add<Light>(sun, Light{.Type = LightType::Directional, .Color = {1.0f, 0.96f, 0.9f}, .Intensity = PreviewSunIlluminance});
+   AddSun(scene, rtm::vector_set(0.45f, -0.6f, -0.65f));
    // A studio's fill: cooler and much weaker than the key, low, from the other side of the
    // camera. The renderer shadows only the brightest directional light, so it casts none.
    const Entity fill = scene.CreateEntity("Fill Light");
-   scene.Get<Transform>(fill).Rotation = RotationTowards(rtm::vector_set(-0.7f, -0.15f, -0.7f));
-   scene.Add<Light>(fill, Light{.Type = LightType::Directional, .Color = {0.9f, 0.95f, 1.0f}, .Intensity = PreviewSunIlluminance * 0.35f});
+   scene.Get<Transform>(fill).Rotation = GetLightRotation(rtm::vector_set(-0.7f, -0.15f, -0.7f));
+   scene.Add<Light>(fill, Light{.Type = LightType::Directional, .Color = {0.9f, 0.95f, 1.0f}, .Intensity = SunIlluminance * 0.35f});
    scene.Add<SkyLight>(scene.CreateEntity("Sky Light"), SkyLight{.IsBackgroundVisible = isBackgroundVisible});
 }
 

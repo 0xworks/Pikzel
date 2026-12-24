@@ -82,11 +82,11 @@ public:
    void Open(AssetId source);
 
    // Records rendering the preview, if the panel showed it this frame.
-   void Render(CommandList& commandList, uint32_t inFlightIndex);
+   void Render(CommandList& commandList, uint32_t inFlightIndex) override;
 
    // Forgets the meshes offered for fitting, and the preview's copies of assets, which a recompile
    // may have changed. Call AssetManager::Invalidate first.
-   void InvalidateAssets(std::span<const AssetId> ids);
+   void InvalidateAssets(std::span<const AssetId> ids) override;
 
    bool HasUnappliedEdits() const override;
    const std::string& GetAssetName() const override;

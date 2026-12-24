@@ -48,6 +48,11 @@ struct AssetSource;
 //    for how they are imported (graphs, bone masks, materials, ragdolls, clips), are never edited
 //    here, but in an editor of their own, reached through the callbacks.
 //
+//    Settings are edited on a copy, one source's at a time, until they are applied. Selecting
+//    something that has none keeps the copy; selecting another source with settings needs it, so
+//    the panel first asks whether to apply or discard edits not applied, as the asset editors do
+//    (see AssetEditorPanel). The editor asks about them too before it closes.
+//
 // Files on disk and the database
 // ------------------------------
 // The panes are drawn from the database's list of sources (see AssetDatabase), with what it
@@ -106,10 +111,20 @@ public:
 
    // Forgets what was read from compiled files, and the thumbnails, after a compile changed
    // them. Call AssetManager::Invalidate first.
-   void InvalidateAssets(std::span<const AssetId> ids);
+   void InvalidateAssets(std::span<const AssetId> ids) override;
 
    // Records making the next thumbnail asked for (see AssetThumbnails::Render).
-   void RenderThumbnails(CommandList& commandList, uint32_t inFlightIndex);
+   void Render(CommandList& commandList, uint32_t inFlightIndex) override;
+
+   // Whether a source's import settings have been edited and not applied. False once its file is
+   // no longer in the project, as there is then nothing to apply them to.
+   bool HasUnappliedSettings() const;
+   // The file name of the source whose settings are being edited, for asking about them.
+   std::string GetEditedSettingsName() const;
+   // Saves the edited settings and has the source reimported with them. Returns whether nothing is
+   // left unapplied. If they cannot be saved, they are kept, and a toast says why. Not to be called
+   // while the panel is being drawn.
+   bool ApplySettings();
 
 protected:
    void OnImGui(EditorContext& context) override;
@@ -165,13 +180,19 @@ private:
    void HandleContentKeys(const std::vector<Item>& items);
 
    // A model or image file's import settings.
-   void StartEditingSettings(const AssetSource& source);
+   //
+   // Has the edited copy be source's, and returns true, unless it holds edits to another source
+   // that are not applied: then it asks about those, and there is nothing to show yet.
+   bool StartEditingSettings(const AssetSource& source);
+   // Goes back to the source whose settings are being edited.
+   void SelectEditedSource();
+   void DrawUnappliedSettingsPopup();
    void DrawModelSettings(const AssetSource& source);
    void DrawClipSettings(const AssetSource& source);
    void DrawTextureSettings(const AssetSource& source);
    // Apply & Reimport and Revert for changed settings, or Reimport for unchanged ones. Returns
    // whether Revert was clicked.
-   bool DrawApplyButtons(const AssetSource& source, bool isChanged);
+   bool DrawApplyButtons(const AssetSource& source);
    // Reads the joints of the source's skeletons into m_Joints, unless they are already there.
    void LoadJoints(const AssetSource& source);
 
@@ -232,6 +253,13 @@ private:
    ModelImportSettings m_EditedSettings;
    TextureImportSettings m_EditedTextureSettings;
    AssetId m_EditedSettingsSource;
+   // The settings as they were taken, to tell edits made here from a .meta file changed elsewhere.
+   ModelImportSettings m_OriginalSettings;
+   TextureImportSettings m_OriginalTextureSettings;
+   // Whether to open the popup asking about edits not applied, and whether it has been opened and
+   // not yet answered.
+   bool m_IsSettingsPopupRequested = false;
+   bool m_IsSettingsPopupOpen = false;
    // The joints of the selected model's skeletons, and which source they are of.
    std::vector<JointChoice> m_Joints;
    AssetId m_JointsSource;

@@ -130,7 +130,7 @@ public:
    // pick made when inFlightIndex was last used. WorldTransforms must be up to date.
    // debugLines are drawn over the scene (see SceneView::debugLines), and gameUi over that, if
    // there is one and the viewport is showing the game's camera.
-   void Render(const Scene& scene, std::span<const DebugLine> debugLines, CommandList& commandList, uint32_t inFlightIndex, const ViewportGameUi* gameUi = nullptr);
+   void RenderScene(const Scene& scene, std::span<const DebugLine> debugLines, CommandList& commandList, uint32_t inFlightIndex, const ViewportGameUi* gameUi = nullptr);
 
    // The size of the viewport's image, in pixels, as of the last OnImGui: the size of the view the
    // game is drawn in, which its UI is laid out for.

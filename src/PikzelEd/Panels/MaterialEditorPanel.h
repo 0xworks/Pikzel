@@ -103,11 +103,11 @@ public:
    void StopEditingIfClosed();
 
    // Records rendering the preview into the panel's image, if the panel was drawn this frame.
-   void Render(CommandList& commandList, uint32_t inFlightIndex);
+   void Render(CommandList& commandList, uint32_t inFlightIndex) override;
 
    // Forgets the preview's GPU copies of assets that were recompiled, and the texture list, which
    // may have changed. Call AssetManager::Invalidate first.
-   void InvalidateAssets(std::span<const AssetId> ids);
+   void InvalidateAssets(std::span<const AssetId> ids) override;
 
    bool HasUnappliedEdits() const override;
    const std::string& GetAssetName() const override;

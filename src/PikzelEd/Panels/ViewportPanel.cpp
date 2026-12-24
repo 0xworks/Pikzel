@@ -153,7 +153,7 @@ ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiR
 
 
 void
-ViewportPanel::Render(const Scene& scene, const std::span<const DebugLine> debugLines, CommandList& commandList, const uint32_t inFlightIndex, const ViewportGameUi* gameUi) {
+ViewportPanel::RenderScene(const Scene& scene, const std::span<const DebugLine> debugLines, CommandList& commandList, const uint32_t inFlightIndex, const ViewportGameUi* gameUi) {
    // Before anything else: a pick made in this slot's previous frame is finished now, even if
    // the panel is hidden this frame.
    CollectPick(scene, inFlightIndex);

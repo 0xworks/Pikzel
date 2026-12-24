@@ -129,11 +129,11 @@ public:
    void Update(float deltaTime);
 
    // Records rendering the preview into the panel's image, if the panel was drawn this frame.
-   void Render(CommandList& commandList, uint32_t inFlightIndex);
+   void Render(CommandList& commandList, uint32_t inFlightIndex) override;
 
    // Forgets loaded copies of assets that were recompiled, and rebuilds the preview if its model
    // or clip was among them. Call AssetManager::Invalidate first.
-   void InvalidateAssets(std::span<const AssetId> ids);
+   void InvalidateAssets(std::span<const AssetId> ids) override;
 
    bool HasUnappliedEdits() const override;
    const std::string& GetAssetName() const override;

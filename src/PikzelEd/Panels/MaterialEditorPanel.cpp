@@ -8,13 +8,13 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
-#include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelAssetPipeline/MaterialFile.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelEd/SunLight.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
@@ -25,7 +25,6 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
-#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
@@ -47,22 +46,13 @@ namespace {
 // The textures start small; the first frame resizes them to the panel.
 constexpr uint32_t s_InitialSize = 64;
 
-// The preview's sun, as bright as the editor's default scene's, and exposed for it.
-constexpr float s_SunIlluminance = 100'000.0f;
-
 
 // A sun from above, behind the camera's left shoulder, so that the side of the shape facing the
 // camera is lit, with its highlight and its shading towards the far edge in view, and a sky for
 // the material to reflect.
 void
 AddLighting(Scene& scene) {
-   const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
-   const rtm::vector4f to = rtm::vector_normalize3(rtm::vector_set(0.45f, -0.6f, -0.65f));
-   const rtm::vector4f axis = rtm::vector_cross3(from, to);
-   const float w = 1.0f + rtm::vector_dot3(from, to);
-   const Entity sun = scene.CreateEntity("Sun");
-   scene.Get<Transform>(sun).Rotation = rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), w));
-   scene.Add<Light>(sun, Light{.Type = LightType::Directional, .Color = {1.0f, 0.96f, 0.9f}, .Intensity = s_SunIlluminance});
+   AddSun(scene, rtm::vector_set(0.45f, -0.6f, -0.65f));
    scene.Add<SkyLight>(scene.CreateEntity("Sky Light"));
 }
 
@@ -177,7 +167,7 @@ MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRend
 , m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
 , m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
 , m_Image(imGuiRenderer, m_ColorTexture)
-, m_Ev100(ComputeMeteredEv100(s_SunIlluminance)) {
+, m_Ev100(ComputeMeteredEv100(SunIlluminance)) {
    // Opened by choosing a material to edit.
    SetOpenByDefault(false);
    AddLighting(m_Scene);
@@ -366,7 +356,7 @@ MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlightInd
    }
    m_IsImagePlaced = false;
 
-   // As the viewport renders the scene (see ViewportPanel::Render). The assets are asked for
+   // As the viewport renders the scene (see ViewportPanel::RenderScene). The assets are asked for
    // every frame, as the editor asks for its scene's, so that a material or texture that was
    // recompiled or replaced is loaded again.
    m_Renderer->LoadAssets(m_Scene);

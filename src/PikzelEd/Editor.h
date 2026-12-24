@@ -564,15 +564,14 @@ private:
    std::vector<std::unique_ptr<Panel>> m_Panels;
    // Also in m_Panels. The editor renders its scene each frame.
    ViewportPanel* m_Viewport = nullptr;
-   // Also in m_Panels. Told what each compile changed.
+   // Also in m_Panels. Asked about import settings not applied before the editor closes.
    AssetBrowserPanel* m_AssetBrowser = nullptr;
-   // Also in m_Panels. Updated and rendered each frame, as its preview is a scene of its own.
+   // Also in m_Panels. Updated each frame, as its preview is a scene of its own.
    ClipViewerPanel* m_ClipViewer = nullptr;
-   // Also in m_Panels. Rendered each frame, as its preview is a scene of its own.
+   // Also in m_Panels. The editor opens the chosen asset in it, as in the three below.
    MaterialEditorPanel* m_MaterialEditor = nullptr;
    // Also in m_Panels. Its edited ragdoll is drawn in the viewport each frame.
    RagdollEditorPanel* m_RagdollEditor = nullptr;
-   // Also in m_Panels. Told what each compile changed.
    BoneMaskEditorPanel* m_BoneMaskEditor = nullptr;
    AssetViewerPanel* m_AssetViewer = nullptr;
    // The four of the panels above that edit an asset's source, for what is common to them: whether
@@ -580,7 +579,7 @@ private:
    std::vector<AssetEditorPanel*> m_AssetEditors;
    // Also in m_Panels. Refreshed whenever the scripts are built.
    ScriptsPanel* m_ScriptsPanel = nullptr;
-   // Also in m_Panels. Updated and rendered each frame, as its prefab is a document of its own.
+   // Also in m_Panels. Updated each frame, as its prefab is a document of its own.
    PrefabEditorPanel* m_PrefabEditor = nullptr;
    // Also in m_Panels. Asked about its unsaved graphs before the editor closes.
    GraphPanel* m_GraphPanel = nullptr;

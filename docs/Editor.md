@@ -27,6 +27,7 @@ Within `src/PikzelEd`, the code that changes a document but draws nothing is a s
 | `DrawField`, `RotationEditor` | `PikzelImGui/FieldWidgets.h` | A property row for a described field of any struct, chosen by its `FieldType`; rotations edited as Euler angles. |
 | `GraphEditor`, `GraphHistory` | `PikzelImGui/GraphEditor.h`, `GraphHistory.h` | The node graph editor widget and its undo history (see [NodeGraph.md](NodeGraph.md#the-editor)). |
 | `ScopedId`, `ScopedStyle`, ... | `PikzelImGui/Scoped.h` | RAII guards for ImGui's push/pop pairs. |
+| `SunLight` | `PikzelEd/SunLight.h` | The sun that new scenes and the previews are lit by. |
 | `Panel` | `PikzelEd/Panels/Panel.h` | A dockable window. |
 | `EditorContext` | `PikzelEd/EditorContext.h` | The state panels share and entity edits work on (scene, selection, undo history, assets). |
 | `AssetBrowserPanel` | `PikzelEd/Panels/AssetBrowserPanel.h` | Folders, content and details panes over the Assets folder; creating, renaming and deleting files; import settings; dragging assets out. |
@@ -157,11 +158,11 @@ An `ImTextureID` is the address of the `DescriptorSet` that binds the texture. `
 The scene is rendered off screen into a texture the size of the viewport panel, and the panel draws that texture as an ImGui image. Each frame has two steps, because ImGui decides layout while the UI is built, but GPU work is recorded only once a frame begins:
 
 1. While the UI is built, `ViewportPanel::OnImGui` works out the panel's size, recreates the textures if it changed, places the image, draws the transform gizmo, and handles camera input and clicks.
-2. In the frame, `ViewportPanel::Render` renders the scene into the texture, outlines the selection (see [The selection outline](#the-selection-outline)), and, after a click, runs the entity id pass (see [Picking](#picking)).
+2. In the frame, `ViewportPanel::RenderScene` renders the scene into the texture, outlines the selection (see [The selection outline](#the-selection-outline)), and, after a click, runs the entity id pass (see [Picking](#picking)).
 
 ```
 BeginFrame (ImGui)  ->  build UI  ->  UpdateWorldTransforms  ->  SwapChain::BeginFrame
-   ->  ViewportPanel::Render: color texture ShaderResource -> ColorAttachment, render scene, outline selection, -> ShaderResource
+   ->  ViewportPanel::RenderScene: color texture ShaderResource -> ColorAttachment, render scene, outline selection, -> ShaderResource
    ->  ImGuiLayer::Render: draw the UI (sampling the viewport texture) into the back buffer
    ->  SwapChain::EndFrame
 ```
@@ -235,7 +236,7 @@ Clicking an entity in the viewport selects it; clicking empty space clears the s
 **Getting the result back.** The CPU cannot read GPU memory the moment a command is recorded: the frame has not run yet, and the GPU runs a frame or two behind. Waiting for it (`WaitIdle`) would stall the editor for a frame on every click. Instead:
 
 1. The clicked pixel is copied (`CommandList::CopyTextureToBuffer`) into a small host-readable buffer, one per frame in flight.
-2. When that in-flight slot comes round again, `SwapChain::BeginFrame` has already waited for the GPU to finish the frame that used it, so `ViewportPanel::Render` reads the buffer then (`CollectPick`).
+2. When that in-flight slot comes round again, `SwapChain::BeginFrame` has already waited for the GPU to finish the frame that used it, so `ViewportPanel::RenderScene` reads the buffer then (`CollectPick`).
 3. The next time the UI is built, the selection changes to the entity found.
 
 The selection therefore changes two or three frames after the click, which is too short to notice, and nothing ever waits for the GPU. The same pattern suits any small GPU result the CPU needs: occlusion query counts, GPU timings, or the depth under the mouse.
@@ -261,7 +262,7 @@ The width is 2 logical pixels, scaled by the display scale like the rest of the 
 
 ## Panels and shared state
 
-A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. Panels never talk to each other. They share an `EditorContext`, which holds the scene, the current selection, the component registry, the undo history and the project's assets: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
+A `Panel` is a dockable ImGui window with a name and an open flag that the View menu toggles. `Panel` has two virtual functions that do nothing by default, and that the editor calls on every panel, so that a new panel is not forgotten: `Render`, each frame after the UI, for panels that draw images of their own, and `InvalidateAssets`, after each compile, for those that keep copies of assets. Panels never talk to each other. They share an `EditorContext`, which holds the scene, the current selection, the component registry, the undo history and the project's assets: the hierarchy writes the selection, the properties panel reads it. A panel can be added, removed or studied on its own.
 
 **Revealing the selection.** The selection can change without the hierarchy's involvement, by picking in the viewport or adding a model. The hierarchy then opens the selected entity's ancestors and, if the entity is out of view, scrolls to centre it. It notices by comparing the selection with the one it saw last frame, rather than being told: panels share state, not messages, and a selection made while the hierarchy was closed is still revealed when it reopens. Selections made by clicking in the hierarchy are already in view, and are left alone so the tree does not move under the mouse.
 
@@ -446,6 +447,8 @@ New Scene, Open Scene, Close Project, Exit and the window's close button all rep
 Close Project and Exit also ask about the prefab editor's prefab, open graphs, and assets with edits not applied (`Editor::GetUnsavedDocuments`), which are documents of their own and stay open when the scene is replaced, so only closing the editor would lose them. One popup lists everything unsaved, and its Save saves all of it, rather than asking about each document in turn. If anything is not saved, the editor stays open and says what.
 
 The clip viewer and the material, ragdoll and bone mask editors each edit a copy of one asset, seen only in the panel's own preview until it is applied. Opening another asset in one of them, or closing the material editor, which stops editing, would lose edits not applied, so the panel first asks whether to apply, discard or cancel (`AssetEditorPanel`). Closing the others keeps the copy, so they do not ask. Save in the editor's own popup applies these edits. If they cannot be applied, because the file cannot be written, the source is being compiled or has been deleted, or the ragdoll could not be built, a toast says why, the edits stay in the panel, and whatever was going to replace them does not happen. Recompiling, renaming or deleting the asset's file never drops the edits. Unlike the documents above, they are not auto-saved.
+
+Import settings being edited in the asset browser are treated the same way, though the panel is not an `AssetEditorPanel`, since it is mostly a browser. It holds one source's edited settings at a time. Selecting something without import settings keeps them, and selecting another source that has them asks first; cancelling goes back to the source with the edits. The editor's own popup lists and saves them too. Deleting the file does drop them, as settings mean nothing without it.
 
 **Auto-save.** Every two minutes, each document with unsaved changes (the scene, the prefab editor's prefab, and open graphs) is written to a recovery file in the project's `Library/Autosave` (`Autosave`, `Editor::UpdateAutosave`), named by its source id and with its file's extension, or `Untitled.pkscene` for a scene never saved. It is a copy: a document's own file is never written except by Save. Saving over it on a timer would make Discard unable to discard, leave no way to abandon an experiment by closing without saving, and compile the file again, and change it in version control, every two minutes. A copy changes none of that, and only matters when the editor did not close normally. `Library` is generated and kept out of version control, which suits a file that only this machine needs.
 

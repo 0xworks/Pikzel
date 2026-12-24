@@ -14,9 +14,6 @@ class Scene;
 // (see AssetThumbnails) and the asset viewer (see AssetViewerPanel). Both draw the asset through
 // a SceneRenderer of their own, so it looks exactly as it does in a scene; these put it in one.
 
-// The illuminance of the preview's sun: a bright day's.
-inline constexpr float PreviewSunIlluminance = 100'000.0f;
-
 // The exposure a preview starts at: what a light meter chooses for the sun, opened half a stop.
 // A preview is a product shot rather than a scene, there to show the asset clearly, and a
 // metered exposure leaves dark-textured models (most characters' clothing) too dark to read,

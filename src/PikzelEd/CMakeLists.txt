@@ -70,6 +70,8 @@ target_sources(
       ScriptProject.cpp
       SelectionOutline.h
       SelectionOutline.cpp
+      SunLight.h
+      SunLight.cpp
       Toasts.h
       Toasts.cpp
       TransformGizmo.h

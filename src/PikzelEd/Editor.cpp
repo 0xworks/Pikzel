@@ -12,7 +12,6 @@
 #include "Pikzel/Platform/Process.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
-#include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/SceneComponents.h"
@@ -37,6 +36,7 @@
 #include "PikzelEd/Panels/RagdollEditorPanel.h"
 #include "PikzelEd/Panels/ScriptsPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelEd/SunLight.h"
 #include "PikzelEd/TransformGizmo.h"
 #include "PikzelEd/ViewportDebugLines.h"
 #include "PikzelImGui/Branding.h"
@@ -53,7 +53,6 @@
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
-#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
@@ -82,28 +81,6 @@ namespace {
 constexpr std::array s_NewGraphKinds = {
    NewGraphKind{.label = "Animation Graph", .kind = AnimationGraphKind},
 };
-
-
-// Direct midday sunlight is around 100,000 lux. The SkyLight component's defaults are a
-// clear sky to go with it.
-constexpr float s_SunIlluminance = 100'000.0f;
-
-
-// Adds a sun: a directional light from high in the sky and to one side, slightly warm. It
-// shines down its entity's -Z axis, so the entity is turned to point -Z along the sunlight:
-// by the shortest rotation from -Z to that direction, about their cross product (see
-// examples/ModelViewer for the derivation).
-void
-AddSun(Scene& scene) {
-   const rtm::vector4f from = rtm::vector_set(0.0f, 0.0f, -1.0f);
-   const rtm::vector4f to = rtm::vector_normalize3(rtm::vector_set(-0.4f, -0.8f, -0.45f));
-   const rtm::vector4f axis = rtm::vector_cross3(from, to);
-   const float w = 1.0f + rtm::vector_dot3(from, to);
-
-   const Entity sun = scene.CreateEntity("Sun");
-   scene.Get<Transform>(sun).Rotation = rtm::quat_normalize(rtm::quat_set(rtm::vector_get_x(axis), rtm::vector_get_y(axis), rtm::vector_get_z(axis), w));
-   scene.Add<Light>(sun, Light{.Type = LightType::Directional, .Color = {1.0f, 0.96f, 0.9f}, .Intensity = s_SunIlluminance});
-}
 
 
 // Adds the sky: a SkyLight with its defaults, a simple sky to go with the sun, which the
@@ -450,7 +427,7 @@ Editor::Editor(const EditorSettings& settings)
    // Exposed for the sun, as a photographer with an incident light meter would. Scenes lit by
    // their own lights may need the exposure adjusting in the viewport. Only a default: an
    // exposure saved from an earlier run replaces it (see AddViewportSettingsHandler).
-   m_SavedViewportExposure.ev100 = ComputeMeteredEv100(s_SunIlluminance);
+   m_SavedViewportExposure.ev100 = ComputeMeteredEv100(SunIlluminance);
    m_Viewport->SetExposure(m_SavedViewportExposure);
 }
 
@@ -556,14 +533,11 @@ Editor::Run() {
       std::vector<DebugLine> debugLines;
       AddViewportDebugLines(*m_Viewport, m_SceneDocument.world, m_ScriptSystem, debugLines);
       const ViewportGameUi gameUi = {.renderer = m_UiRenderer, .drawList = m_SceneDocument.world.GetUi().GetDrawList()};
-      m_Viewport->Render(m_SceneDocument.world.GetScene(), debugLines, frame->commandList, frame->inFlightIndex, &gameUi);
+      m_Viewport->RenderScene(m_SceneDocument.world.GetScene(), debugLines, frame->commandList, frame->inFlightIndex, &gameUi);
       m_ThumbnailCapture.Render(m_SceneDocument.world.GetScene(), m_Viewport->GetStillView(m_SceneDocument.world.GetScene()), frame->commandList, frame->inFlightIndex);
-      m_ClipViewer->Render(frame->commandList, frame->inFlightIndex);
-      m_MaterialEditor->Render(frame->commandList, frame->inFlightIndex);
-      m_AssetViewer->Render(frame->commandList, frame->inFlightIndex);
-      m_RagdollEditor->Render(frame->commandList, frame->inFlightIndex);
-      m_PrefabEditor->Render(frame->commandList, frame->inFlightIndex);
-      m_AssetBrowser->RenderThumbnails(frame->commandList, frame->inFlightIndex);
+      for (const std::unique_ptr<Panel>& panel : m_Panels) {
+         panel->Render(frame->commandList, frame->inFlightIndex);
+      }
       m_ImGui.Render(*frame);
       m_SwapChain.EndFrame();
    }
@@ -579,7 +553,8 @@ Editor::Run() {
 void
 Editor::NewScene() {
    Scene scene;
-   AddSun(scene);
+   // From high in the sky and to one side.
+   AddSun(scene, rtm::vector_set(-0.4f, -0.8f, -0.45f));
    AddSky(scene);
    SetScene(std::move(scene), {});
 }
@@ -672,7 +647,8 @@ Editor::IsSceneModified() const {
 
 // Graphs and the prefab editor's prefab are documents of their own, which stay open when the
 // scene is replaced, so only closing the editor would lose them. So do the assets being edited in
-// the other asset editors, whose edits are saved by applying them. They are listed with the editor
+// the other asset editors, whose edits are saved by applying them, and import settings being edited
+// in the asset browser. They are listed with the editor
 // they are open in, since their names alone may not say what they are.
 std::vector<std::string>
 Editor::GetUnsavedDocuments(const LeaveSceneRequest::Kind kind) const {
@@ -689,6 +665,9 @@ Editor::GetUnsavedDocuments(const LeaveSceneRequest::Kind kind) const {
          if (editor->HasUnappliedEdits()) {
             names.push_back(std::format("{} ({})", editor->GetAssetName(), editor->GetName()));
          }
+      }
+      if (m_AssetBrowser->HasUnappliedSettings()) {
+         names.push_back(std::format("{} (Import Settings)", m_AssetBrowser->GetEditedSettingsName()));
       }
    }
    return names;
@@ -782,6 +761,7 @@ Editor::RunLeaveSceneRequest() {
          for (AssetEditorPanel* editor : m_AssetEditors) {
             editor->Apply();
          }
+         m_AssetBrowser->ApplySettings();
       }
       // Failures have been reported. A cancelled dialog has not, as the user knows.
       if (const std::vector<std::string> unsaved = GetUnsavedDocuments(request.kind); !unsaved.empty()) {
@@ -1614,13 +1594,9 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
    m_SceneDocument.world.GetAnimation().InvalidateAssets(result.changedAssets);
    m_SceneDocument.world.GetRagdolls().InvalidateAssets(result.changedAssets);
    m_SceneDocument.world.GetCollisionMeshes().InvalidateAssets(result.changedAssets);
-   m_AssetBrowser->InvalidateAssets(result.changedAssets);
-   m_ClipViewer->InvalidateAssets(result.changedAssets);
-   m_MaterialEditor->InvalidateAssets(result.changedAssets);
-   m_RagdollEditor->InvalidateAssets(result.changedAssets);
-   m_BoneMaskEditor->InvalidateAssets(result.changedAssets);
-   m_AssetViewer->InvalidateAssets(result.changedAssets);
-   m_PrefabEditor->InvalidateAssets(result.changedAssets);
+   for (const std::unique_ptr<Panel>& panel : m_Panels) {
+      panel->InvalidateAssets(result.changedAssets);
+   }
 
    std::vector<AssetId> prefabs;
    for (const AssetId id : result.changedAssets) {

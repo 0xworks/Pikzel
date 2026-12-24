@@ -270,7 +270,7 @@ PrefabEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex
    }
    std::vector<DebugLine> debugLines;
    AddViewportDebugLines(m_Contents->viewport, m_Contents->document.world, nullptr, debugLines);
-   m_Contents->viewport.Render(m_Contents->document.world.GetScene(), debugLines, commandList, inFlightIndex);
+   m_Contents->viewport.RenderScene(m_Contents->document.world.GetScene(), debugLines, commandList, inFlightIndex);
 }
 
 

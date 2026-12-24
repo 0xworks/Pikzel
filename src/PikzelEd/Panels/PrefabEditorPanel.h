@@ -100,9 +100,9 @@ public:
    // Runs the prefab's world for a frame, previewing (see EditorDocument).
    void Update(float deltaTime);
    // Records rendering the prefab into the viewport's image, if the panel was drawn this frame.
-   void Render(CommandList& commandList, uint32_t inFlightIndex);
+   void Render(CommandList& commandList, uint32_t inFlightIndex) override;
    // Has the renderer and the world reload assets that were compiled again.
-   void InvalidateAssets(std::span<const AssetId> ids);
+   void InvalidateAssets(std::span<const AssetId> ids) override;
    void SetCollisionLayers(const CollisionLayers& layers);
 
 protected:

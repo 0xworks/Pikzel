@@ -64,11 +64,11 @@ public:
    void Open(AssetId id, AssetType type);
 
    // Records rendering the scene into the panel's image, if the panel showed it this frame.
-   void Render(CommandList& commandList, uint32_t inFlightIndex);
+   void Render(CommandList& commandList, uint32_t inFlightIndex) override;
 
    // Reads the asset again if it was recompiled, and forgets the renderer's copies of what was.
    // Call AssetManager::Invalidate first.
-   void InvalidateAssets(std::span<const AssetId> ids);
+   void InvalidateAssets(std::span<const AssetId> ids) override;
 
 protected:
    void OnImGui(EditorContext& context) override;
