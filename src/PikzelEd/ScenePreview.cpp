@@ -70,6 +70,9 @@ void
 ScenePreview::SetScene(Scene scene) {
    m_Scene = std::move(scene);
    m_IsFramingRequested = true;
+   if (m_Renderer) {
+      m_Renderer->ReleaseAssets();
+   }
 }
 
 

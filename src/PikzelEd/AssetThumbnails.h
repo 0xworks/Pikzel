@@ -60,6 +60,11 @@ class SceneRenderer;
 // frame at a time. Thumbnails are made in the order they are asked for, and only while they are
 // still being shown: one scrolled out of view before its turn is skipped.
 //
+// The renderer keeps the GPU copies only of what one source file holds, letting go of them when a
+// thumbnail from another is made. A model's own thumbnail, and those of its meshes and materials,
+// then share one upload, but a folder of models does not leave them all on the GPU: every material
+// takes room in the device's pool of descriptors (see GraphicsDevice), which they would use up.
+//
 // A thumbnail is made again when its asset is recompiled (Invalidate). The old picture is shown
 // until the new one is ready, rather than an icon, so recompiling does not make the browser
 // flicker.
@@ -148,6 +153,8 @@ private:
    // thumbnail. Each thumbnail gets a scene of its own, which is cheap: the renderer keeps the
    // GPU copies of assets by id, not by entity, so nothing is lost by throwing the scene away.
    std::unique_ptr<SceneRenderer> m_Renderer;
+   // The source file of the last asset rendered, whose GPU copies the renderer still has.
+   AssetId m_RenderedSource;
    Texture m_SceneColor;
    Texture m_SceneDepth;
    DescriptorSet m_SceneColorSet;

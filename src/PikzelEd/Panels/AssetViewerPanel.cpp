@@ -131,6 +131,10 @@ AssetViewerPanel::Open(const AssetId id, const AssetType type) {
       m_IsSkeletonShown = type == AssetType::Skeleton;
       m_Ev100 = type == AssetType::Environment ? s_EnvironmentEv100 : GetPreviewEv100();
       m_IsFitRequested = true;
+      // Let go of the last asset's GPU copies, which would otherwise pile up as assets are viewed.
+      if (m_Renderer) {
+         m_Renderer->ReleaseAssets();
+      }
       Load();
    }
    SetOpen(true);

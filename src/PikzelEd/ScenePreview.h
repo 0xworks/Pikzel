@@ -70,7 +70,8 @@ public:
    ScenePreview(const ScenePreview&) = delete;
    ScenePreview& operator=(const ScenePreview&) = delete;
 
-   // The scene shown. Replacing it frames the camera on it again.
+   // The scene shown. Replacing it frames the camera on it again, and lets go of the GPU copies of
+   // the last one's assets.
    Scene& GetScene();
    void SetScene(Scene scene);
 

@@ -330,6 +330,14 @@ AssetThumbnails::RenderScene(CommandList& commandList, const uint32_t inFlightIn
    if (!m_Renderer) {
       m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
    }
+   // Nothing the renderer has is in the commands being recorded, as it draws one thumbnail a frame,
+   // and ReleaseAssets waits for the frames before.
+   const AssetInfo* asset = m_Database.FindAsset(m_Cells[cellIndex].id);
+   const AssetId source = asset != nullptr ? asset->sourceId : AssetId{};
+   if (source != m_RenderedSource) {
+      m_Renderer->ReleaseAssets();
+      m_RenderedSource = source;
+   }
    Scene scene;
    // With the sky behind it, as in the asset viewer: against black, dark materials (most
    // characters' clothing) disappear.
