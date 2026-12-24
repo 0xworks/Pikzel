@@ -43,6 +43,7 @@
 namespace Pikzel {
 
 class AssetBrowserPanel;
+class AssetEditorPanel;
 class AssetViewerPanel;
 class BoneMaskEditorPanel;
 class ClipViewerPanel;
@@ -99,6 +100,11 @@ struct EditorSettings {
 // source, the first time, after Library is deleted, or after an importer's version changes), so
 // the editor goes on drawing frames while it waits, showing the compile's progress in place of
 // the panels, and runs it on the frame pool as well, which has nothing else to do yet.
+//
+// Looking for changed sources, or starting a compile, can fail as a whole, such as when a new
+// source's .meta file cannot be written. That is shown in a toast, and the editor goes on with the
+// sources and compiled assets it had, trying again the next time it is asked to. Only when the
+// project opens, with nothing to go on with, does failing to find its sources stop the editor.
 //
 // Each frame it
 //  1. builds the UI: the menu bar, the dock space that fills the window, and every panel,
@@ -257,9 +263,14 @@ private:
    // A scene with a sun and a sky in it: what File > New gives.
    void NewScene();
 
+   // Runs action, showing any exception in a toast rather than letting it end the program: a file
+   // that fails to open or save is something to tell the user about, not a fatal error.
+   template<typename Action>
+   void TryFileAction(Action&& action);
+
    // These throw std::runtime_error on failure, including for a path outside the project's
-   // Assets folder, leaving the current scene as it was. The menu reports failures in the
-   // console. Opening a prefab opens it in the prefab editor, leaving the scene open.
+   // Assets folder, leaving the current scene as it was. The menu shows failures in a
+   // toast. Opening a prefab opens it in the prefab editor, leaving the scene open.
    void OpenScene(const std::filesystem::path& path);
    void SaveScene(const std::filesystem::path& path);
    // Asks where to save the scene and saves it there. Does nothing if the dialog is cancelled.
@@ -270,7 +281,8 @@ private:
    // started are the ones that count, as Stop undoes the rest.
    bool IsSceneModified() const;
    // The names of the documents with unsaved changes that leaving as kind says would lose: the
-   // scene, and when the editor closes, the prefab editor's prefab and open graphs too.
+   // scene, and when the editor closes, the prefab editor's prefab, open graphs and
+   // assets with edits not applied too.
    std::vector<std::string> GetUnsavedDocuments(LeaveSceneRequest::Kind kind) const;
    // Replaces the scene or closes the editor, as kind says, once nothing would be lost: at once
    // if nothing it would lose has unsaved changes, otherwise once the user has said to save or
@@ -330,8 +342,13 @@ private:
    // Called once a frame, between frames: commits a compile whose imports are done, and reloads
    // what it changed, then starts the compile asked for meanwhile, if any.
    void UpdateAssetCompile();
+   // Shows why the assets could not be refreshed or compiled, unless it is what lastProblem, which
+   // it updates, already says and only the window regaining the focus asked. Gives up on a package
+   // waiting for them.
+   void ReportAssetProblem(std::string& lastProblem, std::string problem, bool isOutsideChange);
    // The compile when the project opens, which the editor waits for, drawing its progress
    // meanwhile (see "Compiling assets" above). Returns false if the window was closed first.
+   // Throws std::runtime_error if the project's Assets folder cannot be read.
    bool CompileAssetsAtStartup();
    void DrawStartupCompile(std::chrono::steady_clock::duration elapsed);
    // Starts building the project's scripts in the background, if there are scripts, .NET is
@@ -357,7 +374,7 @@ private:
    // The card showing packaging's progress, drawn over the editor while it runs.
    void DrawPackagingProgress();
    // Open a file, a script class's source, or the scripts' whole C# project, in the code editor.
-   // Failures, such as a code editor that cannot be found, are reported in the console.
+   // Failures, such as a code editor that cannot be found, are shown in a toast.
    void OpenInCodeEditor(const SourceLocation& location);
    void OpenScriptClass(const std::string& className);
    void OpenScriptProject();
@@ -379,8 +396,9 @@ private:
    // Brings the scene's instances of the given prefabs, which were compiled again, up to date as
    // one undoable step, keeping their overrides.
    void UpdateChangedPrefabs(std::span<const AssetId> prefabs);
-   // Has every instance in the scene record its overrides, before the scene is saved.
-   void RecordAllPrefabOverrides();
+   // Has every instance in the scene record its overrides, before the scene is saved. Returns how
+   // many failed to, which are logged.
+   std::size_t RecordAllPrefabOverrides();
    // Carries out what a panel asked for in the scene document's prefabRequest, after the panels
    // are drawn.
    void RunPrefabRequest();
@@ -524,6 +542,8 @@ private:
    // A couple of minutes, as Blender does by default: little enough work to lose, and writing a
    // scene that often costs nothing noticeable.
    static constexpr std::chrono::seconds s_AutosaveInterval{120};
+   // How often a minimised editor looks at what is going on in the background.
+   static constexpr std::chrono::milliseconds s_MinimizedUpdateInterval{100};
 
    // While playing: the scene as it was when play started, which Stop restores, and the
    // editing history, set aside while the scene document's history records edits made during
@@ -551,6 +571,9 @@ private:
    // Also in m_Panels. Told what each compile changed.
    BoneMaskEditorPanel* m_BoneMaskEditor = nullptr;
    AssetViewerPanel* m_AssetViewer = nullptr;
+   // The four of the panels above that edit an asset's source, for what is common to them: whether
+   // they have edits not applied, and applying them.
+   std::vector<AssetEditorPanel*> m_AssetEditors;
    // Also in m_Panels. Refreshed whenever the scripts are built.
    ScriptsPanel* m_ScriptsPanel = nullptr;
    // Also in m_Panels. Updated and rendered each frame, as its prefab is a document of its own.
@@ -578,6 +601,9 @@ private:
    // one compiles changes made outside the editor, which a toast reports (see Toasts.h).
    bool m_IsOutsideChangeQueued = false;
    bool m_IsCompilingOutsideChanges = false;
+   // Why the last refresh, and the last compile, failed. Empty once one succeeds.
+   std::string m_RefreshProblem;
+   std::string m_CompileProblem;
    bool m_IsDemoWindowOpen = false;
    // Set by the File menu to leave the editor at the end of the frame.
    std::optional<EditorExit> m_ExitRequest;

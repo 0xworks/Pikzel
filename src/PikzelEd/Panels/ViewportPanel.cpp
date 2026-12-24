@@ -723,7 +723,7 @@ ViewportPanel::OnImGui(EditorContext& context) {
    DrawOverlay(context.scene);
    if (m_Toasts) {
       // Under the toolbar, which is the last item drawn.
-      m_Toasts->Draw({position.x + 8_lp, ImGui::GetItemRectMax().y + 8_lp}, std::min(420_lp, size.x - 16_lp));
+      m_Toasts->Draw(*ImGui::GetWindowDrawList(), {position.x + 8_lp, ImGui::GetItemRectMax().y + 8_lp}, std::min(420_lp, size.x - 16_lp));
    }
 
    // How to give the game the mouse and keyboard, and how to get them back, along the bottom.

@@ -1072,8 +1072,11 @@ void
 AssetDatabase::Refresh() {
    PKZL_PROFILE_FUNCTION();
    assert(!m_Compile && "Refresh rebuilds the sources a compile running in the background commits into");
-   m_Sources.clear();
-   m_OrphanedMetaFiles.clear();
+   // Scanned into lists of their own, which replace the database's only once complete, so that a
+   // scan that fails part way leaves the database as it was. The asset index, in particular, holds
+   // positions in m_Sources, so one must never change without the other.
+   std::vector<AssetSource> sources;
+   std::vector<std::filesystem::path> orphanedMetaFiles;
 
    std::vector<std::filesystem::path> sourcePaths;
    std::vector<std::filesystem::path> metaPaths;
@@ -1114,7 +1117,7 @@ AssetDatabase::Refresh() {
       }
       idOwners.emplace(meta.id, sourcePath.lexically_relative(m_AssetsDirectory));
 
-      AssetSource& source = m_Sources.emplace_back(AssetSource{.id = meta.id, .path = sourcePath.lexically_relative(m_AssetsDirectory), .importer = importer, .settings = meta.settings, .textureSettings = meta.textureSettings});
+      AssetSource& source = sources.emplace_back(AssetSource{.id = meta.id, .path = sourcePath.lexically_relative(m_AssetsDirectory), .importer = importer, .settings = meta.settings, .textureSettings = meta.textureSettings});
       UpdateState(source);
    }
 
@@ -1122,10 +1125,14 @@ AssetDatabase::Refresh() {
       std::filesystem::path sourcePath = metaPath;
       sourcePath.replace_extension();
       if (!std::filesystem::exists(sourcePath)) {
-         m_OrphanedMetaFiles.push_back(metaPath.lexically_relative(m_AssetsDirectory));
-         PKZL_CORE_LOG_WARN("'{}' has no source file. If the source was moved or renamed, move its .meta file with it to keep its id.", Filesystem::ToUtf8(m_OrphanedMetaFiles.back().generic_u8string()));
+         orphanedMetaFiles.push_back(metaPath.lexically_relative(m_AssetsDirectory));
+         PKZL_CORE_LOG_WARN("'{}' has no source file. If the source was moved or renamed, move its .meta file with it to keep its id.", Filesystem::ToUtf8(orphanedMetaFiles.back().generic_u8string()));
       }
    }
+
+   m_Sources = std::move(sources);
+   m_OrphanedMetaFiles = std::move(orphanedMetaFiles);
+   RebuildAssetIndex();
 
    // Sources that have gone leave their compiled assets behind; remove them, so the
    // Library does not fill up with assets nothing can refer to.
@@ -1145,8 +1152,6 @@ AssetDatabase::Refresh() {
          std::filesystem::remove(record, error);
       }
    }
-
-   RebuildAssetIndex();
 }
 
 

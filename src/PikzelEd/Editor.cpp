@@ -114,19 +114,6 @@ AddSky(Scene& scene) {
 }
 
 
-// Runs action, logging any exception as an error rather than letting it end the program: a
-// file that fails to open or save is something to tell the user about, not a fatal error.
-template<typename Action>
-void
-TryFileAction(Action&& action) {
-   try {
-      action();
-   } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
-   }
-}
-
-
 std::filesystem::path
 ToAbsolute(const std::filesystem::path& path) {
    return std::filesystem::absolute(path).lexically_normal();
@@ -183,6 +170,17 @@ ToTitleBarRect(const ImVec2 min, const ImVec2 max) {
 }
 
 
+template<typename Action>
+void
+Editor::TryFileAction(Action&& action) {
+   try {
+      action();
+   } catch (const std::exception& e) {
+      m_Toasts.Show(e.what(), ToastKind::Error);
+   }
+}
+
+
 Editor::Editor(const EditorSettings& settings)
 : m_Window({.title = "PikzelEd", .width = 1440, .height = 810, .isMaximized = true})
 , m_TitleBar(m_Window)
@@ -197,7 +195,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()}, m_BackgroundJobs)
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
 , m_UiRenderer(m_Device, m_AssetManager, ViewportPanel::ColorFormat, m_SwapChain.GetFramesInFlight())
-, m_ThumbnailCapture(m_Device, m_SceneRenderer, m_AssetDatabase.GetProjectDirectory())
+, m_ThumbnailCapture(m_Device, m_SceneRenderer, m_Toasts, m_AssetDatabase.GetProjectDirectory())
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
 , m_Services{.assetManager = m_AssetManager, .frameJobs = m_FrameJobs, .components = m_Components, .assetDatabase = m_AssetDatabase, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
 , m_SceneDocument(m_Services, m_ProjectSettings.inputActions)
@@ -269,7 +267,7 @@ Editor::Editor(const EditorSettings& settings)
    });
    GraphPanel* graphs = graphPanel.get();
    m_GraphPanel = graphs;
-   auto clipViewer = std::make_unique<ClipViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_FrameJobs, m_AssetDatabase, m_SwapChain.GetFramesInFlight(), [this](const AssetId source) {
+   auto clipViewer = std::make_unique<ClipViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_FrameJobs, m_AssetDatabase, m_SwapChain.GetFramesInFlight(), m_Toasts, [this](const AssetId source) {
       CompileAssets({&source, 1});
    });
    m_ClipViewer = clipViewer.get();
@@ -279,19 +277,21 @@ Editor::Editor(const EditorSettings& settings)
       m_AssetManager,
       m_AssetDatabase,
       m_SwapChain.GetFramesInFlight(),
+      m_Toasts,
       [this](const AssetId source) {
          CompileAssets({&source, 1});
       }
    );
    m_MaterialEditor = materialEditor.get();
-   auto ragdollEditor = std::make_unique<RagdollEditorPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_SceneDocument.world.GetAnimation(), m_SwapChain.GetFramesInFlight(), [this](const AssetId source) {
+   auto ragdollEditor = std::make_unique<RagdollEditorPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_SceneDocument.world.GetAnimation(), m_SwapChain.GetFramesInFlight(), m_Toasts, [this](const AssetId source) {
       CompileAssets({&source, 1});
    });
    m_RagdollEditor = ragdollEditor.get();
-   auto boneMaskEditor = std::make_unique<BoneMaskEditorPanel>(m_AssetDatabase, [this](const AssetId source) {
+   auto boneMaskEditor = std::make_unique<BoneMaskEditorPanel>(m_AssetDatabase, m_Toasts, [this](const AssetId source) {
       CompileAssets({&source, 1});
    });
    m_BoneMaskEditor = boneMaskEditor.get();
+   m_AssetEditors = {m_ClipViewer, m_MaterialEditor, m_RagdollEditor, m_BoneMaskEditor};
    auto assetViewer = std::make_unique<AssetViewerPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_SwapChain.GetFramesInFlight());
    m_AssetViewer = assetViewer.get();
    // A saved prefab is a changed source: compiling it updates the scene's instances.
@@ -322,6 +322,7 @@ Editor::Editor(const EditorSettings& settings)
       s_NewGraphKinds,
       m_Components,
       m_SwapChain.GetFramesInFlight(),
+      m_Toasts,
       AssetBrowserPanel::Callbacks{
          .onRefresh = [this] {
             CompileChangedAssets();
@@ -501,7 +502,9 @@ Editor::Run() {
          if (m_SceneDocument.context.isInputCaptured) {
             ReleaseInput();
          }
-         Window::WaitEvents();
+         // Not indefinitely: the compiles, script builds and packaging that go on in the
+         // background send no events as they finish, and are looked at above.
+         Window::WaitEvents(s_MinimizedUpdateInterval);
          continue;
       }
 
@@ -610,7 +613,9 @@ Editor::SaveScene(const std::filesystem::path& path) {
    }
    // What each instance has changed is found now, against the prefab it follows, so that it is
    // saved with the scene.
-   RecordAllPrefabOverrides();
+   if (const std::size_t failedCount = RecordAllPrefabOverrides(); failedCount > 0) {
+      m_Toasts.Show(std::format("The latest changes to {} prefab instance{} could not be recorded with the scene: see the console.", failedCount, failedCount == 1 ? "" : "s"), ToastKind::Error);
+   }
    Pikzel::SaveScene(m_SceneDocument.world.GetScene(), m_Components, absolutePath);
    m_SceneDocument.path = absolutePath;
    m_SceneDocument.history.MarkSaved();
@@ -666,8 +671,9 @@ Editor::IsSceneModified() const {
 
 
 // Graphs and the prefab editor's prefab are documents of their own, which stay open when the
-// scene is replaced, so only closing the editor would lose them. Other asset editors (the clip
-// viewer, material editor and so on) are not asked about: their edits are applied, not saved.
+// scene is replaced, so only closing the editor would lose them. So do the assets being edited in
+// the other asset editors, whose edits are saved by applying them. They are listed with the editor
+// they are open in, since their names alone may not say what they are.
 std::vector<std::string>
 Editor::GetUnsavedDocuments(const LeaveSceneRequest::Kind kind) const {
    std::vector<std::string> names;
@@ -679,6 +685,11 @@ Editor::GetUnsavedDocuments(const LeaveSceneRequest::Kind kind) const {
          names.push_back(m_PrefabEditor->GetPrefabName());
       }
       std::ranges::move(m_GraphPanel->GetUnsavedNames(), std::back_inserter(names));
+      for (const AssetEditorPanel* editor : m_AssetEditors) {
+         if (editor->HasUnappliedEdits()) {
+            names.push_back(std::format("{} ({})", editor->GetAssetName(), editor->GetName()));
+         }
+      }
    }
    return names;
 }
@@ -768,6 +779,9 @@ Editor::RunLeaveSceneRequest() {
             m_PrefabEditor->Save();
          }
          m_GraphPanel->SaveAll();
+         for (AssetEditorPanel* editor : m_AssetEditors) {
+            editor->Apply();
+         }
       }
       // Failures have been reported. A cancelled dialog has not, as the user knows.
       if (const std::vector<std::string> unsaved = GetUnsavedDocuments(request.kind); !unsaved.empty()) {
@@ -1049,7 +1063,7 @@ Editor::SetCollisionLayers(const CollisionLayers& layers) {
    try {
       SaveProjectSettings(m_AssetDatabase.GetProjectDirectory(), settings);
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(std::format("The collision layers were not saved: {}", e.what()), ToastKind::Error);
       return;
    }
    m_ProjectSettings = std::move(settings);
@@ -1362,11 +1376,21 @@ Editor::CompileAssets(const std::span<const AssetId> sourceIds) {
 void
 Editor::UpdateAssetCompile() {
    if (m_AssetDatabase.IsCompiling()) {
-      const std::optional<CompileResult> result = m_AssetDatabase.FinishCompile();
-      if (!result) {
-         return;
+      std::optional<CompileResult> result;
+      try {
+         result = m_AssetDatabase.FinishCompile();
+         if (!result) {
+            return;
+         }
+         m_CompileProblem.clear();
+      } catch (const std::exception& e) {
+         // Nothing was committed, so the sources stay stale, to be compiled again with whatever
+         // is compiled next.
+         ReportAssetProblem(m_CompileProblem, std::format("The project's assets could not be compiled. {}", e.what()), std::exchange(m_IsCompilingOutsideChanges, false));
       }
-      ReloadCompiledAssets(*result);
+      if (result) {
+         ReloadCompiledAssets(*result);
+      }
    }
    if (!m_IsAssetRefreshQueued && m_QueuedAssetCompiles.empty()) {
       return;
@@ -1374,8 +1398,17 @@ Editor::UpdateAssetCompile() {
 
    // Everything asked for since the last compile started goes into one: the sources asked for
    // by id, and every stale one, which after a refresh includes those changed on disk.
+   const bool isOutsideChange = std::exchange(m_IsOutsideChangeQueued, false);
    if (std::exchange(m_IsAssetRefreshQueued, false)) {
-      m_AssetDatabase.Refresh();
+      try {
+         m_AssetDatabase.Refresh();
+         m_RefreshProblem.clear();
+      } catch (const std::exception& e) {
+         // The sources found by the last refresh still stand, and those asked for are compiled
+         // below as ever. Not queued again: it is tried when something next asks for it, such as
+         // the window regaining the focus, rather than every frame.
+         ReportAssetProblem(m_RefreshProblem, std::format("The project's Assets folder could not be checked for changes. {}", e.what()), isOutsideChange);
+      }
    }
    std::vector<AssetId> sourceIds = std::exchange(m_QueuedAssetCompiles, {});
    for (const AssetSource& source : m_AssetDatabase.GetSources()) {
@@ -1383,10 +1416,28 @@ Editor::UpdateAssetCompile() {
          sourceIds.push_back(source.id);
       }
    }
-   const bool isOutsideChange = std::exchange(m_IsOutsideChangeQueued, false);
    if (!sourceIds.empty()) {
-      m_AssetDatabase.StartCompile(sourceIds, m_BackgroundJobs);
-      m_IsCompilingOutsideChanges = isOutsideChange;
+      try {
+         m_AssetDatabase.StartCompile(sourceIds, m_BackgroundJobs);
+         m_IsCompilingOutsideChanges = isOutsideChange;
+      } catch (const std::exception& e) {
+         ReportAssetProblem(m_CompileProblem, std::format("The project's assets could not be compiled. {}", e.what()), isOutsideChange);
+      }
+   }
+}
+
+
+// The window regaining the focus asks for a refresh every time, so while a problem lasts, that
+// alone does not report it again. Anything the user did is told each time that it had no effect.
+void
+Editor::ReportAssetProblem(std::string& lastProblem, std::string problem, const bool isOutsideChange) {
+   if (!isOutsideChange || problem != lastProblem) {
+      m_Toasts.Show(problem, ToastKind::Error);
+   }
+   lastProblem = std::move(problem);
+   // A game packaged now would hold assets that are out of date.
+   if (std::exchange(m_PackageRequest, std::nullopt)) {
+      FinishPackaging({.error = "The game was not packaged, as its assets are not up to date."});
    }
 }
 
@@ -1399,12 +1450,28 @@ Editor::UpdateAssetCompile() {
 bool
 Editor::CompileAssetsAtStartup() {
    PKZL_PROFILE_FUNCTION();
-   m_AssetDatabase.Refresh();
-   m_AssetDatabase.StartCompileStale(m_FrameJobs);
+   // Without its sources there is no project to edit, so failing to find them stops it opening
+   // (see Main.cpp). Failing to compile them does not: what was compiled before can still be used.
+   try {
+      m_AssetDatabase.Refresh();
+   } catch (const std::exception& e) {
+      throw std::runtime_error(std::format("The project '{}' could not be opened, as there is a problem with its Assets folder. {}", Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory().filename()), e.what()));
+   }
    const auto start = std::chrono::steady_clock::now();
+   bool isStarted = false;
    while (true) {
       // Checked before drawing, so that a project with nothing to compile shows no progress at all.
-      if (const std::optional<CompileResult> result = m_AssetDatabase.FinishCompile()) {
+      std::optional<CompileResult> result;
+      try {
+         if (!std::exchange(isStarted, true)) {
+            m_AssetDatabase.StartCompileStale(m_FrameJobs);
+         }
+         result = m_AssetDatabase.FinishCompile();
+      } catch (const std::exception& e) {
+         m_Toasts.Show(std::format("The project's assets could not be compiled. {}", e.what()), ToastKind::Error);
+         return true;
+      }
+      if (result) {
          ReloadCompiledAssets(*result);
          return true;
       }
@@ -1579,9 +1646,11 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
       const std::vector<Entity> instances = FindPrefabInstances(scene, prefab);
       if (const std::optional<Scene> old = m_SceneDocument.prefabs.Take(prefab)) {
          for (const Entity root : instances) {
-            TryFileAction([&] {
+            try {
                RecordPrefabOverrides(scene, m_Components, root, *old);
-            });
+            } catch (const std::exception& e) {
+               PKZL_LOG_WARN("What instance '{}' of a prefab changes could not be recorded: {}", GetEntityLabel(scene, root), e.what());
+            }
          }
       }
       const Scene* current = m_SceneDocument.prefabs.Find(prefab);
@@ -1619,16 +1688,21 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
 
 
 // Instances whose prefab cannot be loaded keep the overrides they were loaded with.
-void
+std::size_t
 Editor::RecordAllPrefabOverrides() {
+   std::size_t failedCount = 0;
    Scene& scene = m_SceneDocument.world.GetScene();
    for (const Entity root : FindPrefabInstances(scene)) {
       if (const Scene* prefab = m_SceneDocument.prefabs.Find(scene.Get<const PrefabInstance>(root).Prefab)) {
-         TryFileAction([&] {
+         try {
             RecordPrefabOverrides(scene, m_Components, root, *prefab);
-         });
+         } catch (const std::exception& e) {
+            ++failedCount;
+            PKZL_LOG_ERROR("What instance '{}' of a prefab changes could not be recorded: {}", GetEntityLabel(scene, root), e.what());
+         }
       }
    }
+   return failedCount;
 }
 
 
@@ -1730,12 +1804,19 @@ Editor::ApplyPrefab(const Entity instanceRoot) {
    // Written before anything else changes, so a file that cannot be written leaves the other
    // instances as they were.
    Pikzel::SaveScene(applied, m_Components, path);
+   std::size_t failedCount = 0;
    for (const Entity root : instances) {
       if (root != instanceRoot) {
-         TryFileAction([&] {
+         try {
             UpdatePrefabInstance(scene, m_Components, root, applied);
-         });
+         } catch (const std::exception& e) {
+            ++failedCount;
+            PKZL_LOG_ERROR("Instance '{}' of a prefab was not updated: {}", GetEntityLabel(scene, root), e.what());
+         }
       }
+   }
+   if (failedCount > 0) {
+      m_Toasts.Show(std::format("{} other instance{} of the prefab could not be updated: see the console.", failedCount, failedCount == 1 ? "" : "s"), ToastKind::Error);
    }
    scene.UpdateWorldTransforms();
    std::vector<EntitySnapshot> after;
@@ -2206,6 +2287,12 @@ Editor::DrawUi() {
    RunPrefabRequest();
    DrawPackagingProgress();
    DrawUnsavedChangesPopup();
+   // The viewport shows the toasts, unless another panel's tab hides it or it is closed.
+   if (!m_Toasts.IsDrawnThisFrame()) {
+      const ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+      const float width = std::min(420_lp, mainViewport->WorkSize.x - 16_lp);
+      m_Toasts.Draw(*ImGui::GetForegroundDrawList(), {mainViewport->WorkPos.x + std::round(0.5f * (mainViewport->WorkSize.x - width)), mainViewport->WorkPos.y + 8_lp}, width);
+   }
    // Windows appearing for the first time take the focus, so the last panel drawn would
    // otherwise be the tab shown in a node it shares.
    if (m_IsViewportFocusRequested) {

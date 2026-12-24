@@ -64,6 +64,8 @@ target_sources(
 
       Panels/AssetBrowserPanel.h
       Panels/AssetBrowserPanel.cpp
+      Panels/AssetEditorPanel.h
+      Panels/AssetEditorPanel.cpp
       Panels/AssetViewerPanel.h
       Panels/AssetViewerPanel.cpp
       Panels/BoneMaskEditorPanel.h

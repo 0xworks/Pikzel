@@ -11,7 +11,7 @@
 #include "PikzelEd/EditorCamera.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/SnapshotHistory.h"
-#include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/Panels/AssetEditorPanel.h"
 #include "PikzelEd/ViewportGrid.h"
 #include "PikzelImGui/ImGuiRenderer.h"
 
@@ -21,7 +21,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -36,6 +35,7 @@ class CommandList;
 class GraphicsDevice;
 class JobPool;
 class SceneRenderer;
+class Toasts;
 struct Animator;
 struct SceneView;
 
@@ -72,6 +72,7 @@ struct SceneView;
 // event and then a window is one sequence of work on one clip. Applying asks the editor,
 // through onCompile, to compile the model, which it does in the background, reloading what
 // changed once it is done. While the model is being compiled, its markers cannot be applied.
+// Opening another clip with markers not applied asks what to do with them (see AssetEditorPanel).
 //
 // Contacts
 // --------
@@ -105,10 +106,8 @@ struct SceneView;
 // they were dropped on the ground, so they slide away with the grid, fading as they go. They
 // are dropped at a steady rate, so their spacing shows the speed: close together where the
 // character slows, spread out where it hurries.
-class ClipViewerPanel final : public Panel {
+class ClipViewerPanel final : public AssetEditorPanel {
 public:
-   using CompileCallback = std::function<void(AssetId)>;
-
    // What the viewer authors on a clip: its events and warp windows, as in its import settings.
    struct Markers {
       std::vector<ClipEvent> events;
@@ -119,10 +118,11 @@ public:
 
    // jobs is the pool the preview's character is posed on, which must outlive the panel.
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
-   ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompile);
+   ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile);
    ~ClipViewerPanel() override;
 
-   // Shows the clip, playing on its model, and opens the panel.
+   // Shows the clip, playing on its model, and opens the panel. If another clip has markers not
+   // applied, the panel asks about them first.
    void Open(AssetId clip);
 
    // Advances the preview by deltaTime seconds. Call once a frame, before Render.
@@ -135,10 +135,16 @@ public:
    // or clip was among them. Call AssetManager::Invalidate first.
    void InvalidateAssets(std::span<const AssetId> ids);
 
+   bool HasUnappliedEdits() const override;
+   const std::string& GetAssetName() const override;
+
 protected:
    void OnImGui(EditorContext& context) override;
+   void SaveEdits(const AssetSource& source) override;
 
 private:
+   // Shows clip in place of the one shown, dropping its edited markers.
+   void Show(AssetId clip);
    // Builds the preview scene for m_Clip: its model, with the clip on the model's Animator.
    void BuildPreview();
    void DrawToolbar(const Clip& clip);
@@ -157,7 +163,6 @@ private:
    // Keeps the edited markers in step with the model's saved settings, which another panel, or
    // an earlier apply, may have changed.
    void SyncMarkers();
-   void ApplyMarkers();
    // Adds an event, or a warp window, at seconds, and selects it.
    void AddEvent(float seconds);
    void AddWarpWindow(const Clip& clip, float seconds);
@@ -194,14 +199,12 @@ private:
 
    GraphicsDevice& m_Device;
    AssetManager& m_Assets;
-   AssetDatabase& m_Database;
-   CompileCallback m_OnCompile;
    uint32_t m_FramesInFlight = 0;
 
    AssetId m_Clip;
-   // The clip's name, which keys its settings in the model's import settings, and its source.
+   // The clip's name, which keys its settings in the import settings of the model it came from,
+   // m_Source.
    std::string m_ClipName;
-   AssetId m_Source;
    // The model the preview was built from, to rebuild it when the model is recompiled.
    AssetId m_Model;
    // Why there is no preview, when there is not.

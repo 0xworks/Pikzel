@@ -7,10 +7,12 @@
 #include "Pikzel/Renderer/SceneView.h"
 #include "PikzelAssetPipeline/ImageFile.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelEd/Toasts.h"
 
 #include <cstddef>
 #include <cstring>
 #include <exception>
+#include <format>
 #include <span>
 #include <system_error>
 #include <utility>
@@ -55,8 +57,9 @@ LoadProjectThumbnail(const std::filesystem::path& projectDirectory) {
 }
 
 
-ProjectThumbnailCapture::ProjectThumbnailCapture(GraphicsDevice& device, SceneRenderer& sceneRenderer, std::filesystem::path projectDirectory)
+ProjectThumbnailCapture::ProjectThumbnailCapture(GraphicsDevice& device, SceneRenderer& sceneRenderer, Toasts& toasts, std::filesystem::path projectDirectory)
 : m_SceneRenderer(sceneRenderer)
+, m_Toasts(toasts)
 , m_ProjectDirectory(std::move(projectDirectory))
 , m_ColorTexture(device, {.width = ProjectThumbnailWidth, .height = ProjectThumbnailHeight, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment})
 , m_DepthTexture(device, {.width = ProjectThumbnailWidth, .height = ProjectThumbnailHeight, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
@@ -135,7 +138,7 @@ ProjectThumbnailCapture::Save() {
       Filesystem::WriteFile(path, EncodePng(image));
       PKZL_LOG_INFO("Saved the project thumbnail to '{}'", Filesystem::ToUtf8(path));
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("Failed to save the project thumbnail to '{}': {}", Filesystem::ToUtf8(path), e.what());
+      m_Toasts.Show(std::format("The project thumbnail was not saved: {}", e.what()), ToastKind::Error);
    }
 }
 

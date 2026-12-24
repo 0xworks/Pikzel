@@ -12,6 +12,7 @@
 #include "PikzelAssetPipeline/RagdollFile.h"
 #include "PikzelEd/Panels/AssetViewerPanel.h"
 #include "PikzelEd/RagdollMeshes.h"
+#include "PikzelEd/Toasts.h"
 #include "PikzelEd/Trash.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/DuotoneIcons.h"
@@ -582,12 +583,13 @@ AssetBrowserPanel::Selection::IsEmpty() const {
 }
 
 
-AssetBrowserPanel::AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, const std::span<const NewGraphKind> graphKinds, const ComponentRegistry& components, const uint32_t framesInFlight, Callbacks callbacks)
+AssetBrowserPanel::AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, const std::span<const NewGraphKind> graphKinds, const ComponentRegistry& components, const uint32_t framesInFlight, Toasts& toasts, Callbacks callbacks)
 : Panel("Assets", PKZL_ICON_FOLDERS)
 , m_Database(database)
 , m_GraphNodes(graphNodes)
 , m_Components(components)
 , m_GraphKinds(graphKinds)
+, m_Toasts(toasts)
 , m_Callbacks(std::move(callbacks))
 , m_Thumbnails(device, imGuiRenderer, assets, database, framesInFlight) {
    ScanFolder();
@@ -750,7 +752,7 @@ AssetBrowserPanel::OnImGui(EditorContext&) {
          }
          m_ReimportRequest = m_EditedSettingsSource;
       } catch (const std::exception& e) {
-         PKZL_LOG_ERROR("{}", e.what());
+         m_Toasts.Show(e.what(), ToastKind::Error);
       }
    }
    if (const std::optional<AssetId> source = std::exchange(m_ReimportRequest, std::nullopt)) {
@@ -1253,7 +1255,7 @@ AssetBrowserPanel::DrawItemMenu(const Item& item) {
             material.name.clear();
             CreateMaterial(item.source->path.parent_path(), item.asset->name, material, true);
          } catch (const std::exception& e) {
-            PKZL_LOG_ERROR("Cannot copy the material '{}': {}", item.asset->name, e.what());
+            m_Toasts.Show(std::format("Cannot copy the material '{}': {}", item.asset->name, e.what()), ToastKind::Error);
          }
       }
       ImGui::SetItemTooltip("Copy this material into a material file beside the model, which can be edited, and given to the model's meshes in their material slots.");
@@ -1725,11 +1727,11 @@ AssetBrowserPanel::CommitRename() {
    if (name.empty() || name == "." || name == ".." || std::ranges::any_of(name, [](const char c) {
           return s_InvalidFileNameCharacters.contains(c) || static_cast<unsigned char>(c) < 32;
        })) {
-      PKZL_LOG_ERROR("Cannot rename '{}' to '{}': a name cannot be empty or hold any of {}", Filesystem::ToUtf8(from.filename()), name, s_InvalidFileNameCharacters);
+      m_Toasts.Show(std::format("Cannot rename '{}' to '{}': a name cannot be empty or hold any of {}", Filesystem::ToUtf8(from.filename()), name, s_InvalidFileNameCharacters), ToastKind::Error);
       return;
    }
    if (const std::optional<std::string> blocker = GetChangeBlocker(from)) {
-      PKZL_LOG_ERROR("Cannot rename '{}': {}", Filesystem::ToUtf8(from.filename()), *blocker);
+      m_Toasts.Show(std::format("Cannot rename '{}': {}", Filesystem::ToUtf8(from.filename()), *blocker), ToastKind::Error);
       return;
    }
 
@@ -1745,13 +1747,13 @@ AssetBrowserPanel::CommitRename() {
    }
    // Differing only in case is a rename of the same file on Windows, where both names exist.
    if (std::filesystem::exists(assets / to, error) && !std::filesystem::equivalent(assets / from, assets / to, error)) {
-      PKZL_LOG_ERROR("Cannot rename '{}' to '{}': something of that name is already there", Filesystem::ToUtf8(from.filename()), Filesystem::ToUtf8(to.filename()));
+      m_Toasts.Show(std::format("Cannot rename '{}' to '{}': something of that name is already there", Filesystem::ToUtf8(from.filename()), Filesystem::ToUtf8(to.filename())), ToastKind::Error);
       return;
    }
 
    std::filesystem::rename(assets / from, assets / to, error);
    if (error) {
-      PKZL_LOG_ERROR("Cannot rename '{}': {}", Filesystem::ToUtf8(from), error.message());
+      m_Toasts.Show(std::format("Cannot rename '{}': {}", Filesystem::ToUtf8(from), error.message()), ToastKind::Error);
       return;
    }
    const std::filesystem::path fromMeta = GetMetaPath(assets / from);
@@ -1760,7 +1762,7 @@ AssetBrowserPanel::CommitRename() {
       if (error) {
          // Without its .meta the source would get a new id, and lose every reference to it, so
          // the rename is undone.
-         PKZL_LOG_ERROR("Cannot rename the .meta file of '{}', so it keeps its name: {}", Filesystem::ToUtf8(from), error.message());
+         m_Toasts.Show(std::format("Cannot rename the .meta file of '{}', so it keeps its name: {}", Filesystem::ToUtf8(from), error.message()), ToastKind::Error);
          std::error_code undoError;
          std::filesystem::rename(assets / to, assets / from, undoError);
          return;
@@ -1783,7 +1785,7 @@ AssetBrowserPanel::CommitRename() {
 void
 AssetBrowserPanel::Delete(const std::filesystem::path& path) {
    if (const std::optional<std::string> blocker = GetChangeBlocker(path)) {
-      PKZL_LOG_ERROR("Cannot delete '{}': {}", Filesystem::ToUtf8(path.filename()), *blocker);
+      m_Toasts.Show(std::format("Cannot delete '{}': {}", Filesystem::ToUtf8(path.filename()), *blocker), ToastKind::Error);
       return;
    }
    const std::filesystem::path absolute = m_Database.GetAssetsDirectory() / path;
@@ -1796,7 +1798,7 @@ AssetBrowserPanel::Delete(const std::filesystem::path& path) {
       }
       PKZL_LOG_INFO("Deleted '{}'", Filesystem::ToUtf8(path.generic_u8string()));
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
    }
    if (Reparent(m_Selection.path, path, path)) {
       m_Selection = {};
@@ -1829,7 +1831,7 @@ AssetBrowserPanel::CreateFolder(const std::filesystem::path& folder) {
    std::error_code error;
    std::filesystem::create_directory(m_Database.GetAssetsDirectory() / path, error);
    if (error) {
-      PKZL_LOG_ERROR("Cannot create the folder '{}': {}", Filesystem::ToUtf8(path), error.message());
+      m_Toasts.Show(std::format("Cannot create the folder '{}': {}", Filesystem::ToUtf8(path), error.message()), ToastKind::Error);
       return;
    }
    ScanFolder();
@@ -1846,7 +1848,7 @@ AssetBrowserPanel::CreateMaterial(const std::filesystem::path& folder, const std
       m_CreatedFile = CreatedFile{.path = path, .isRenameWanted = !isOpenWanted, .isOpenWanted = isOpenWanted};
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
    }
 }
 
@@ -1859,7 +1861,7 @@ AssetBrowserPanel::CreateGraph(const std::filesystem::path& folder, const NewGra
       m_CreatedFile = CreatedFile{.path = path, .isRenameWanted = true};
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
    }
 }
 
@@ -1872,7 +1874,7 @@ AssetBrowserPanel::CreateMask(const std::filesystem::path& folder, const std::st
       m_CreatedFile = CreatedFile{.path = path, .isRenameWanted = !isOpenWanted, .isOpenWanted = isOpenWanted};
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
    }
 }
 
@@ -1890,7 +1892,7 @@ AssetBrowserPanel::CreatePrefab(const std::filesystem::path& folder) {
       m_CreatedFile = CreatedFile{.path = path, .isRenameWanted = true};
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
    }
 }
 
@@ -1915,7 +1917,7 @@ AssetBrowserPanel::CreateRagdoll(const AssetSource& source, const AssetInfo& ske
       m_CreatedFile = CreatedFile{.path = path, .isOpenWanted = true};
       m_IsRefreshRequested = true;
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
    }
 }
 

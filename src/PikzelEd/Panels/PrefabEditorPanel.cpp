@@ -103,7 +103,7 @@ PrefabEditorPanel::Open(const AssetId prefab) {
       try {
          Load(prefab);
       } catch (const std::exception& e) {
-         PKZL_LOG_ERROR("{}", e.what());
+         m_Toasts.Show(e.what(), ToastKind::Error);
          return;
       }
    }
@@ -120,7 +120,7 @@ PrefabEditorPanel::Reload() {
    try {
       Load(m_Prefab);
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
    }
 }
 
@@ -226,6 +226,9 @@ PrefabEditorPanel::CanSave() const {
 bool
 PrefabEditorPanel::Save() {
    if (!CanSave()) {
+      if (m_Contents && !m_Prefab.IsNull()) {
+         m_Toasts.Show(std::format("'{}' was not saved, as it is being compiled: save it again in a moment", GetPrefabName()), ToastKind::Warning);
+      }
       return false;
    }
    EditorDocument& document = m_Contents->document;
@@ -240,7 +243,7 @@ PrefabEditorPanel::Save() {
       SaveScene(document.world.GetScene(), m_Services.components, document.path);
       PKZL_LOG_INFO("Saved prefab '{}'", Filesystem::ToUtf8(source->path.generic_u8string()));
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("The prefab was not saved: {}", e.what());
+      m_Toasts.Show(std::format("The prefab was not saved: {}", e.what()), ToastKind::Error);
       return false;
    }
    document.history.MarkSaved();
@@ -443,7 +446,7 @@ PrefabEditorPanel::DrawUnsavedChangesPopup() {
          try {
             Load(*pending);
          } catch (const std::exception& e) {
-            PKZL_LOG_ERROR("{}", e.what());
+            m_Toasts.Show(e.what(), ToastKind::Error);
          }
       }
    };

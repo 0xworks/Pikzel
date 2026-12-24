@@ -446,6 +446,43 @@ TEST_CASE("An invalid .meta file is reported and left alone", "[asset][database]
 }
 
 
+// A folder in the way of the temporary file a .meta is written through makes writing it fail, on
+// every platform and whatever the user's permissions.
+TEST_CASE("A refresh that fails leaves the database as it was", "[asset][database]") {
+   const TestProject project("DatabaseFailedRefresh");
+   pk::AssetDatabase database(project.directory.GetPath());
+   pk::JobPool jobs({.name = "Test", .threadCount = 1});
+   database.Refresh();
+   database.CompileStale(jobs);
+   REQUIRE(database.GetSources().size() == 1);
+   const pk::AssetSource before = database.GetSources().front();
+   REQUIRE_FALSE(before.assets.empty());
+
+   // Before Triangle.gltf in order of path, so that the scan fails before reaching it.
+   const std::filesystem::path panorama = project.GetModels() / "Panorama.hdr";
+   std::filesystem::path blocker = panorama;
+   blocker += ".meta.tmp";
+   WritePanorama(panorama);
+   std::filesystem::create_directories(blocker);
+   CHECK_THROWS(database.Refresh());
+
+   REQUIRE(database.GetSources().size() == 1);
+   CHECK(database.GetSources().front().id == before.id);
+   for (const pk::AssetInfo& asset : before.assets) {
+      const pk::AssetInfo* found = database.FindAsset(asset.id);
+      REQUIRE(found != nullptr);
+      CHECK(found->name == asset.name);
+   }
+   // The sources known before can still be compiled.
+   database.StartCompile(std::span(&before.id, 1), jobs);
+   CHECK(database.WaitForCompile().compiledCount == 1);
+
+   std::filesystem::remove(blocker);
+   database.Refresh();
+   CHECK(database.GetSources().size() == 2);
+}
+
+
 TEST_CASE("Sound files compile into audio clip assets at the mixer's rate", "[asset][database][audio]") {
    pk::JobPool jobs;
    const TestProject project("DatabaseAudio");

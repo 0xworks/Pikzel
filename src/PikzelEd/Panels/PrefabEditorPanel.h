@@ -74,8 +74,8 @@ public:
 
    // Opens the prefab whose source id is prefab, shows the panel and gives it the focus. If
    // another prefab with unsaved edits is open, the panel asks what to do with them first. A
-   // prefab already open is only shown, keeping its edits. Failing to read the prefab is logged,
-   // leaving the panel as it was.
+   // prefab already open is only shown, keeping its edits. Failing to read the prefab is shown
+   // in a toast, leaving the panel as it was.
    void Open(AssetId prefab);
    // Loads the open prefab's file again, discarding unsaved edits: for when something else has
    // written it, such as applying an instance to it.
@@ -87,8 +87,8 @@ public:
    bool IsModified() const;
    // The open prefab's file name, for asking about its unsaved edits.
    std::string GetPrefabName() const;
-   // Saves the open prefab to its file and reports it to onSaved. Failures are logged. Returns
-   // whether it was saved: not while it is being compiled.
+   // Saves the open prefab to its file and reports it to onSaved. Returns whether it was saved: not if
+   // writing it fails, or while it is being compiled, which a toast says.
    bool Save();
 
    // Writes the open prefab's recovery file if it has unsaved edits the file does not have yet,

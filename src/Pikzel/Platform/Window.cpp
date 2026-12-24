@@ -338,6 +338,12 @@ Window::WaitEvents() {
 }
 
 
+void
+Window::WaitEvents(const std::chrono::duration<double> timeout) {
+   glfwWaitEventsTimeout(timeout.count());
+}
+
+
 bool
 Window::ShouldClose() const {
    return glfwWindowShouldClose(m_Window);

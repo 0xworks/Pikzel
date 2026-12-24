@@ -4,7 +4,7 @@
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Renderer/DebugLine.h"
 #include "PikzelAssetPipeline/RagdollFile.h"
-#include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/Panels/AssetEditorPanel.h"
 #include "PikzelEd/RagdollMeshes.h"
 #include "PikzelEd/ScenePreview.h"
 #include "PikzelEd/HistoryControls.h"
@@ -16,7 +16,6 @@
 #include <rtm/types.h>
 
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -33,6 +32,7 @@ class CommandList;
 class GraphicsDevice;
 class ImGuiRenderer;
 class Skeleton;
+class Toasts;
 
 // Edits a ragdoll file (.pkragdoll, see PikzelAssetPipeline/RagdollFile.h): which joints get bodies, each body's
 // shape, each joint's limits, the relaxed pose, and the settings of the whole ragdoll. A ragdoll is
@@ -44,7 +44,8 @@ class Skeleton;
 // As in the material editor (see MaterialEditorPanel), the ragdoll being edited is a copy, saved to
 // its file and compiled only when applied, and Revert goes back to the saved one. The copy has an
 // undo history of its own (see SnapshotHistory and RecordEdit), which Ctrl+Z and Ctrl+Y step
-// through while the panel has the focus. A ragdoll that
+// through while the panel has the focus. Opening another ragdoll with changes not applied asks what
+// to do with them (see AssetEditorPanel). A ragdoll that
 // CheckRagdollDefinition rejects cannot be applied: the panel says why. One whose joints do not
 // suit its skeleton (BindRagdoll) can, with a warning, since a ragdoll names joints rather than
 // belonging to one skeleton, but it will not be built on that skeleton.
@@ -69,16 +70,15 @@ class Skeleton;
 // from fattening the shape of the bone it rides with. Set Relaxed Pose sets every bone's relaxed
 // rotation (see RagdollBone::relaxedRotation) from a frame of a clip, or from the selected
 // character's pose in the scene, for the pose a limp ragdoll settles into.
-class RagdollEditorPanel final : public Panel {
+class RagdollEditorPanel final : public AssetEditorPanel {
 public:
-   using CompileCallback = std::function<void(AssetId)>;
-
    // animation loads the skeletons and clips the panel reads, as the properties panel's does. The
    // preview is drawn with device, imGuiRenderer and assets; framesInFlight is the swap chain's.
-   RagdollEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, AnimationSystem& animation, uint32_t framesInFlight, CompileCallback onCompile);
+   RagdollEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, AnimationSystem& animation, uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile);
    ~RagdollEditorPanel() override;
 
-   // Edits the ragdoll file with this source id, and opens the panel.
+   // Edits the ragdoll file with this source id, and opens the panel. If another has edits not
+   // applied, the panel asks about them first.
    void Open(AssetId source);
 
    // Records rendering the preview, if the panel showed it this frame.
@@ -88,8 +88,12 @@ public:
    // may have changed. Call AssetManager::Invalidate first.
    void InvalidateAssets(std::span<const AssetId> ids);
 
+   bool HasUnappliedEdits() const override;
+   const std::string& GetAssetName() const override;
+
 protected:
    void OnImGui(EditorContext& context) override;
+   void SaveEdits(const AssetSource& source) override;
 
 private:
    // A RotationEditor keeps the address of the rotation it shows, so the rotations being edited
@@ -102,7 +106,6 @@ private:
 
    // Reads the ragdoll from its file into the saved and edited copies.
    void Load();
-   void Apply();
    // Checks the edited ragdoll: why it cannot be applied, in m_Problem, and why it cannot be used
    // on its skeleton, in m_SkeletonProblem.
    void Check(const Skeleton* skeleton);
@@ -141,12 +144,9 @@ private:
    // The meshes skinned to the edited ragdoll's skeleton, unless they are already listed.
    void LoadMeshes();
 
-   AssetDatabase& m_Database;
    AnimationSystem& m_Animation;
-   CompileCallback m_OnCompile;
 
-   // The ragdoll file being edited, by its source id, which is also its asset's id, and its name.
-   AssetId m_Source;
+   // The name of the ragdoll being edited, its file's stem.
    std::string m_Name;
    // The ragdoll as being edited, and as saved.
    RagdollSource m_Edited;

@@ -27,6 +27,7 @@ class ComponentRegistry;
 class GraphicsDevice;
 class ImGuiRenderer;
 class NodeRegistry;
+class Toasts;
 struct AssetInfo;
 struct AssetSource;
 
@@ -99,8 +100,8 @@ public:
 
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight). graphNodes and
    // graphKinds are for making new graphs, as the graph panel makes them, and components for
-   // writing new prefabs, which are scenes.
-   AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, std::span<const NewGraphKind> graphKinds, const ComponentRegistry& components, uint32_t framesInFlight, Callbacks callbacks);
+   // writing new prefabs, which are scenes. What fails is shown in toasts.
+   AssetBrowserPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const NodeRegistry& graphNodes, std::span<const NewGraphKind> graphKinds, const ComponentRegistry& components, uint32_t framesInFlight, Toasts& toasts, Callbacks callbacks);
    ~AssetBrowserPanel() override;
 
    // Forgets what was read from compiled files, and the thumbnails, after a compile changed
@@ -202,6 +203,7 @@ private:
    const NodeRegistry& m_GraphNodes;
    const ComponentRegistry& m_Components;
    std::span<const NewGraphKind> m_GraphKinds;
+   Toasts& m_Toasts;
    Callbacks m_Callbacks;
    AssetThumbnails m_Thumbnails;
 

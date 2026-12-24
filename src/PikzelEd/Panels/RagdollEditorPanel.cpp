@@ -3,7 +3,6 @@
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Filesystem.h"
-#include "Pikzel/Core/Log.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Scene/AnimationSystem.h"
@@ -168,11 +167,9 @@ DescribeEdit(const RagdollSource& before, const RagdollSource& after) {
 }
 
 
-RagdollEditorPanel::RagdollEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, AnimationSystem& animation, const uint32_t framesInFlight, CompileCallback onCompile)
-: Panel("Ragdoll Editor", PKZL_ICON_PERSON_SIMPLE)
-, m_Database(database)
+RagdollEditorPanel::RagdollEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, AnimationSystem& animation, const uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile)
+: AssetEditorPanel("Ragdoll Editor", PKZL_ICON_PERSON_SIMPLE, ImGuiWindowFlags_None, database, toasts, std::move(onCompile))
 , m_Animation(animation)
-, m_OnCompile(std::move(onCompile))
 , m_Preview(device, imGuiRenderer, assets, framesInFlight)
 , m_Rotations(std::make_unique<EditedRotations>(EditedRotations{.relaxed = rtm::quat_identity(), .box = rtm::quat_identity()})) {
    SetOpenByDefault(false);
@@ -185,11 +182,13 @@ RagdollEditorPanel::~RagdollEditorPanel() = default;
 void
 RagdollEditorPanel::Open(const AssetId source) {
    if (source != m_Source) {
-      m_Source = source;
-      Load();
-      m_SelectedBone.reset();
-      m_MeshesSkeleton.reset();
-      m_Message.clear();
+      LeaveAsset([this, source] {
+         m_Source = source;
+         Load();
+         m_SelectedBone.reset();
+         m_MeshesSkeleton.reset();
+         m_Message.clear();
+      });
    }
    SetOpen(true);
    ImGui::SetWindowFocus(GetTitle().c_str());
@@ -239,6 +238,7 @@ RagdollEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
 
 void
 RagdollEditorPanel::OnImGui(EditorContext& context) {
+   DrawUnappliedEditsPopup();
    m_SelectedCharacter = context.scene.IsValid(context.selection) ? context.selection : Entity{};
    m_PreviewLines.clear();
    if (m_Source.IsNull()) {
@@ -1041,20 +1041,24 @@ RagdollEditorPanel::RemoveBone(const uint32_t index) {
 }
 
 
+bool
+RagdollEditorPanel::HasUnappliedEdits() const {
+   return m_Edited != m_Saved;
+}
+
+
+const std::string&
+RagdollEditorPanel::GetAssetName() const {
+   return m_Name;
+}
+
+
+// The ragdoll is checked again here, as m_Problem is only up to date while the panel is in view.
 void
-RagdollEditorPanel::Apply() {
-   const AssetSource* source = m_Database.FindSource(m_Source);
-   if (source == nullptr || m_Database.IsCompiling(m_Source)) {
-      return;
-   }
-   try {
-      SaveRagdollSource(m_Database.GetAssetsDirectory() / source->path, m_Edited);
-   } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
-      return;
-   }
+RagdollEditorPanel::SaveEdits(const AssetSource& source) {
+   CheckRagdollDefinition(m_Edited.ragdoll);
+   SaveRagdollSource(m_Database.GetAssetsDirectory() / source.path, m_Edited);
    m_Saved = m_Edited;
-   m_OnCompile(m_Source);
 }
 
 }

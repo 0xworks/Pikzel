@@ -7,7 +7,7 @@
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EditorCamera.h"
-#include "PikzelEd/Panels/Panel.h"
+#include "PikzelEd/Panels/AssetEditorPanel.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/SnapshotHistory.h"
 #include "PikzelImGui/ImGuiRenderer.h"
@@ -15,7 +15,6 @@
 #include <imgui.h>
 
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -30,6 +29,7 @@ class AssetManager;
 class CommandList;
 class GraphicsDevice;
 class SceneRenderer;
+class Toasts;
 struct SceneView;
 
 // Edits a material file (.pkmat, see PikzelAssetPipeline/MaterialFile.h), with a preview of the material on a
@@ -45,7 +45,8 @@ struct SceneView;
 // edits that no file holds. The preview draws the edited copy under an id of its own (see
 // m_PreviewMaterial), which nothing in the scene refers to, so giving it to the asset manager and
 // the preview's renderer (see SceneRenderer::ReplaceMaterial) cannot reach the scene's renderer.
-// Closing the panel or opening another material discards edits not applied.
+// Closing the panel stops editing. Doing that, or opening another material, with edits not applied
+// asks what to do with them first (see AssetEditorPanel).
 //
 // The copy has an undo history of its own, as the ragdoll editor's has (see SnapshotHistory and
 // RecordEdit), which Ctrl+Z and Ctrl+Y step through while the panel has the focus.
@@ -68,10 +69,8 @@ struct SceneView;
 // nothing in particular ("file3"). The picker names them after what they are for instead, from the
 // model's own materials ("Bodymat Base Color"), groups them by model, and offers only those in
 // the color space the slot reads (see DrawTextureRow).
-class MaterialEditorPanel final : public Panel {
+class MaterialEditorPanel final : public AssetEditorPanel {
 public:
-   using CompileCallback = std::function<void(AssetId)>;
-
    // A texture offered for a material's texture slot (see DrawTextureRow).
    struct TextureChoice {
       AssetId id;
@@ -91,15 +90,16 @@ public:
    };
 
    // framesInFlight is the swap chain's (SwapChain::GetFramesInFlight).
-   MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, uint32_t framesInFlight, CompileCallback onCompile);
+   MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile);
    ~MaterialEditorPanel() override;
 
    // Edits the material file with this source id, or shows, read only, the material compiled
-   // from a model with this asset id, and opens the panel.
+   // from a model with this asset id, and opens the panel. If another material has edits not
+   // applied, the panel asks about them first.
    void Open(AssetId material);
 
-   // Stops editing if the panel has been closed, discarding any edits not applied. Call it every
-   // frame after the UI.
+   // Stops editing if the panel has been closed. With edits not applied, opens it again to ask
+   // about them first. Call it every frame after the UI.
    void StopEditingIfClosed();
 
    // Records rendering the preview into the panel's image, if the panel was drawn this frame.
@@ -109,13 +109,19 @@ public:
    // may have changed. Call AssetManager::Invalidate first.
    void InvalidateAssets(std::span<const AssetId> ids);
 
+   bool HasUnappliedEdits() const override;
+   const std::string& GetAssetName() const override;
+
 protected:
    void OnImGui(EditorContext& context) override;
+   void SaveEdits(const AssetSource& source) override;
 
 private:
    // Reads the material from its file into the saved and edited copies.
    void Load();
-   // Stops editing, discarding any edits not applied.
+   // Whether the material's file, or its name, is no longer what Load read.
+   bool HasFileChanged() const;
+   // Stops editing, dropping the edited copy.
    void Close();
    // Shows material in the preview.
    void Preview(const MaterialAsset& material);
@@ -126,7 +132,6 @@ private:
    void OnHistoryAction(HistoryAction action);
    void DrawPreview(const ImVec2& previewSize);
    void DrawProperties();
-   void Apply();
    void Resize(uint32_t width, uint32_t height);
    SceneView GetSceneView() const;
 
@@ -141,13 +146,10 @@ private:
 
    GraphicsDevice& m_Device;
    AssetManager& m_Assets;
-   AssetDatabase& m_Database;
-   CompileCallback m_OnCompile;
    uint32_t m_FramesInFlight = 0;
 
-   // The material file being edited, by its source id, which is also its material's asset id,
-   // and the material's name, its file's stem, as compiling names it.
-   AssetId m_Source;
+   // The name of the material being edited, its file's stem, as compiling names it. m_Source is
+   // its file's source id, which is also the material's asset id.
    std::string m_Name;
    // A material compiled from a model, rather than a file of its own, which is shown but not
    // edited, and the name of the model's file.

@@ -15,6 +15,7 @@ class CommandList;
 class GraphicsDevice;
 class Scene;
 class SceneRenderer;
+class Toasts;
 struct SceneView;
 
 // A project's thumbnail: a picture of it that the project launcher shows in place of an icon.
@@ -53,7 +54,7 @@ std::optional<ImageData> LoadProjectThumbnail(const std::filesystem::path& proje
 // and the file is written a couple of frames after the request.
 class ProjectThumbnailCapture {
 public:
-   ProjectThumbnailCapture(GraphicsDevice& device, SceneRenderer& sceneRenderer, std::filesystem::path projectDirectory);
+   ProjectThumbnailCapture(GraphicsDevice& device, SceneRenderer& sceneRenderer, Toasts& toasts, std::filesystem::path projectDirectory);
 
    ProjectThumbnailCapture(const ProjectThumbnailCapture&) = delete;
    ProjectThumbnailCapture& operator=(const ProjectThumbnailCapture&) = delete;
@@ -63,7 +64,7 @@ public:
 
    // Saves the thumbnail captured when inFlightIndex was last used, if one was, then renders a
    // requested capture through view and records its copy. Call it once per frame, after the
-   // viewport's rendering. Failures to save are logged: a thumbnail is not worth stopping for.
+   // viewport's rendering. Failures to save are shown in a toast.
    void Render(const Scene& scene, const SceneView& view, CommandList& commandList, uint32_t inFlightIndex);
 
    // Saves a capture still on its way, so that closing the editor straight after asking for one
@@ -74,6 +75,7 @@ private:
    void Save();
 
    SceneRenderer& m_SceneRenderer;
+   Toasts& m_Toasts;
    std::filesystem::path m_ProjectDirectory;
 
    Texture m_ColorTexture;

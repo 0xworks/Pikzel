@@ -2,6 +2,7 @@
 
 #include "Pikzel/Input/InputState.h"
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <variant>
@@ -106,6 +107,9 @@ public:
    // Blocks until at least one event is available, then processes it. Useful while a
    // window is minimised, to avoid spinning when there is nothing to draw.
    static void WaitEvents();
+   // As above, but returns once timeout has passed even if no event arrived: for a program with
+   // work in the background to look after meanwhile, which sends no events as it finishes.
+   static void WaitEvents(std::chrono::duration<double> timeout);
 
    bool ShouldClose() const;
    // Asks the window to close, as its close button would: ShouldClose() turns true.

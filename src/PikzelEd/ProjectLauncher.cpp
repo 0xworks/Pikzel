@@ -110,14 +110,15 @@ CenterNextPopup() {
 }
 
 
-ProjectLauncher::ProjectLauncher(const GraphicsApi api, RecentProjects& recentProjects)
+ProjectLauncher::ProjectLauncher(const GraphicsApi api, RecentProjects& recentProjects, std::string error)
 : m_RecentProjects(recentProjects)
 , m_Window({.title = "PikzelEd", .width = 920, .height = 620, .isResizable = false})
 , m_TitleBar(m_Window)
 , m_Device({.api = api})
 , m_SwapChain(m_Device, m_Window)
 , m_ImGui(m_Window, m_Device, m_SwapChain, {})
-, m_FileDialogs(m_Window) {
+, m_FileDialogs(m_Window)
+, m_Error(std::move(error)) {
    if (!m_RecentProjects.Get().empty()) {
       m_SelectedProject = m_RecentProjects.Get().front().path;
    }
@@ -199,15 +200,17 @@ ProjectLauncher::DrawUi() {
 
       const ImGuiStyle& style = ImGui::GetStyle();
       const ImVec2 available = ImGui::GetContentRegionAvail();
-      // A line is kept at the bottom for errors, so the list does not jump when one appears.
-      const float listHeight = available.y - ImGui::GetTextLineHeightWithSpacing() - style.ItemSpacing.y;
+      // A line is kept at the bottom for errors, so the list does not jump when one appears,
+      // unless it is a long one that needs more.
+      const float errorHeight = std::max(ImGui::GetTextLineHeight(), ImGui::CalcTextSize(m_Error.c_str(), nullptr, false, available.x).y);
+      const float listHeight = available.y - errorHeight - 2.0f * style.ItemSpacing.y;
       DrawRecentProjects(available.x - s_ActionsWidth * GetUiScale() - style.ItemSpacing.x, listHeight);
       ImGui::SameLine();
       DrawActions();
 
       if (!m_Error.empty()) {
          const ScopedColor color(ImGuiCol_Text, Theme::Error);
-         ImGui::TextUnformatted(m_Error.c_str());
+         ImGui::TextWrapped("%s", m_Error.c_str());
       }
 
       // Opened here, in the main window's ID scope, where their BeginPopupModal calls are.

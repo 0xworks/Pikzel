@@ -41,6 +41,7 @@
 #include <format>
 #include <numbers>
 #include <ranges>
+#include <stdexcept>
 #include <utility>
 
 namespace Pikzel {
@@ -205,12 +206,10 @@ struct SelectedRowColors {
 }
 
 
-ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompile)
-: Panel("Clip Viewer", PKZL_ICON_FILM_STRIP, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, const uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile)
+: AssetEditorPanel("Clip Viewer", PKZL_ICON_FILM_STRIP, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, database, toasts, std::move(onCompile))
 , m_Device(device)
 , m_Assets(assets)
-, m_Database(database)
-, m_OnCompile(std::move(onCompile))
 , m_FramesInFlight(framesInFlight)
 , m_Animation(assets, jobs)
 , m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
@@ -232,30 +231,40 @@ ClipViewerPanel::~ClipViewerPanel() {
 void
 ClipViewerPanel::Open(const AssetId clip) {
    if (clip != m_Clip) {
-      m_Clip = clip;
-      m_Edited = {};
-      m_Saved = {};
-      m_SelectedEvent.reset();
-      m_SelectedWarpWindow.reset();
-      m_LastEvent.clear();
-      m_AreContactsStale = true;
-      m_SelectedContact.reset();
-      // A different model may be shown: let go of the last one's assets.
-      m_Animation.ReleaseAssets();
-      if (m_Renderer) {
-         m_Renderer->ReleaseAssets();
-      }
-      BuildPreview();
-      m_IsFramingRequested = true;
-      if (const AssetSource* source = m_Database.FindSource(m_Source)) {
-         m_Saved = GetSavedMarkers(*source, m_ClipName);
-         m_Edited = m_Saved;
-      }
-      m_History.Reset(m_Edited);
-      m_EditDescription.clear();
+      LeaveAsset([this, clip] {
+         Show(clip);
+      });
    }
    SetOpen(true);
    ImGui::SetWindowFocus(GetTitle().c_str());
+}
+
+
+void
+ClipViewerPanel::Show(const AssetId clip) {
+   m_Clip = clip;
+   m_ClipName.clear();
+   m_Source = {};
+   m_Edited = {};
+   m_Saved = {};
+   m_SelectedEvent.reset();
+   m_SelectedWarpWindow.reset();
+   m_LastEvent.clear();
+   m_AreContactsStale = true;
+   m_SelectedContact.reset();
+   // A different model may be shown: let go of the last one's assets.
+   m_Animation.ReleaseAssets();
+   if (m_Renderer) {
+      m_Renderer->ReleaseAssets();
+   }
+   BuildPreview();
+   m_IsFramingRequested = true;
+   if (const AssetSource* source = m_Database.FindSource(m_Source)) {
+      m_Saved = GetSavedMarkers(*source, m_ClipName);
+      m_Edited = m_Saved;
+   }
+   m_History.Reset(m_Edited);
+   m_EditDescription.clear();
 }
 
 
@@ -617,6 +626,7 @@ ClipViewerPanel::FindClipAsset() {
 
 void
 ClipViewerPanel::OnImGui(EditorContext&) {
+   DrawUnappliedEditsPopup();
    const auto showMessage = [](const char* message) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextWrapped("%s", message);
@@ -652,7 +662,7 @@ ClipViewerPanel::OnImGui(EditorContext&) {
    OnHistoryAction(ReadHistoryShortcuts());
 
    if (std::exchange(m_IsApplyRequested, false)) {
-      ApplyMarkers();
+      Apply();
    }
 }
 
@@ -1631,18 +1641,27 @@ ClipViewerPanel::SyncMarkers() {
 }
 
 
+bool
+ClipViewerPanel::HasUnappliedEdits() const {
+   return m_Edited != m_Saved;
+}
+
+
+const std::string&
+ClipViewerPanel::GetAssetName() const {
+   return m_ClipName;
+}
+
+
 // The rest of the model's import settings are left as they are saved: only the clip's events
 // and warp windows change, so that applying here never applies, or loses, settings being edited
 // elsewhere.
 void
-ClipViewerPanel::ApplyMarkers() {
-   const AssetSource* source = m_Database.FindSource(m_Source);
-   // A model being compiled cannot have its settings changed (see AssetDatabase.h); the edits
-   // stay, to be applied once it is done.
-   if (source == nullptr || m_Database.IsCompiling(m_Source)) {
-      return;
+ClipViewerPanel::SaveEdits(const AssetSource& source) {
+   if (m_Database.FindAsset(m_Clip) == nullptr) {
+      throw std::runtime_error("its model no longer has the clip.");
    }
-   ModelImportSettings settings = source->settings;
+   ModelImportSettings settings = source.settings;
    ClipImportSettings& clipSettings = settings.clips[m_ClipName];
    clipSettings.events = m_Edited.events;
    clipSettings.warpWindows = m_Edited.warpWindows;
@@ -1651,7 +1670,7 @@ ClipViewerPanel::ApplyMarkers() {
       settings.clips.erase(m_ClipName);
    }
    m_Database.SetImportSettings(m_Source, settings);
-   m_OnCompile(m_Source);
+   m_Saved = m_Edited;
 }
 
 }

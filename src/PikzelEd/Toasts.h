@@ -2,6 +2,7 @@
 
 #include <imgui.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,7 +14,8 @@ enum class ToastKind {
    Error,
 };
 
-// Short messages that appear over the viewport for a few seconds and fade away: for telling the
+// Short messages that appear over the viewport for a few seconds and fade away (or over the top of
+// the editor while another panel's tab hides the viewport, so that none goes unseen): for telling the
 // user something worth knowing that needs no answer, such as that unsaved changes were recovered.
 // A popup would make them stop and click; the console would leave it unnoticed.
 //
@@ -26,14 +28,15 @@ enum class ToastKind {
 // What goes in a toast: what the user would otherwise miss. The outcome of work in the background
 // (a script build failing, assets changed outside the editor being compiled), something that
 // changed the scene without the user doing it (prefab instances following their prefab), why
-// something the user just tried did not happen (saving while playing), and problems found when
+// something the user just tried did not happen (saving while playing, or to a file that cannot be
+// written), and problems found when
 // the project opens. Not progress, which the menu bar's status shows, nor the routine result of
 // an explicit action (a scene opened or saved), which the panels and title bar already show. A
 // toast that summarises problems points to the console for the details, rather than repeating
 // them.
 //
-// Times are ImGui's (ImGui::GetTime), which only advances while frames are drawn, so a toast
-// shown while the editor is minimised is still there when it comes back.
+// A toast's time starts when it is first drawn, not when it is shown, so one shown while the editor
+// is minimised is still there when it comes back.
 class Toasts {
 public:
    // isLogged is false for a message whose content the console has already, such as a summary of
@@ -42,14 +45,16 @@ public:
 
    // Draws the toasts, the newest last, in a column from topLeft downwards, each no wider than
    // maxWidth (in screen coordinates). Forgets those that have faded.
-   void Draw(ImVec2 topLeft, float maxWidth);
+   void Draw(ImDrawList& drawList, ImVec2 topLeft, float maxWidth);
+   // Whether Draw has been called this frame.
+   bool IsDrawnThisFrame() const;
 
 private:
    struct Toast {
       std::string message;
       ToastKind kind = ToastKind::Info;
-      // When it was shown, or last under the mouse.
-      double shownAt = 0.0;
+      // When it was first drawn, or last under the mouse, in ImGui's time. Nothing until then.
+      std::optional<double> shownAt;
    };
 
    static constexpr double s_ShowSeconds = 5.0;
@@ -58,6 +63,8 @@ private:
    static constexpr std::size_t s_MaxToasts = 5;
 
    std::vector<Toast> m_Toasts;
+   // ImGui's count of the frame Draw was last called in.
+   int m_LastDrawnFrame = -1;
 };
 
 }

@@ -41,7 +41,9 @@ struct RecentProject;
 // it, and adding it to the recent projects, to the editor.
 class ProjectLauncher {
 public:
-   ProjectLauncher(GraphicsApi api, RecentProjects& recentProjects);
+   // error is shown until the user does something: why the project chosen last could not be opened,
+   // or empty.
+   ProjectLauncher(GraphicsApi api, RecentProjects& recentProjects, std::string error = {});
    ~ProjectLauncher();
 
    ProjectLauncher(const ProjectLauncher&) = delete;

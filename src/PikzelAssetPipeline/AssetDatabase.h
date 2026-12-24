@@ -287,6 +287,10 @@ public:
    // and works out each source's state. Sources whose .meta cannot be read are skipped,
    // with an error logged, rather than having their .meta replaced. Removes the import
    // records and compiled assets of sources that no longer exist. Not while compiling.
+   //
+   // Throws if the folder cannot be scanned or a new source's .meta file cannot be written, such as
+   // when the folder is read-only. The sources found by the last successful Refresh then stay as
+   // they were, and can still be used and compiled.
    void Refresh();
 
    // Compiles every stale source, importing them in parallel on jobs (see "Compiling in

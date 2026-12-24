@@ -169,12 +169,10 @@ ContainsIgnoringCase(const std::string_view text, const std::string_view search)
 }
 
 
-MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, CompileCallback onCompile)
-: Panel("Material Editor", PKZL_ICON_PALETTE, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile)
+: AssetEditorPanel("Material Editor", PKZL_ICON_PALETTE, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, database, toasts, std::move(onCompile))
 , m_Device(device)
 , m_Assets(assets)
-, m_Database(database)
-, m_OnCompile(std::move(onCompile))
 , m_FramesInFlight(framesInFlight)
 , m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
 , m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
@@ -201,12 +199,14 @@ MaterialEditorPanel::~MaterialEditorPanel() {
 void
 MaterialEditorPanel::Open(const AssetId source) {
    if (source != m_Source) {
-      Close();
-      m_Source = source;
-      if (!m_Renderer) {
-         m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
-      }
-      Load();
+      LeaveAsset([this, source] {
+         Close();
+         m_Source = source;
+         if (!m_Renderer) {
+            m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
+         }
+         Load();
+      });
    }
    SetOpen(true);
    ImGui::SetWindowFocus(GetTitle().c_str());
@@ -322,8 +322,25 @@ MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
    }
    m_AreTextureChoicesStale = true;
    // The file may have been changed outside the editor. Edits not yet applied are kept.
-   if (!m_Source.IsNull() && std::ranges::contains(ids, m_Source) && m_EditedMaterial == m_SavedMaterial) {
+   if (!m_Source.IsNull() && std::ranges::contains(ids, m_Source) && !HasUnappliedEdits() && HasFileChanged()) {
       Load();
+   }
+}
+
+
+// Loading a material starts its undo history again, so one that is only recompiled, as after
+// applying it, is left alone.
+bool
+MaterialEditorPanel::HasFileChanged() const {
+   const AssetSource* source = m_Database.FindSource(m_Source);
+   if (source == nullptr || !m_Error.empty() || m_Name != Filesystem::ToUtf8(source->path.stem())) {
+      return true;
+   }
+   try {
+      return LoadMaterialSource(m_Database.GetAssetsDirectory() / source->path) != m_SavedMaterial;
+   } catch (const std::exception&) {
+      // Load reports it.
+      return true;
    }
 }
 
@@ -333,7 +350,10 @@ MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
 void
 MaterialEditorPanel::StopEditingIfClosed() {
    if (!IsOpen() && !m_Source.IsNull()) {
-      Close();
+      LeaveAsset([this] {
+         SetOpen(false);
+         Close();
+      });
    }
 }
 
@@ -374,6 +394,7 @@ MaterialEditorPanel::GetSceneView() const {
 
 void
 MaterialEditorPanel::OnImGui(EditorContext&) {
+   DrawUnappliedEditsPopup();
    const auto showMessage = [](const char* message, const ImVec4& color) {
       const ScopedColor textColor(ImGuiCol_Text, color);
       ImGui::TextWrapped("%s", message);
@@ -774,20 +795,22 @@ MaterialEditorPanel::DrawProperties() {
 }
 
 
+bool
+MaterialEditorPanel::HasUnappliedEdits() const {
+   return m_EditedMaterial != m_SavedMaterial;
+}
+
+
+const std::string&
+MaterialEditorPanel::GetAssetName() const {
+   return m_Name;
+}
+
+
 void
-MaterialEditorPanel::Apply() {
-   const AssetSource* source = m_Database.FindSource(m_Source);
-   if (source == nullptr || m_Database.IsCompiling(m_Source)) {
-      return;
-   }
-   try {
-      SaveMaterialSource(m_Database.GetAssetsDirectory() / source->path, m_EditedMaterial);
-   } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
-      return;
-   }
+MaterialEditorPanel::SaveEdits(const AssetSource& source) {
+   SaveMaterialSource(m_Database.GetAssetsDirectory() / source.path, m_EditedMaterial);
    m_SavedMaterial = m_EditedMaterial;
-   m_OnCompile(m_Source);
 }
 
 

@@ -142,7 +142,7 @@ GraphPanel::Open(const std::filesystem::path& path) {
       PKZL_LOG_INFO("Opened graph '{}'", Filesystem::ToUtf8(path));
       RecoverAutosave(*m_Documents.back());
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
    }
 }
 
@@ -908,7 +908,7 @@ GraphPanel::Save(Document& document) {
    // Its file is being read by the compile under way (see AssetDatabase.h). Saving waits, rather
    // than racing it: compiling a graph is quick.
    if (const AssetSource* source = FindSource(document); source != nullptr && m_Database.IsCompiling(source->id)) {
-      PKZL_LOG_WARN("'{}' is being compiled: save it again in a moment", Filesystem::ToUtf8(document.path.filename()));
+      m_Toasts.Show(std::format("'{}' was not saved, as it is being compiled: save it again in a moment", document.GetName()), ToastKind::Warning);
       return false;
    }
    try {
@@ -919,7 +919,7 @@ GraphPanel::Save(Document& document) {
       m_OnSaved();
       return true;
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
       return false;
    }
 }
@@ -934,7 +934,7 @@ GraphPanel::SaveAs(Document& document) {
    try {
       path = m_FileDialogs.Save(s_GraphFilters, directory, document.path.empty() ? std::string("Untitled") : Filesystem::ToUtf8(document.path.stem()));
    } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
+      m_Toasts.Show(e.what(), ToastKind::Error);
    }
    // While the dialog was open the editor's window received no input, so ImGui never heard
    // about keys and buttons released over it (see Editor::RunFileAction).
@@ -948,7 +948,7 @@ GraphPanel::SaveAs(Document& document) {
       *path += GraphFileExtension;
    }
    if (!m_Database.GetAssetsRelativePath(*path)) {
-      PKZL_LOG_ERROR("'{}' is not in this project. Graphs must be kept in the project's Assets folder, '{}'", Filesystem::ToUtf8(*path), Filesystem::ToUtf8(m_Database.GetAssetsDirectory()));
+      m_Toasts.Show(std::format("'{}' is not in this project. Graphs must be kept in the project's Assets folder, '{}'", Filesystem::ToUtf8(*path), Filesystem::ToUtf8(m_Database.GetAssetsDirectory())), ToastKind::Error);
       return false;
    }
    const std::filesystem::path previous = std::exchange(document.path, *path);

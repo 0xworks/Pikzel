@@ -60,10 +60,8 @@ DescribeMaskEdit(const BoneMaskSource& before, const BoneMaskSource& after) {
 }
 
 
-BoneMaskEditorPanel::BoneMaskEditorPanel(AssetDatabase& database, CompileCallback onCompile)
-: Panel("Bone Mask", PKZL_ICON_CIRCLE_HALF)
-, m_Database(database)
-, m_OnCompile(std::move(onCompile)) {
+BoneMaskEditorPanel::BoneMaskEditorPanel(AssetDatabase& database, Toasts& toasts, CompileCallback onCompile)
+: AssetEditorPanel("Bone Mask", PKZL_ICON_CIRCLE_HALF, ImGuiWindowFlags_None, database, toasts, std::move(onCompile)) {
    // Opened by choosing a mask to edit.
    SetOpenByDefault(false);
 }
@@ -72,8 +70,10 @@ BoneMaskEditorPanel::BoneMaskEditorPanel(AssetDatabase& database, CompileCallbac
 void
 BoneMaskEditorPanel::Open(const AssetId source) {
    if (source != m_Source) {
-      m_Source = source;
-      Load();
+      LeaveAsset([this, source] {
+         m_Source = source;
+         Load();
+      });
    }
    SetOpen(true);
    ImGui::SetWindowFocus(GetTitle().c_str());
@@ -112,6 +112,7 @@ BoneMaskEditorPanel::Load() {
 // was asked for, and it is done once the panel has been drawn.
 void
 BoneMaskEditorPanel::OnImGui(EditorContext&) {
+   DrawUnappliedEditsPopup();
    if (m_Source.IsNull()) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextWrapped("Double-click a bone mask (.pkmask) in the asset browser to edit it here, or start one with New Bone Mask on a skeleton's menu.");
@@ -348,19 +349,22 @@ BoneMaskEditorPanel::DrawWeights() {
 }
 
 
+bool
+BoneMaskEditorPanel::HasUnappliedEdits() const {
+   return m_Edited != m_Saved;
+}
+
+
+const std::string&
+BoneMaskEditorPanel::GetAssetName() const {
+   return m_Name;
+}
+
+
 void
-BoneMaskEditorPanel::Apply() {
-   const AssetSource* source = m_Database.FindSource(m_Source);
-   if (source == nullptr || m_Database.IsCompiling(m_Source)) {
-      return;
-   }
-   try {
-      SaveBoneMaskSource(m_Database.GetAssetsDirectory() / source->path, m_Edited);
-      m_Saved = m_Edited;
-      m_OnCompile(m_Source);
-   } catch (const std::exception& e) {
-      PKZL_LOG_ERROR("{}", e.what());
-   }
+BoneMaskEditorPanel::SaveEdits(const AssetSource& source) {
+   SaveBoneMaskSource(m_Database.GetAssetsDirectory() / source.path, m_Edited);
+   m_Saved = m_Edited;
 }
 
 }

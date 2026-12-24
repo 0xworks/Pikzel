@@ -21,11 +21,13 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace pk = Pikzel;
 
@@ -72,9 +74,11 @@ main(const int argc, char* argv[]) {
       // The launcher and the editor take turns, each in a block of its own so that one's window
       // and device are gone before the other creates its own. Closing the launcher without
       // choosing a project, or quitting the editor, ends the program.
+      std::string openError;
       while (true) {
-         if (settings.projectPath.empty()) {
-            pk::ProjectLauncher launcher(settings.api, recentProjects);
+         const bool isFromLauncher = settings.projectPath.empty();
+         if (isFromLauncher) {
+            pk::ProjectLauncher launcher(settings.api, recentProjects, std::exchange(openError, {}));
             const std::optional<std::filesystem::path> project = launcher.Run();
             if (!project) {
                break;
@@ -82,10 +86,23 @@ main(const int argc, char* argv[]) {
             settings.projectPath = *project;
          }
 
-         pk::Editor editor(settings);
+         // A project chosen in the launcher that cannot be opened goes back to it, to say why and
+         // choose another. One named on the command line ends the program with the error.
+         std::unique_ptr<pk::Editor> editor;
+         try {
+            editor = std::make_unique<pk::Editor>(settings);
+         } catch (const std::exception& e) {
+            if (!isFromLauncher) {
+               throw;
+            }
+            PKZL_LOG_ERROR("{}", e.what());
+            openError = e.what();
+            settings.projectPath.clear();
+            continue;
+         }
          // Only once the project has opened, so the list never offers one that failed to.
          recentProjects.Add(settings.projectPath);
-         if (editor.Run() == pk::EditorExit::Quit) {
+         if (editor->Run() == pk::EditorExit::Quit) {
             break;
          }
 
