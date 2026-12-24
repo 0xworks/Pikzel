@@ -1,4 +1,5 @@
 #include "Pikzel/Renderer/UiRenderer.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Renderer/CommandList.h"
@@ -10,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cstddef>
 #include <utility>
 
@@ -126,7 +126,7 @@ UiRenderer::~UiRenderer() {
 void
 UiRenderer::Render(const UiDrawList& drawList, CommandList& commandList, const RenderTarget& target, const uint32_t inFlightIndex) {
    PKZL_PROFILE_FUNCTION();
-   assert(inFlightIndex < m_FrameBuffers.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
+   PKZL_CORE_ASSERT(inFlightIndex < m_FrameBuffers.size(), "inFlightIndex is beyond the frames in flight the renderer was made for");
    if (drawList.IsEmpty() || target.GetWidth() == 0 || target.GetHeight() == 0) {
       return;
    }

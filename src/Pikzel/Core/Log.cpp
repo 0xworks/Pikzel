@@ -1,11 +1,11 @@
 #include "Pikzel/Core/Log.h"
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Filesystem.h"
 
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
-#include <cassert>
 #include <chrono>
 #include <fstream>
 #include <memory>
@@ -45,7 +45,7 @@ public:
 
 protected:
    void sink_it_(const spdlog::details::log_msg& message) override {
-      if (s_ActiveCapture != nullptr) {
+      if (s_ActiveCapture != nullptr && message.level < spdlog::level::critical) {
          s_ActiveCapture->m_Messages.push_back({.logger = this, .level = message.level, .text = std::string(message.payload.begin(), message.payload.end())});
          return;
       }
@@ -80,7 +80,7 @@ OpenLogFile(const std::filesystem::path& path) {
 
 void
 Init(const LogSettings& settings) {
-   assert(!s_CoreLogger && !s_AppLogger && "Log::Init() called twice");
+   PKZL_CORE_ASSERT(!s_CoreLogger && !s_AppLogger, "Log::Init() called twice");
 
    // Both loggers write to standard output through one shared sink, so that their
    // messages interleave in the order they were logged, and likewise to the file.
@@ -147,16 +147,22 @@ Shutdown() {
 }
 
 
+bool
+IsInitialised() {
+   return s_CoreLogger && s_AppLogger;
+}
+
+
 spdlog::logger&
 GetCoreLogger() {
-   assert(s_CoreLogger && "Log::Init() must be called before logging");
+   PKZL_CORE_ASSERT(s_CoreLogger, "Log::Init() must be called before logging");
    return *s_CoreLogger;
 }
 
 
 spdlog::logger&
 GetAppLogger() {
-   assert(s_AppLogger && "Log::Init() must be called before logging");
+   PKZL_CORE_ASSERT(s_AppLogger, "Log::Init() must be called before logging");
    return *s_AppLogger;
 }
 
@@ -168,7 +174,7 @@ Capture::Capture()
 
 
 Capture::~Capture() {
-   assert(s_ActiveCapture == this && "Log captures must be destroyed in the reverse order they were made, on the thread that made them");
+   PKZL_CORE_ASSERT(s_ActiveCapture == this, "Log captures must be destroyed in the reverse order they were made, on the thread that made them");
    s_ActiveCapture = m_Previous;
 }
 

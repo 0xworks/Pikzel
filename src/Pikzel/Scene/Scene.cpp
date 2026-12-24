@@ -1,4 +1,5 @@
 #include "Pikzel/Scene/Scene.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Scene/Components/Socket.h"
 
@@ -33,15 +34,15 @@ Scene::CreateEntity(std::string name, const Entity parent) {
 
 Entity
 Scene::CreateEntityWithId(const Id id, const Entity parent) {
-   assert(id.Value != 0 && "Zero is not a valid Id");
-   assert(!m_EntitiesById.contains(id) && "Another entity in the scene already has this Id");
+   PKZL_CORE_ASSERT(id.Value != 0, "Zero is not a valid Id");
+   PKZL_CORE_ASSERT(!m_EntitiesById.contains(id), "Another entity in the scene already has this Id");
    return CreateEntityInternal(id, parent);
 }
 
 
 Entity
 Scene::CreateEntityInternal(const Id id, const Entity parent) {
-   assert((parent.IsNull() || IsValid(parent)) && "Creating an entity needs a valid parent, or none");
+   PKZL_CORE_ASSERT(parent.IsNull() || IsValid(parent), "Creating an entity needs a valid parent, or none");
 
    const entt::entity entity = m_Registry.create();
    m_Registry.emplace<Id>(entity, id);
@@ -71,7 +72,7 @@ Scene::GenerateId() {
 
 void
 Scene::DestroyEntity(const Entity entity) {
-   assert(IsValid(entity) && "DestroyEntity() needs a valid entity");
+   PKZL_CORE_ASSERT(IsValid(entity), "DestroyEntity() needs a valid entity");
 
    // Detach the subtree from the rest of the hierarchy first. Inside the subtree the links
    // need no repair, because every entity in it is about to be destroyed.
@@ -126,10 +127,10 @@ Scene::GetEntityCount() const {
 
 void
 Scene::SetParent(const Entity child, const Entity parent) {
-   assert(IsValid(child) && "SetParent() needs a valid child");
-   assert((parent.IsNull() || IsValid(parent)) && "SetParent() needs a valid parent, or none");
-   assert(child != parent && "An entity cannot be its own parent");
-   assert((parent.IsNull() || !IsAncestorOf(child, parent)) && "An entity cannot be moved into its own subtree");
+   PKZL_CORE_ASSERT(IsValid(child), "SetParent() needs a valid child");
+   PKZL_CORE_ASSERT(parent.IsNull() || IsValid(parent), "SetParent() needs a valid parent, or none");
+   PKZL_CORE_ASSERT(child != parent, "An entity cannot be its own parent");
+   PKZL_CORE_ASSERT(parent.IsNull() || !IsAncestorOf(child, parent), "An entity cannot be moved into its own subtree");
 
    if (GetParent(child) == parent) {
       return;
@@ -147,7 +148,7 @@ Scene::GetParent(const Entity entity) const {
 
 bool
 Scene::IsAncestorOf(const Entity ancestor, const Entity entity) const {
-   assert(IsValid(ancestor) && IsValid(entity) && "IsAncestorOf() needs valid entities");
+   PKZL_CORE_ASSERT(IsValid(ancestor) && IsValid(entity), "IsAncestorOf() needs valid entities");
    for (Entity current = GetParent(entity); !current.IsNull(); current = GetParent(current)) {
       if (current == ancestor) {
          return true;
@@ -233,7 +234,7 @@ Scene::ComputeWorldMatrix(const Entity entity) const {
 void
 Scene::Link(const Entity child, const Entity parent) {
    Hierarchy& childHierarchy = GetHierarchy(child);
-   assert(childHierarchy.Parent.IsNull() && childHierarchy.PrevSibling.IsNull() && childHierarchy.NextSibling.IsNull() && "Link() needs an unlinked entity");
+   PKZL_CORE_ASSERT(childHierarchy.Parent.IsNull() && childHierarchy.PrevSibling.IsNull() && childHierarchy.NextSibling.IsNull(), "Link() needs an unlinked entity");
    if (parent.IsNull()) {
       return;
    }

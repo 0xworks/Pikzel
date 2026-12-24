@@ -1,12 +1,12 @@
 #pragma once
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Scene/Components/Identity.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Entity.h"
 
 #include <entt/entity/registry.hpp>
 
-#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -102,8 +102,8 @@ public:
    template<typename T, typename... Args>
    decltype(auto) Add(const Entity entity, Args&&... args) {
       static_assert(!CoreComponent<T>, "Core components are added by CreateEntity");
-      assert(IsValid(entity) && "Add() needs a valid entity");
-      assert(!Has<T>(entity) && "The entity already has this component");
+      PKZL_CORE_ASSERT(IsValid(entity), "Add() needs a valid entity");
+      PKZL_CORE_ASSERT(!Has<T>(entity), "The entity already has this component");
       return m_Registry.emplace<T>(ToEntt(entity), std::forward<Args>(args)...);
    }
 
@@ -111,14 +111,14 @@ public:
    template<typename T>
    void Remove(const Entity entity) {
       static_assert(!CoreComponent<T>, "Core components cannot be removed");
-      assert(IsValid(entity) && "Remove() needs a valid entity");
-      assert(Has<T>(entity) && "The entity does not have this component");
+      PKZL_CORE_ASSERT(IsValid(entity), "Remove() needs a valid entity");
+      PKZL_CORE_ASSERT(Has<T>(entity), "The entity does not have this component");
       m_Registry.erase<T>(ToEntt(entity));
    }
 
    template<typename T>
    bool Has(const Entity entity) const {
-      assert(IsValid(entity) && "Has() needs a valid entity");
+      PKZL_CORE_ASSERT(IsValid(entity), "Has() needs a valid entity");
       return m_Registry.all_of<T>(ToEntt(entity));
    }
 
@@ -128,15 +128,15 @@ public:
    template<typename T>
    T& Get(const Entity entity) {
       static_assert(!SceneManagedComponent<T>, "Id and Hierarchy are changed only by Scene. Get them as const.");
-      assert(IsValid(entity) && "Get() needs a valid entity");
-      assert(Has<std::remove_const_t<T>>(entity) && "The entity does not have this component");
+      PKZL_CORE_ASSERT(IsValid(entity), "Get() needs a valid entity");
+      PKZL_CORE_ASSERT(Has<std::remove_const_t<T>>(entity), "The entity does not have this component");
       return m_Registry.get<T>(ToEntt(entity));
    }
 
    template<typename T>
    const T& Get(const Entity entity) const {
-      assert(IsValid(entity) && "Get() needs a valid entity");
-      assert(Has<std::remove_const_t<T>>(entity) && "The entity does not have this component");
+      PKZL_CORE_ASSERT(IsValid(entity), "Get() needs a valid entity");
+      PKZL_CORE_ASSERT(Has<std::remove_const_t<T>>(entity), "The entity does not have this component");
       return m_Registry.get<const std::remove_const_t<T>>(ToEntt(entity));
    }
 
@@ -144,13 +144,13 @@ public:
    template<typename T>
    T* TryGet(const Entity entity) {
       static_assert(!SceneManagedComponent<T>, "Id and Hierarchy are changed only by Scene. Get them as const.");
-      assert(IsValid(entity) && "TryGet() needs a valid entity");
+      PKZL_CORE_ASSERT(IsValid(entity), "TryGet() needs a valid entity");
       return m_Registry.try_get<T>(ToEntt(entity));
    }
 
    template<typename T>
    const T* TryGet(const Entity entity) const {
-      assert(IsValid(entity) && "TryGet() needs a valid entity");
+      PKZL_CORE_ASSERT(IsValid(entity), "TryGet() needs a valid entity");
       return m_Registry.try_get<const std::remove_const_t<T>>(ToEntt(entity));
    }
 

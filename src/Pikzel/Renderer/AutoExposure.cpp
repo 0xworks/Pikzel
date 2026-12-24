@@ -1,10 +1,10 @@
 #include "Pikzel/Renderer/AutoExposure.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cmath>
 #include <cstddef>
 
@@ -117,7 +117,7 @@ AutoExposure::Reset() {
 
 float
 AutoExposure::BeginView(const uint32_t inFlightIndex, const AutoExposureSettings& settings, const float initialEv100) {
-   assert(inFlightIndex < m_Slots.size() && "inFlightIndex is beyond the frames in flight the AutoExposure was made for");
+   PKZL_CORE_ASSERT(inFlightIndex < m_Slots.size(), "inFlightIndex is beyond the frames in flight the AutoExposure was made for");
    const auto now = std::chrono::steady_clock::now();
    const float deltaTime = m_LastViewTime ? std::min(std::chrono::duration<float>(now - *m_LastViewTime).count(), s_MaxDeltaTime) : 0.0f;
    m_LastViewTime = now;

@@ -1,11 +1,11 @@
 #include "Pikzel/IK/IKChain.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
 #include <algorithm>
-#include <cassert>
 #include <optional>
 
 namespace Pikzel {
@@ -84,8 +84,8 @@ FindChain(const std::span<const uint16_t> parents, const uint16_t first, const u
 
 void
 ChainToModel(const std::span<const uint16_t> parents, const std::span<const rtm::vqvf> localPose, const std::span<const uint16_t> chain, const std::span<rtm::vqvf> model) {
-   assert(model.size() == chain.size() && IsChain(parents, chain) && "ChainToModel needs a chain, and one model transform per joint of it");
-   assert(localPose.size() == parents.size() && "ChainToModel needs one joint-local transform per joint");
+   PKZL_CORE_ASSERT(model.size() == chain.size() && IsChain(parents, chain), "ChainToModel needs a chain, and one model transform per joint of it");
+   PKZL_CORE_ASSERT(localPose.size() == parents.size(), "ChainToModel needs one joint-local transform per joint");
    // NoParent stands for "no stop": no joint has it as an ancestor.
    model[0] = CombineDownTo(parents, localPose, chain[0], UINT16_MAX, rtm::vqv_identity());
    for (std::size_t i = 1; i < chain.size(); ++i) {
@@ -107,7 +107,7 @@ ChainToModel(const std::span<const uint16_t> parents, const std::span<const rtm:
 // joint above it.
 void
 WriteChainToPose(const std::span<const uint16_t> chain, const std::span<const rtm::vqvf> before, const std::span<const rtm::vqvf> solved, const float weight, const std::span<rtm::vqvf> localPose) {
-   assert(before.size() == chain.size() && solved.size() == chain.size() && "WriteChainToPose needs one transform before and after per joint of the chain");
+   PKZL_CORE_ASSERT(before.size() == chain.size() && solved.size() == chain.size(), "WriteChainToPose needs one transform before and after per joint of the chain");
    if (weight <= 0.0f) {
       return;
    }
@@ -126,7 +126,7 @@ WriteChainToPose(const std::span<const uint16_t> chain, const std::span<const rt
 
 void
 ApplyChainToModelPose(const std::span<const uint16_t> parents, const std::span<const uint16_t> chain, const std::span<const rtm::vqvf> before, const std::span<const rtm::vqvf> solved, const std::span<rtm::vqvf> modelPose) {
-   assert(before.size() == chain.size() && solved.size() == chain.size() && IsChain(parents, chain) && modelPose.size() == parents.size() && "ApplyChainToModelPose needs a chain, one transform before and after per joint of it, and a transform per joint");
+   PKZL_CORE_ASSERT(before.size() == chain.size() && solved.size() == chain.size() && IsChain(parents, chain) && modelPose.size() == parents.size(), "ApplyChainToModelPose needs a chain, one transform before and after per joint of it, and a transform per joint");
    // Joints below the first come after it, as parents come before their children.
    for (std::size_t joint = chain[0] + 1; joint < modelPose.size(); ++joint) {
       if (std::ranges::contains(chain, static_cast<uint16_t>(joint))) {
@@ -159,7 +159,7 @@ ApplyChainToModelPose(const std::span<const uint16_t> parents, const std::span<c
 
 void
 RotateChain(const std::span<rtm::vqvf> chain, const std::size_t first, const rtm::quatf& rotation) {
-   assert(first < chain.size() && "RotateChain from a joint that is not in the chain");
+   PKZL_CORE_ASSERT(first < chain.size(), "RotateChain from a joint that is not in the chain");
    const rtm::vector4f pivot = chain[first].translation;
    for (std::size_t i = first; i < chain.size(); ++i) {
       chain[i].rotation = rtm::quat_normalize(rtm::quat_mul(chain[i].rotation, rotation));

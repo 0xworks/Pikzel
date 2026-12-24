@@ -1,4 +1,5 @@
 #include "Pikzel/Core/Reflection.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <cctype>
 
@@ -68,15 +69,15 @@ GetFieldTypeName(const FieldType type) {
 
 std::size_t
 FieldDescription::GetListSize(const void* object) const {
-   assert(type == FieldType::List && "GetListSize() on a field that is not a List");
+   PKZL_CORE_ASSERT(type == FieldType::List, "GetListSize() on a field that is not a List");
    return getListSize(access(const_cast<void*>(object)));
 }
 
 
 void*
 FieldDescription::GetListElement(void* object, const std::size_t index) const {
-   assert(type == FieldType::List && "GetListElement() on a field that is not a List");
-   assert(index < GetListSize(object) && "GetListElement() past the end of the list");
+   PKZL_CORE_ASSERT(type == FieldType::List, "GetListElement() on a field that is not a List");
+   PKZL_CORE_ASSERT(index < GetListSize(object), "GetListElement() past the end of the list");
    return getListElement(access(object), index);
 }
 
@@ -89,29 +90,29 @@ FieldDescription::GetListElement(const void* object, const std::size_t index) co
 
 void
 FieldDescription::ResizeList(void* object, const std::size_t size) const {
-   assert(type == FieldType::List && "ResizeList() on a field that is not a List");
+   PKZL_CORE_ASSERT(type == FieldType::List, "ResizeList() on a field that is not a List");
    resizeList(access(object), size);
 }
 
 
 void
 FieldDescription::EraseListElement(void* object, const std::size_t index) const {
-   assert(type == FieldType::List && "EraseListElement() on a field that is not a List");
-   assert(index < GetListSize(object) && "EraseListElement() past the end of the list");
+   PKZL_CORE_ASSERT(type == FieldType::List, "EraseListElement() on a field that is not a List");
+   PKZL_CORE_ASSERT(index < GetListSize(object), "EraseListElement() past the end of the list");
    eraseListElement(access(object), index);
 }
 
 
 int64_t
 FieldDescription::GetEnum(const void* object) const {
-   assert(type == FieldType::Enum && "GetEnum() on a field that is not an Enum");
+   PKZL_CORE_ASSERT(type == FieldType::Enum, "GetEnum() on a field that is not an Enum");
    return loadEnum(access(const_cast<void*>(object)));
 }
 
 
 void
 FieldDescription::SetEnum(void* object, const int64_t value) const {
-   assert(type == FieldType::Enum && "SetEnum() on a field that is not an Enum");
+   PKZL_CORE_ASSERT(type == FieldType::Enum, "SetEnum() on a field that is not an Enum");
    storeEnum(access(object), value);
 }
 

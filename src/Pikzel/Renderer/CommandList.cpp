@@ -1,11 +1,11 @@
 #include "Pikzel/Renderer/CommandList.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Renderer/Buffer.h"
 #include "Pikzel/Renderer/DescriptorSet.h"
 #include "Pikzel/Renderer/Nri.h"
 #include "Pikzel/Renderer/Pipeline.h"
 #include "Pikzel/Renderer/Texture.h"
 
-#include <cassert>
 
 namespace Pikzel {
 
@@ -111,8 +111,8 @@ CommandList::CommandList(const NriInterface& nri, nri::CommandBuffer& commandBuf
 
 void
 CommandList::BeginRendering(const RenderPassSettings& settings) {
-   assert((settings.colorTarget || settings.depthTarget) && "RenderPassSettings needs a colorTarget, a depthTarget, or both");
-   assert((!settings.colorTarget || !settings.depthTarget || (settings.colorTarget->GetWidth() == settings.depthTarget->GetWidth() && settings.colorTarget->GetHeight() == settings.depthTarget->GetHeight())) && "The color and depth targets of a pass must be the same size");
+   PKZL_CORE_ASSERT(settings.colorTarget || settings.depthTarget, "RenderPassSettings needs a colorTarget, a depthTarget, or both");
+   PKZL_CORE_ASSERT(!settings.colorTarget || !settings.depthTarget || (settings.colorTarget->GetWidth() == settings.depthTarget->GetWidth() && settings.colorTarget->GetHeight() == settings.depthTarget->GetHeight()), "The color and depth targets of a pass must be the same size");
 
    nri::RenderingDesc renderingDesc = {};
 
@@ -196,7 +196,7 @@ CommandList::BindPipeline(const Pipeline& pipeline) {
 
 void
 CommandList::BindVertexBuffer(const Buffer& buffer, const uint64_t offset) {
-   assert(m_BoundPipeline && "BindPipeline() must be called before BindVertexBuffer()");
+   PKZL_CORE_ASSERT(m_BoundPipeline, "BindPipeline() must be called before BindVertexBuffer()");
 
    const nri::VertexBufferDesc vertexBuffer = {
       .buffer = &buffer.GetNriBuffer(),
@@ -217,8 +217,8 @@ CommandList::BindIndexBuffer(const Buffer& buffer, const IndexType indexType, co
 
 void
 CommandList::BindDescriptorSet(const uint32_t setIndex, const DescriptorSet& descriptorSet) {
-   assert(m_BoundPipeline && "BindPipeline() must be called before BindDescriptorSet()");
-   assert(setIndex < m_BoundPipeline->GetDescriptorSetLayouts().size() && "The bound pipeline has no descriptor set at this index");
+   PKZL_CORE_ASSERT(m_BoundPipeline, "BindPipeline() must be called before BindDescriptorSet()");
+   PKZL_CORE_ASSERT(setIndex < m_BoundPipeline->GetDescriptorSetLayouts().size(), "The bound pipeline has no descriptor set at this index");
 
    const nri::SetDescriptorSetDesc desc = {
       .setIndex = setIndex,
@@ -231,8 +231,8 @@ CommandList::BindDescriptorSet(const uint32_t setIndex, const DescriptorSet& des
 
 void
 CommandList::PushConstants(const std::span<const std::byte> data) {
-   assert(m_BoundPipeline && "BindPipeline() must be called before PushConstants()");
-   assert(data.size() <= m_BoundPipeline->GetPushConstantsSize() && "More push constants than the pipeline's pushConstantsSize");
+   PKZL_CORE_ASSERT(m_BoundPipeline, "BindPipeline() must be called before PushConstants()");
+   PKZL_CORE_ASSERT(data.size() <= m_BoundPipeline->GetPushConstantsSize(), "More push constants than the pipeline's pushConstantsSize");
 
    const nri::SetRootConstantsDesc desc = {
       .rootConstantIndex = 0,
@@ -247,9 +247,9 @@ CommandList::PushConstants(const std::span<const std::byte> data) {
 
 void
 CommandList::SetRootDescriptor(const uint32_t index, const Buffer& buffer) {
-   assert(m_BoundPipeline && "BindPipeline() must be called before SetRootDescriptor()");
+   PKZL_CORE_ASSERT(m_BoundPipeline, "BindPipeline() must be called before SetRootDescriptor()");
    const auto& rootDescriptors = m_BoundPipeline->GetRootDescriptors();
-   assert(index < rootDescriptors.size() && "The bound pipeline has no root descriptor at this index");
+   PKZL_CORE_ASSERT(index < rootDescriptors.size(), "The bound pipeline has no root descriptor at this index");
 
    nri::Descriptor* descriptor = nullptr;
    switch (rootDescriptors[index].type) {
@@ -277,29 +277,29 @@ CommandList::SetRootDescriptor(const uint32_t index, const Buffer& buffer) {
 
 void
 CommandList::Draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex, const uint32_t firstInstance) {
-   assert(m_BoundPipeline && "BindPipeline() must be called before Draw()");
+   PKZL_CORE_ASSERT(m_BoundPipeline, "BindPipeline() must be called before Draw()");
    m_Nri->CmdDraw(*m_CommandBuffer, {vertexCount, instanceCount, firstVertex, firstInstance});
 }
 
 
 void
 CommandList::DrawIndexed(const uint32_t indexCount, const uint32_t instanceCount, const uint32_t firstIndex, const int32_t vertexOffset, const uint32_t firstInstance) {
-   assert(m_BoundPipeline && "BindPipeline() must be called before DrawIndexed()");
-   assert(m_IsIndexBufferBound && "BindIndexBuffer() must be called before DrawIndexed()");
+   PKZL_CORE_ASSERT(m_BoundPipeline, "BindPipeline() must be called before DrawIndexed()");
+   PKZL_CORE_ASSERT(m_IsIndexBufferBound, "BindIndexBuffer() must be called before DrawIndexed()");
    m_Nri->CmdDrawIndexed(*m_CommandBuffer, {indexCount, instanceCount, firstIndex, vertexOffset, firstInstance});
 }
 
 
 void
 CommandList::Dispatch(const uint32_t groupCountX, const uint32_t groupCountY, const uint32_t groupCountZ) {
-   assert(m_BoundPipeline && m_BoundPipeline->IsCompute() && "A compute pipeline must be bound before Dispatch()");
+   PKZL_CORE_ASSERT(m_BoundPipeline && m_BoundPipeline->IsCompute(), "A compute pipeline must be bound before Dispatch()");
    m_Nri->CmdDispatch(*m_CommandBuffer, {groupCountX, groupCountY, groupCountZ});
 }
 
 
 void
 CommandList::TransitionTexture(const Texture& texture, const TextureState before, const TextureState after, const uint32_t firstMip, const uint32_t mipCount) {
-   assert(firstMip < texture.GetMipCount() && "firstMip is beyond the texture's mip levels");
+   PKZL_CORE_ASSERT(firstMip < texture.GetMipCount(), "firstMip is beyond the texture's mip levels");
    nri::TextureBarrierDesc barrier = {};
    barrier.texture = &texture.GetNriTexture();
    barrier.before = ToNri(before, texture.GetSampleCount());
@@ -331,9 +331,9 @@ CommandList::TransitionBuffer(const Buffer& buffer, const BufferState before, co
 
 void
 CommandList::CopyTexture(const Texture& source, const Texture& destination, const uint32_t destinationMip) {
-   assert(destinationMip < destination.GetMipCount() && "CopyTexture() destinationMip is beyond the destination's mip levels");
-   assert(source.GetFormat() == destination.GetFormat() && "CopyTexture() needs textures of the same format");
-   assert(GetMipDimension(destination.GetWidth(), destinationMip) == source.GetWidth() && GetMipDimension(destination.GetHeight(), destinationMip) == source.GetHeight() && "CopyTexture() needs the destination level to be the size of the source");
+   PKZL_CORE_ASSERT(destinationMip < destination.GetMipCount(), "CopyTexture() destinationMip is beyond the destination's mip levels");
+   PKZL_CORE_ASSERT(source.GetFormat() == destination.GetFormat(), "CopyTexture() needs textures of the same format");
+   PKZL_CORE_ASSERT(GetMipDimension(destination.GetWidth(), destinationMip) == source.GetWidth() && GetMipDimension(destination.GetHeight(), destinationMip) == source.GetHeight(), "CopyTexture() needs the destination level to be the size of the source");
 
    // Explicit regions, rather than none: with none, NRI copies every mip level of the whole
    // resource, which needs the two textures to match level for level.
@@ -353,9 +353,9 @@ CommandList::CopyTexture(const Texture& source, const Texture& destination, cons
 
 void
 CommandList::CopyTextureToBuffer(const Texture& texture, const ScissorRect& region, const Buffer& buffer, const uint32_t rowPitch) {
-   assert(buffer.IsHostReadable() && "CopyTextureToBuffer() needs a buffer created with isHostReadable");
-   assert(region.x >= 0 && region.y >= 0 && region.x + region.width <= texture.GetWidth() && region.y + region.height <= texture.GetHeight() && "CopyTextureToBuffer() region must be inside the texture");
-   assert(static_cast<uint64_t>(rowPitch) * region.height <= buffer.GetSize() && "CopyTextureToBuffer() buffer is too small for the region");
+   PKZL_CORE_ASSERT(buffer.IsHostReadable(), "CopyTextureToBuffer() needs a buffer created with isHostReadable");
+   PKZL_CORE_ASSERT(region.x >= 0 && region.y >= 0 && region.x + region.width <= texture.GetWidth() && region.y + region.height <= texture.GetHeight(), "CopyTextureToBuffer() region must be inside the texture");
+   PKZL_CORE_ASSERT(static_cast<uint64_t>(rowPitch) * region.height <= buffer.GetSize(), "CopyTextureToBuffer() buffer is too small for the region");
 
    const nri::TextureRegionDesc source = {
       .x = static_cast<nri::Dim_t>(region.x),

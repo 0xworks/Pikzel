@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Id.h"
 
@@ -8,7 +9,6 @@
 #include <rtm/vector4f.h>
 
 #include <array>
-#include <cassert>
 #include <concepts>
 #include <cstdint>
 #include <filesystem>
@@ -383,10 +383,10 @@ MakeFieldDescription(const std::string_view name, const FieldType type, const Fi
    field.type = type;
    field.settings = settings;
    field.access = &AccessField<Members...>;
-   assert((settings.hint != FieldHint::Asset || type == FieldType::Guid || type == FieldType::GuidMap) && "FieldHint::Asset is for Guid and GuidMap fields");
-   assert((settings.hint != FieldHint::Entity || type == FieldType::Id || type == FieldType::IdMap) && "FieldHint::Entity is for Id and IdMap fields");
+   PKZL_CORE_ASSERT(settings.hint != FieldHint::Asset || type == FieldType::Guid || type == FieldType::GuidMap, "FieldHint::Asset is for Guid and GuidMap fields");
+   PKZL_CORE_ASSERT(settings.hint != FieldHint::Entity || type == FieldType::Id || type == FieldType::IdMap, "FieldHint::Entity is for Id and IdMap fields");
    if constexpr (std::is_enum_v<Value>) {
-      assert(!settings.enumValues.empty() && "An Enum field needs its values' names in FieldSettings::enumValues");
+      PKZL_CORE_ASSERT(!settings.enumValues.empty(), "An Enum field needs its values' names in FieldSettings::enumValues");
       field.loadEnum = &LoadEnum<Value>;
       field.storeEnum = &StoreEnum<Value>;
    }
@@ -472,7 +472,7 @@ MakeListField(const std::string_view name, std::vector<FieldDescription> element
 template<typename T>
 T&
 FieldDescription::Get(void* object) const {
-   assert(Detail::IsValueTypeOf<T>(type) && "Get<T>() with the wrong type for this field");
+   PKZL_CORE_ASSERT(Detail::IsValueTypeOf<T>(type), "Get<T>() with the wrong type for this field");
    return *static_cast<T*>(access(object));
 }
 
@@ -480,7 +480,7 @@ FieldDescription::Get(void* object) const {
 template<typename T>
 const T&
 FieldDescription::Get(const void* object) const {
-   assert(Detail::IsValueTypeOf<T>(type) && "Get<T>() with the wrong type for this field");
+   PKZL_CORE_ASSERT(Detail::IsValueTypeOf<T>(type), "Get<T>() with the wrong type for this field");
    // access only computes an address, so it is safe to give it a const object.
    return *static_cast<const T*>(access(const_cast<void*>(object)));
 }

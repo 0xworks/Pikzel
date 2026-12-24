@@ -6,13 +6,13 @@
 #include "Pikzel/Animation/Playback.h"
 #include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <format>
 #include <map>
@@ -361,7 +361,7 @@ AnimationGraphInstance::MixedInputs::Get() const {
 // small to see are dropped.
 AnimationGraphInstance::MixedInputs
 AnimationGraphInstance::GetMixedInputs(const AnimationGraphNode& node) const {
-   assert(node.kind == AnimationNodeKind::BlendSpace && "GetMixedInputs on a node that is not a Blend Space");
+   PKZL_CORE_ASSERT(node.kind == AnimationNodeKind::BlendSpace, "GetMixedInputs on a node that is not a Blend Space");
    MixedInputs mixed;
    const AnimationBlendSpace& blendSpace = m_Graph->GetBlendSpaces()[node.blendSpace];
    const std::array<float, 2> point = GetBlendSpacePoint(node);
@@ -375,7 +375,7 @@ AnimationGraphInstance::GetMixedInputs(const AnimationGraphNode& node) const {
    }
    // The weights add up to 1, and there are at most three, so at least one is a third or more:
    // something is always left to scale up.
-   assert(mixed.count > 0 && total > 0.0f);
+   PKZL_CORE_ASSERT(mixed.count > 0 && total > 0.0f);
    for (MixedInput& input : std::span(mixed.inputs).first(mixed.count)) {
       input.weight /= total;
    }

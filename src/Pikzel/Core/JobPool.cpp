@@ -1,8 +1,8 @@
 #include "Pikzel/Core/JobPool.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Profiler.h"
 
 #include <algorithm>
-#include <cassert>
 #include <format>
 
 namespace Pikzel {
@@ -36,7 +36,7 @@ JobPool::JobPool(const JobPoolSettings& settings)
 
 
 JobPool::~JobPool() {
-   assert(m_GroupCount.load() == 0 && "A JobGroup outlived its JobPool: make the pool before anything that runs jobs on it");
+   PKZL_CORE_ASSERT(m_GroupCount.load() == 0, "A JobGroup outlived its JobPool: make the pool before anything that runs jobs on it");
    // Every worker is told to stop before any is joined, so that they stop together rather than
    // one after another. The condition variable's wait returns when a stop is requested.
    for (std::jthread& thread : m_Threads) {

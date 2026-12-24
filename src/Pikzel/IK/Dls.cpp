@@ -1,11 +1,11 @@
 #include "Pikzel/IK/Dls.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <memory_resource>
@@ -81,7 +81,7 @@ SolveCholesky(std::span<float> a, std::span<float> b, const std::size_t n) {
 
 IKResult
 SolveDls(const std::span<rtm::vqvf> chain, const std::span<const IKConstraint> constraints, const DlsSettings& settings, const IKChainLimits& limits) {
-   assert(chain.size() >= 2 && "Damped least squares needs a chain of at least two joints");
+   PKZL_CORE_ASSERT(chain.size() >= 2, "Damped least squares needs a chain of at least two joints");
    const std::size_t count = chain.size();
 
    float length = 0.0f;
@@ -95,7 +95,7 @@ SolveDls(const std::span<rtm::vqvf> chain, const std::span<const IKConstraint> c
    std::size_t rowCount = 0;
    std::size_t lowest = 0;
    for (const IKConstraint& constraint : constraints) {
-      assert(constraint.joint < count && "A constraint on a joint that is not in the chain");
+      PKZL_CORE_ASSERT(constraint.joint < count, "A constraint on a joint that is not in the chain");
       rowCount += (constraint.position ? 3 : 0) + (constraint.rotation ? 3 : 0);
       lowest = std::max(lowest, constraint.joint);
    }

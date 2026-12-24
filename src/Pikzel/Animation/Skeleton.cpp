@@ -1,9 +1,9 @@
 #include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
-#include <cassert>
 #include <format>
 #include <stdexcept>
 #include <utility>
@@ -170,7 +170,7 @@ Skeleton::FindJoint(const std::string_view name) const {
 void
 LocalToModel(const Skeleton& skeleton, const std::span<const rtm::vqvf> local, const std::span<rtm::vqvf> model) {
    const std::span<const uint16_t> parents = skeleton.GetParents();
-   assert(local.size() == parents.size() && model.size() == parents.size() && "LocalToModel needs one transform per joint");
+   PKZL_CORE_ASSERT(local.size() == parents.size() && model.size() == parents.size(), "LocalToModel needs one transform per joint");
 
    // Local first, then parent (see CombineTransforms). The parent's model transform is
    // already in model[], because parents come first.

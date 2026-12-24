@@ -1,5 +1,6 @@
 #include "PikzelAssetPipeline/ModelSplitter.h"
 #include "Pikzel/Animation/MotionWarping.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Log.h"
 
 #include <rtm/quatf.h>
@@ -8,7 +9,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -488,7 +488,7 @@ MeasureClipContacts(const Clip& clip, const Skeleton& skeleton, const std::strin
 std::vector<rtm::vqvf>
 FindAdditiveReference(const ImportedAsset<ClipAsset>& clip, const AdditiveSettings& settings, const ImportedModel& model) {
    const auto skeleton = std::ranges::find(model.skeletons, clip.asset.skeleton, &ImportedAsset<SkeletonAsset>::id);
-   assert(skeleton != model.skeletons.end());
+   PKZL_CORE_ASSERT(skeleton != model.skeletons.end());
    const Skeleton& joints = skeleton->asset.skeleton;
    std::vector<rtm::vqvf> pose(joints.GetRestPose().begin(), joints.GetRestPose().end());
    if (settings.reference == AdditiveReference::RestPose) {

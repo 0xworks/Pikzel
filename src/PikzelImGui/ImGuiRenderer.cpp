@@ -1,4 +1,5 @@
 #include "PikzelImGui/ImGuiRenderer.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Renderer/GpuProfiler.h"
@@ -6,7 +7,6 @@
 #include "Pikzel/Renderer/Shader.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -90,7 +90,7 @@ ToTextureId(const DescriptorSet& set) {
 
 const DescriptorSet&
 FromTextureId(const ImTextureID id) {
-   assert(id != ImTextureID_Invalid && "Draw command has no texture");
+   PKZL_CORE_ASSERT(id != ImTextureID_Invalid, "Draw command has no texture");
    return *reinterpret_cast<const DescriptorSet*>(static_cast<std::uintptr_t>(id));
 }
 
@@ -109,7 +109,7 @@ ImGuiRenderer::ImGuiRenderer(GraphicsDevice& device, const Format colorFormat, c
 , m_Sampler(device, {.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge})
 , m_FramesInFlight(framesInFlight) {
    ImGuiIO& io = ImGui::GetIO();
-   assert(io.BackendRendererUserData == nullptr && "An ImGui renderer backend is already installed");
+   PKZL_CORE_ASSERT(io.BackendRendererUserData == nullptr, "An ImGui renderer backend is already installed");
    io.BackendRendererUserData = this;
    io.BackendRendererName = "Pikzel";
    // VtxOffset lets ImGui draw meshes of more than 64K vertices with 16-bit indices: each
@@ -148,7 +148,7 @@ void
 ImGuiRenderer::Render(ImDrawData& drawData, CommandList& commandList, const RenderTarget& target, const uint32_t inFlightIndex, const std::optional<Color> clearColor) {
    PKZL_PROFILE_FUNCTION();
    PKZL_PROFILE_GPU_SCOPE(commandList, "ImGui");
-   assert(inFlightIndex < m_FrameBuffers.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
+   PKZL_CORE_ASSERT(inFlightIndex < m_FrameBuffers.size(), "inFlightIndex is beyond the frames in flight the renderer was made for");
 
    // Texture requests come first: this frame's draw commands may refer to new textures.
    if (drawData.Textures != nullptr) {

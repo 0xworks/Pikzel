@@ -8,6 +8,7 @@
 #include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/ParallelFor.h"
@@ -26,7 +27,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cstddef>
 #include <exception>
 #include <format>
@@ -70,7 +70,7 @@ Transform
 FindTransformToAncestor(const Scene& scene, const Entity entity, const Entity ancestor) {
    Transform toAncestor;
    for (Entity current = entity; current != ancestor; current = scene.GetParent(current)) {
-      assert(!current.IsNull() && "FindTransformToAncestor() needs an ancestor of the entity");
+      PKZL_CORE_ASSERT(!current.IsNull(), "FindTransformToAncestor() needs an ancestor of the entity");
       toAncestor = CombineTransforms(toAncestor, scene.Get<Transform>(current));
       if (const Socket* socket = scene.TryGet<Socket>(current)) {
          toAncestor = CombineTransforms(toAncestor, socket->JointTransform);

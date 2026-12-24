@@ -1,11 +1,11 @@
 #include "Pikzel/Animation/JiggleChain.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/IK/IKMath.h"
 
 #include <rtm/quatf.h>
 #include <rtm/scalarf.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <numbers>
 
@@ -85,7 +85,7 @@ ResetJiggleChain(JiggleChainState& state, const rtm::vector4f& root, const std::
 
 void
 StepJiggleChain(JiggleChainState& state, const rtm::vector4f& root, const std::span<const rtm::vector4f> bones, const std::span<const JiggleCollider> colliders, const JiggleSettings& settings, const float deltaTime) {
-   assert(state.IsStarted(bones.size()) && "StepJiggleChain needs a state started for the chain (see ResetJiggleChain)");
+   PKZL_CORE_ASSERT(state.IsStarted(bones.size()), "StepJiggleChain needs a state started for the chain (see ResetJiggleChain)");
    if (!(deltaTime > 0.0f)) {
       return;
    }
@@ -180,7 +180,7 @@ StepJiggleChain(JiggleChainState& state, const rtm::vector4f& root, const std::s
 
 void
 PoseJiggleChain(const JiggleChainState& state, const rtm::vector4f& root, const std::span<const rtm::vector4f> bones, const float weight, const std::span<rtm::quatf> swings, const std::span<rtm::vector4f> ends) {
-   assert(state.IsStarted(bones.size()) && swings.size() == bones.size() && ends.size() == bones.size() && "PoseJiggleChain needs a started state, and a swing and an end per bone");
+   PKZL_CORE_ASSERT(state.IsStarted(bones.size()) && swings.size() == bones.size() && ends.size() == bones.size(), "PoseJiggleChain needs a started state, and a swing and an end per bone");
    const float clampedWeight = std::clamp(weight, 0.0f, 1.0f);
    rtm::vector4f parent = root;
    rtm::quatf swing = rtm::quat_identity();

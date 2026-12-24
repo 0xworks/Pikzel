@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
@@ -16,7 +17,6 @@
 
 #include <rtm/vqvf.h>
 
-#include <cassert>
 #include <exception>
 #include <format>
 #include <optional>
@@ -380,7 +380,7 @@ CanReparent(const EditorContext& context, const Entity entity, const Entity newP
 void
 ReparentEntity(EditorContext& context, const Entity entity, const Entity newParent) {
    Scene& scene = context.scene;
-   assert(CanReparent(context, entity, newParent) && "ReparentEntity() needs a move CanReparent allows");
+   PKZL_ASSERT(CanReparent(context, entity, newParent), "ReparentEntity() needs a move CanReparent allows");
 
    SceneEdit edit{.description = std::format("Reparent {}", GetEntityLabel(scene, entity))};
    std::optional<EntitySnapshot> before = CaptureEntity(scene, context.components, entity);

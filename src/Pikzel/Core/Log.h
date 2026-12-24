@@ -39,6 +39,9 @@ void Init(const LogSettings& settings = {});
 // Flushes and destroys the loggers. Logging after this point is a programmer error.
 void Shutdown();
 
+// Whether Init() has been called, and Shutdown() has not been since.
+bool IsInitialised();
+
 spdlog::logger& GetCoreLogger();
 spdlog::logger& GetAppLogger();
 
@@ -55,7 +58,8 @@ struct CapturedMessage {
 // For work that runs in parallel but whose messages should come out in a fixed order, as if it
 // had run one piece after another: each piece captures its messages, and once all are done the
 // messages are replayed piece by piece (see AssetDatabase::CompileStale). Only messages logged at
-// a level the logger lets through are captured.
+// a level the logger lets through are captured, and fatal ones never are: the program is likely to end
+// before they could be replayed.
 //
 // Captures nest: a capture made while another is active on the same thread takes the messages
 // until it is destroyed, and then the outer one takes them again. That matters on a thread that

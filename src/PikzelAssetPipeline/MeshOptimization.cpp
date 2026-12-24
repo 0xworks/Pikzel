@@ -1,10 +1,10 @@
 #include "PikzelAssetPipeline/MeshOptimization.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <meshoptimizer.h>
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -108,12 +108,12 @@ OptimizeMesh(MeshAsset& mesh, const std::span<const AssetId> blendedMaterials) {
    std::vector<SkinVertex> skinVertices;
    vertices.reserve(mesh.vertices.size());
    if (mesh.skin) {
-      assert(mesh.skin->vertices.size() == mesh.vertices.size());
+      PKZL_CORE_ASSERT(mesh.skin->vertices.size() == mesh.vertices.size());
       skinVertices.reserve(mesh.skin->vertices.size());
    }
 
    for (MeshSubmesh& submesh : mesh.submeshes) {
-      assert(submesh.indexCount % 3 == 0);
+      PKZL_CORE_ASSERT(submesh.indexCount % 3 == 0);
       const std::span<uint32_t> indices(mesh.indices.data() + submesh.firstIndex, submesh.indexCount);
       const std::span<const MeshVertex> source(mesh.vertices.data() + submesh.baseVertex, submesh.vertexCount);
       std::span<const SkinVertex> skinSource;

@@ -52,6 +52,7 @@ target_sources(
       Audio/MixerTests.cpp
       Audio/SpatialisationTests.cpp
       Audio/WavFile.h
+      Core/AssertTests.cpp
       Core/FilesystemTests.cpp
       Core/GuidTests.cpp
       Core/JobPoolTests.cpp

@@ -1,5 +1,6 @@
 #include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/AnimationNodes.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Graph/GraphAlgorithms.h"
 #include "Pikzel/Graph/GraphValidation.h"
 #include "Pikzel/Graph/NodeRegistry.h"
@@ -9,7 +10,6 @@
 
 #include <algorithm>
 #include <any>
-#include <cassert>
 #include <cmath>
 #include <format>
 #include <initializer_list>
@@ -921,7 +921,7 @@ private:
          }
          const auto found = std::ranges::find(m_VectorInputs, input->Input, &AnimationVectorInput::name);
          // Validation has checked that the graph input exists and is of the pin's type.
-         assert(found != m_VectorInputs.end());
+         PKZL_CORE_ASSERT(found != m_VectorInputs.end());
          return {.slot = found->slot};
       }
       if (!source.IsInline()) {
@@ -947,7 +947,7 @@ private:
       const Node& from = *scope.graph.FindNode(source.link->from.node);
       scope.reached.insert(from.id);
       const auto target = std::ranges::find(m_TargetInputs, std::any_cast<const GraphInputNode&>(from.properties).Input);
-      assert(target != m_TargetInputs.end());
+      PKZL_CORE_ASSERT(target != m_TargetInputs.end());
       AnimationTargetTransform transform{.target = static_cast<uint32_t>(target - m_TargetInputs.begin())};
       transform.position = AddConstants({0.0f, 0.0f, 0.0f});
       transform.rotation = AddConstants({0.0f, 0.0f, 0.0f, 1.0f});
@@ -1466,11 +1466,11 @@ private:
          }
          const auto index = std::ranges::find(m_ClipInputs, input->Input);
          // Validation has checked that the graph input exists and is of the pin's type.
-         assert(index != m_ClipInputs.end());
+         PKZL_CORE_ASSERT(index != m_ClipInputs.end());
          return static_cast<uint32_t>(index - m_ClipInputs.begin());
       }
 
-      assert(source.IsInline());
+      PKZL_CORE_ASSERT(source.IsInline());
       const AssetId clip = source.field->Get<AssetId>(description.GetProperties(node.properties));
       if (clip.IsNull()) {
          Error(scope, node.id, "clip", "Choose a clip for the node to play: drag one onto it from the asset browser, or link a clip graph input to it");
@@ -1500,11 +1500,11 @@ private:
          }
          const auto index = std::ranges::find(m_Inputs, input->Input, &AnimationGraphInput::name);
          // Validation has checked that the graph input exists and is of the pin's type.
-         assert(index != m_Inputs.end());
+         PKZL_CORE_ASSERT(index != m_Inputs.end());
          return static_cast<uint32_t>(index - m_Inputs.begin());
       }
       // Every value input of the animation nodes is bound to a Float or Bool field.
-      assert(source.IsInline());
+      PKZL_CORE_ASSERT(source.IsInline());
       const void* properties = description.GetProperties(node.properties);
       if (source.field->type == FieldType::Bool) {
          return AddConstants({source.field->Get<bool>(properties) ? 1.0f : 0.0f});

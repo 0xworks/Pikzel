@@ -1,6 +1,7 @@
 #include "MathCompiler.h"
 #include "MathNodes.h"
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Graph/GraphAlgorithms.h"
 #include "Pikzel/Graph/GraphValidation.h"
 #include "Pikzel/Graph/NodeRegistry.h"
@@ -8,7 +9,6 @@
 #include <algorithm>
 #include <any>
 #include <array>
-#include <cassert>
 #include <cstddef>
 #include <format>
 #include <tuple>
@@ -139,7 +139,7 @@ CompileMathGraph(const Pikzel::Graph& graph, const Pikzel::NodeRegistry& registr
    }
    // Validation has reported any cycle, as math graphs do not allow them.
    const std::optional<std::vector<Pikzel::NodeId>> order = Pikzel::SortTopologically(graph);
-   assert(order.has_value());
+   PKZL_ASSERT(order.has_value());
 
    CompiledMathGraph compiled;
 
@@ -180,7 +180,7 @@ CompileMathGraph(const Pikzel::Graph& graph, const Pikzel::NodeRegistry& registr
       }
       // Validation guarantees that an unlinked input here is bound to a field: the only unbound
       // input of the math nodes, the output node's, is required.
-      assert(source.IsInline());
+      PKZL_ASSERT(source.IsInline());
       const float value = source.field->Get<float>(description.GetProperties(node.properties));
       return addConstant(node.id, source.field->name, value);
    };

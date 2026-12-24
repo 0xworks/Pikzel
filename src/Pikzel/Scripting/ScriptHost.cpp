@@ -1,5 +1,6 @@
 #include "Pikzel/Scripting/ScriptHost.h"
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scripting/ScriptApi.h"
@@ -15,7 +16,6 @@
 #endif
 
 #include <algorithm>
-#include <cassert>
 #include <cfenv>
 #include <format>
 #include <limits>
@@ -414,7 +414,7 @@ ReceiveText(void* receiver, const char* text, const int32_t length) {
 
 int32_t
 ToLength(const size_t size) {
-   assert(size <= static_cast<size_t>(std::numeric_limits<int32_t>::max()) && "too long to pass to managed code");
+   PKZL_CORE_ASSERT(size <= static_cast<size_t>(std::numeric_limits<int32_t>::max()), "too long to pass to managed code");
    return static_cast<int32_t>(size);
 }
 
@@ -681,7 +681,7 @@ ScriptHost::SetSaveDirectory(const std::filesystem::path& directory) {
 
 void
 ScriptHost::AssertOwnerThread() const {
-   assert(std::this_thread::get_id() == m_OwnerThread && "ScriptHost used from a thread other than the one that created it");
+   PKZL_CORE_ASSERT(std::this_thread::get_id() == m_OwnerThread, "ScriptHost used from a thread other than the one that created it");
 }
 
 }

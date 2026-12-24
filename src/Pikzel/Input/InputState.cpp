@@ -1,6 +1,6 @@
 #include "Pikzel/Input/InputState.h"
+#include "Pikzel/Core/Assert.h"
 
-#include <cassert>
 #include <utility>
 
 namespace Pikzel {
@@ -15,7 +15,7 @@ ToIndex(const auto code) {
 
 const GamepadState&
 GetGamepad(const InputFrame& frame, const uint32_t gamepad) {
-   assert(gamepad < MaxGamepads);
+   PKZL_CORE_ASSERT(gamepad < MaxGamepads);
    return frame.gamepads[gamepad];
 }
 

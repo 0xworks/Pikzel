@@ -1,6 +1,6 @@
 #include "Pikzel/Graph/GraphMigration.h"
+#include "Pikzel/Core/Assert.h"
 
-#include <cassert>
 
 namespace Pikzel {
 
@@ -24,7 +24,7 @@ NodeMigrationContext::RenamePin(std::string from, std::string to) {
 
 void
 GraphMigrations::Add(const std::string_view type, const uint32_t fromVersion, const NodeMigration migration) {
-   assert(Find(type, fromVersion) == nullptr && "A migration of this node type from this version is already registered");
+   PKZL_CORE_ASSERT(Find(type, fromVersion) == nullptr, "A migration of this node type from this version is already registered");
    m_Migrations.push_back({.type = type, .fromVersion = fromVersion, .migration = migration});
 }
 

@@ -1,7 +1,7 @@
 #include "Pikzel/Input/InputCodes.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <array>
-#include <cassert>
 
 namespace Pikzel {
 
@@ -191,7 +191,7 @@ template<typename Code, size_t Size>
 std::string_view
 GetNameFrom(const std::array<CodeName<Code>, Size>& table, const Code code) {
    const auto index = static_cast<size_t>(code);
-   assert(index < Size && "Count and out-of-range codes have no name");
+   PKZL_CORE_ASSERT(index < Size, "Count and out-of-range codes have no name");
    return table[index].name;
 }
 

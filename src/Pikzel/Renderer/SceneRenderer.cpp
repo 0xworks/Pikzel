@@ -1,4 +1,5 @@
 #include "Pikzel/Renderer/SceneRenderer.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Renderer/Camera.h"
@@ -30,7 +31,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -1316,7 +1316,7 @@ SceneRenderer::~SceneRenderer() = default;
 
 void
 SceneRenderer::SetShadowMapSize(const uint32_t size) {
-   assert(size > 0 && "A shadow map needs at least one texel");
+   PKZL_CORE_ASSERT(size > 0, "A shadow map needs at least one texel");
    if (size == m_CascadeShadowMap.GetWidth()) {
       return;
    }
@@ -1338,7 +1338,7 @@ SceneRenderer::SetShadowMapSize(const uint32_t size) {
 
 void
 SceneRenderer::SetTextureAnisotropy(const uint32_t anisotropy) {
-   assert(anisotropy > 0 && "An anisotropy of 1 is the least: ordinary filtering");
+   PKZL_CORE_ASSERT(anisotropy > 0, "An anisotropy of 1 is the least: ordinary filtering");
    if (anisotropy == m_TextureAnisotropy) {
       return;
    }
@@ -2253,7 +2253,7 @@ SceneRenderer::AcquireEntityIdResources() {
 void
 SceneRenderer::BeginFrame(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
    PKZL_PROFILE_FUNCTION();
-   assert(inFlightIndex < m_ViewResources.size() && "inFlightIndex is beyond the frames in flight the renderer was made for");
+   PKZL_CORE_ASSERT(inFlightIndex < m_ViewResources.size(), "inFlightIndex is beyond the frames in flight the renderer was made for");
    m_InFlightIndex = inFlightIndex;
    m_ViewCount = 0;
    m_EntityIdPassCount = 0;
@@ -2313,8 +2313,8 @@ SceneRenderer::BeginFrame(const Scene& scene, CommandList& commandList, const ui
 
 void
 SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& frame) {
-   assert(frame.depthBuffer && "SceneRenderer needs a swap chain with a depth buffer");
-   assert(frame.inFlightIndex == m_InFlightIndex && "Render needs the frame BeginFrame started");
+   PKZL_CORE_ASSERT(frame.depthBuffer, "SceneRenderer needs a swap chain with a depth buffer");
+   PKZL_CORE_ASSERT(frame.inFlightIndex == m_InFlightIndex, "Render needs the frame BeginFrame started");
    Render(scene, view, frame.commandList, frame.backBuffer, *frame.depthBuffer);
 }
 
@@ -2322,7 +2322,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, Frame& frame) {
 void
 SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& colorTarget, const RenderTarget& depthTarget) {
    PKZL_PROFILE_FUNCTION();
-   assert(m_HasBegunFrame && m_BoundEnvironment != nullptr && "Call BeginFrame before Render");
+   PKZL_CORE_ASSERT(m_HasBegunFrame && m_BoundEnvironment != nullptr, "Call BeginFrame before Render");
    ViewResources& resources = AcquireViewResources();
    const EnvironmentMaps& environmentMaps = *m_BoundEnvironment;
    const rtm::matrix3x3f& worldToEnvironment = m_WorldToEnvironment;
@@ -2368,7 +2368,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const uint32_t sampleCount = ChooseSampleCount(view.sampleCount);
    const bool isMultisampled = sampleCount > 1;
    // The size the scene is drawn at (see "Render scale" in SceneRenderer.h).
-   assert(view.renderScale > 0.0f && view.renderScale <= 1.0f && "SceneView::renderScale must be above 0 and at most 1");
+   PKZL_CORE_ASSERT(view.renderScale > 0.0f && view.renderScale <= 1.0f, "SceneView::renderScale must be above 0 and at most 1");
    const float renderScale = GetRenderScale(view, colorTarget.GetHeight());
    const auto scale = [renderScale](const uint32_t size) {
       return std::max(static_cast<uint32_t>(std::lround(static_cast<float>(size) * renderScale)), 1u);
@@ -3119,7 +3119,7 @@ void
 SceneRenderer::DrawEntityIds(const Scene& scene, const SceneView& view, CommandList& commandList, const RenderTarget& idTarget, const RenderTarget& depthTarget, const ScissorRect& region, const std::span<const uint32_t> ids) {
    PKZL_PROFILE_FUNCTION();
    PKZL_PROFILE_GPU_SCOPE(commandList, "Entity IDs");
-   assert(m_HasBegunFrame && "Call BeginFrame before rendering entity ids");
+   PKZL_CORE_ASSERT(m_HasBegunFrame, "Call BeginFrame before rendering entity ids");
    EntityIdResources& resources = AcquireEntityIdResources();
 
    // The draws are gathered afresh rather than reusing those of the last Render, so that this

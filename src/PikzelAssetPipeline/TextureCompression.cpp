@@ -1,4 +1,5 @@
 #include "PikzelAssetPipeline/TextureCompression.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Renderer/Texture.h"
 
 #include <bc7enc.h>
@@ -9,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -122,8 +122,8 @@ IsNormalMap(const ImageData& image) {
 
 void
 CompressImage(ImageData& image, const TextureCompression compression) {
-   assert(CanCompress(image));
-   assert(compression == TextureCompression::Standard || compression == TextureCompression::NormalMap);
+   PKZL_CORE_ASSERT(CanCompress(image));
+   PKZL_CORE_ASSERT(compression == TextureCompression::Standard || compression == TextureCompression::NormalMap);
    const bool isNormalMap = compression == TextureCompression::NormalMap;
    const ImageFormat format = isNormalMap ? ImageFormat::BC5 : ImageFormat::BC7;
    const bc7enc_compress_block_params settings = MakeBC7Settings();
@@ -150,7 +150,7 @@ CompressImage(ImageData& image, const TextureCompression compression) {
          }
       }
    }
-   assert(destination == blocks.data() + blocks.size());
+   PKZL_CORE_ASSERT(destination == blocks.data() + blocks.size());
 
    image.texels = std::move(blocks);
    image.format = format;

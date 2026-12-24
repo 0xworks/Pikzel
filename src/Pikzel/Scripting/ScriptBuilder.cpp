@@ -1,5 +1,6 @@
 #include "Pikzel/Scripting/ScriptBuilder.h"
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
@@ -7,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <format>
 #include <fstream>
 #include <stdexcept>
@@ -349,7 +349,7 @@ ScriptBuilder::TakeResult() {
 
 ScriptBuildResult
 ScriptBuilder::WaitForResult() {
-   assert(m_Build.valid() && "no build is running");
+   PKZL_CORE_ASSERT(m_Build.valid(), "no build is running");
    return m_Build.get();
 }
 

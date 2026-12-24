@@ -1,11 +1,11 @@
 #include "Pikzel/IK/TwoBoneIK.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/IK/IKMath.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 
 namespace Pikzel {
@@ -70,7 +70,7 @@ FindBendAxis(const std::span<const rtm::vqvf> chain, const TwoBoneIKSettings& se
 
 IKResult
 SolveTwoBoneIK(const std::span<rtm::vqvf> chain, const TwoBoneIKSettings& settings) {
-   assert(chain.size() == 3 && "Two-bone IK solves a chain of three joints");
+   PKZL_CORE_ASSERT(chain.size() == 3, "Two-bone IK solves a chain of three joints");
    const rtm::vector4f a = chain[0].translation;
    const rtm::vector4f target = settings.target;
    const float upper = rtm::vector_distance3(a, chain[1].translation);

@@ -1,6 +1,6 @@
 #include "PikzelImGui/GraphHistory.h"
+#include "Pikzel/Core/Assert.h"
 
-#include <cassert>
 #include <utility>
 
 namespace Pikzel {
@@ -57,14 +57,14 @@ GraphHistory::GetRedoDescription() const {
 
 const Graph&
 GraphHistory::Undo() {
-   assert(CanUndo() && "There is nothing to undo");
+   PKZL_CORE_ASSERT(CanUndo(), "There is nothing to undo");
    return m_Steps[--m_Current].graph;
 }
 
 
 const Graph&
 GraphHistory::Redo() {
-   assert(CanRedo() && "There is nothing to redo");
+   PKZL_CORE_ASSERT(CanRedo(), "There is nothing to redo");
    return m_Steps[++m_Current].graph;
 }
 

@@ -1,10 +1,10 @@
 #include "Pikzel/Asset/Image.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Renderer/Color.h"
 #include "Pikzel/Renderer/Texture.h"
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cmath>
 #include <cstdint>
 
@@ -106,7 +106,7 @@ GetBlockSize(const ImageFormat format) {
       case ImageFormat::RGBA8:
          break;
    }
-   assert(false && "Not a block-compressed format");
+   PKZL_CORE_ASSERT(false, "Not a block-compressed format");
    return 0;
 }
 
@@ -131,7 +131,7 @@ GetImageSize(const ImageFormat format, const uint32_t width, const uint32_t heig
 
 void
 ShrinkHdrImage(HdrImageData& image, const uint32_t maxWidth) {
-   assert(maxWidth > 0);
+   PKZL_CORE_ASSERT(maxWidth > 0);
    if (image.width <= maxWidth) {
       return;
    }
@@ -147,9 +147,9 @@ ShrinkHdrImage(HdrImageData& image, const uint32_t maxWidth) {
 
 void
 GenerateMipChain(ImageData& image) {
-   assert(image.mipCount == 1 && "GenerateMipChain() expects an image with a single mip level");
-   assert(image.format == ImageFormat::RGBA8 && "GenerateMipChain() cannot filter block-compressed images");
-   assert(image.texels.size() == static_cast<std::size_t>(image.width) * image.height * s_Channels);
+   PKZL_CORE_ASSERT(image.mipCount == 1, "GenerateMipChain() expects an image with a single mip level");
+   PKZL_CORE_ASSERT(image.format == ImageFormat::RGBA8, "GenerateMipChain() cannot filter block-compressed images");
+   PKZL_CORE_ASSERT(image.texels.size() == static_cast<std::size_t>(image.width) * image.height * s_Channels);
 
    const uint32_t mipCount = GetFullMipCount(image.width, image.height);
    if (mipCount == 1) {

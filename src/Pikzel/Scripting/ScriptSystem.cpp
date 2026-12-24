@@ -1,5 +1,6 @@
 #include "Pikzel/Scripting/ScriptSystem.h"
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Physics/PhysicsEvents.h"
@@ -14,7 +15,6 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
-#include <cassert>
 #include <expected>
 #include <limits>
 #include <optional>
@@ -26,7 +26,7 @@ namespace {
 
 int32_t
 ToCount(const size_t count) {
-   assert(count <= static_cast<size_t>(std::numeric_limits<int32_t>::max()) && "too many scripts for one batch");
+   PKZL_CORE_ASSERT(count <= static_cast<size_t>(std::numeric_limits<int32_t>::max()), "too many scripts for one batch");
    return static_cast<int32_t>(count);
 }
 

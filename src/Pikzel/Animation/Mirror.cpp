@@ -1,12 +1,12 @@
 #include "Pikzel/Animation/Mirror.h"
 
 #include "Pikzel/Animation/Blend.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
-#include <cassert>
 
 namespace Pikzel {
 
@@ -38,7 +38,7 @@ MirrorTransform(const rtm::vqvf& transform) {
 void
 MirrorModelPose(const Skeleton& skeleton, const std::span<const rtm::vqvf> model, const std::span<rtm::vqvf> mirrored) {
    const uint32_t jointCount = skeleton.GetJointCount();
-   assert(model.size() == jointCount && mirrored.size() == jointCount && "MirrorModelPose needs model-space poses of the skeleton");
+   PKZL_CORE_ASSERT(model.size() == jointCount && mirrored.size() == jointCount, "MirrorModelPose needs model-space poses of the skeleton");
    const std::span<const uint16_t> partners = skeleton.GetMirrorJoints();
    const std::span<const rtm::vqvf> rest = skeleton.GetModelRestPose();
    for (uint32_t i = 0; i < jointCount; ++i) {
@@ -55,7 +55,7 @@ MirrorModelPose(const Skeleton& skeleton, const std::span<const rtm::vqvf> model
 void
 MirrorPose(const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const std::span<rtm::vqvf> scratch) {
    const uint32_t jointCount = skeleton.GetJointCount();
-   assert(pose.size() == jointCount && scratch.size() >= 2 * jointCount && "MirrorPose needs a pose of the skeleton and two transforms of scratch per joint");
+   PKZL_CORE_ASSERT(pose.size() == jointCount && scratch.size() >= 2 * jointCount, "MirrorPose needs a pose of the skeleton and two transforms of scratch per joint");
    const std::span<rtm::vqvf> model = scratch.first(jointCount);
    const std::span<rtm::vqvf> mirrored = scratch.subspan(jointCount, jointCount);
    LocalToModel(skeleton, pose, model);

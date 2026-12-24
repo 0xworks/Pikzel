@@ -1,8 +1,8 @@
 #include "PikzelEd/PackageJob.h"
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Profiler.h"
 
-#include <cassert>
 #include <chrono>
 #include <exception>
 #include <utility>
@@ -47,7 +47,7 @@ PackageJob::~PackageJob() {
 
 void
 PackageJob::Start(GamePackageContents contents, const ScriptBuilder& scripts, std::filesystem::path outputDirectory) {
-   assert(!IsRunning() && "a game is already being packaged");
+   PKZL_ASSERT(!IsRunning(), "a game is already being packaged");
    m_Stage = scripts.HasScripts() ? PackageStage::BuildingScripts : PackageStage::WritingPackage;
    m_Job = std::async(std::launch::async, [this, contents = std::move(contents), &scripts, outputDirectory = std::move(outputDirectory)]() mutable {
       PKZL_PROFILE_SCOPE("Package game");
@@ -79,7 +79,7 @@ PackageJob::TakeResult() {
 
 PackageOutcome
 PackageJob::Wait() {
-   assert(m_Job.valid() && "no game is being packaged");
+   PKZL_ASSERT(m_Job.valid(), "no game is being packaged");
    return m_Job.get();
 }
 

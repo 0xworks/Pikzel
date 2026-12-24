@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/MotionWarping.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <rtm/matrix3x3f.h>
 #include <rtm/quatf.h>
@@ -10,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cctype>
 #include <cmath>
 #include <format>
@@ -82,7 +82,7 @@ MakeAxisRotations() {
 // sets being of different sizes. Identity unless another candidate does strictly better.
 rtm::quatf
 FindAxisRotation(const std::span<const rtm::vector4f> source, const std::span<const rtm::vector4f> target) {
-   assert(source.size() == target.size());
+   PKZL_CORE_ASSERT(source.size() == target.size());
    // With fewer than three points, there is no telling which way the skeleton faces.
    if (source.size() < 3) {
       return rtm::quat_identity();
@@ -628,8 +628,8 @@ void
 RetargetPose(const Retarget& retarget, const Skeleton& source, const Skeleton& target, const std::span<const rtm::vqvf> sourcePose, const std::span<rtm::vqvf> targetPose, std::vector<rtm::vqvf>& scratch) {
    const uint32_t sourceCount = source.GetJointCount();
    const uint32_t targetCount = target.GetJointCount();
-   assert(retarget.GetSourceJointCount() == sourceCount && retarget.GetTargetJointCount() == targetCount && "RetargetPose needs the skeletons the retarget was made for");
-   assert(sourcePose.size() == sourceCount && targetPose.size() == targetCount && "RetargetPose needs a transform per joint");
+   PKZL_CORE_ASSERT(retarget.GetSourceJointCount() == sourceCount && retarget.GetTargetJointCount() == targetCount, "RetargetPose needs the skeletons the retarget was made for");
+   PKZL_CORE_ASSERT(sourcePose.size() == sourceCount && targetPose.size() == targetCount, "RetargetPose needs a transform per joint");
 
    scratch.resize(std::size_t{sourceCount} + targetCount);
    const std::span<rtm::vqvf> sourceModel(scratch.data(), sourceCount);
@@ -764,7 +764,7 @@ FindRetargetedJoint(const std::string_view name, const Skeleton& target, const R
    if (reference.skeleton == nullptr || reference.retarget == nullptr) {
       return std::nullopt;
    }
-   assert(reference.retarget->GetSourceJointCount() == reference.skeleton->GetJointCount() && reference.retarget->GetTargetJointCount() == target.GetJointCount() && "FindRetargetedJoint needs the Retarget from the reference to the target");
+   PKZL_CORE_ASSERT(reference.retarget->GetSourceJointCount() == reference.skeleton->GetJointCount() && reference.retarget->GetTargetJointCount() == target.GetJointCount(), "FindRetargetedJoint needs the Retarget from the reference to the target");
    const std::optional<uint16_t> referenceJoint = reference.skeleton->FindJoint(name);
    if (!referenceJoint) {
       return std::nullopt;
@@ -781,8 +781,8 @@ FindRetargetedJoint(const std::string_view name, const Skeleton& target, const R
 
 std::optional<RetargetedAttachment>
 RetargetAttachment(const Retarget& retarget, const Skeleton& source, const Skeleton& target, const uint16_t sourceJoint, const rtm::vqvf& offset) {
-   assert(retarget.GetSourceJointCount() == source.GetJointCount() && retarget.GetTargetJointCount() == target.GetJointCount() && "RetargetAttachment needs the Retarget from source to target");
-   assert(sourceJoint < source.GetJointCount());
+   PKZL_CORE_ASSERT(retarget.GetSourceJointCount() == source.GetJointCount() && retarget.GetTargetJointCount() == target.GetJointCount(), "RetargetAttachment needs the Retarget from source to target");
+   PKZL_CORE_ASSERT(sourceJoint < source.GetJointCount());
 
    // The target joint each source joint maps to: the map runs the other way.
    const std::span<const uint16_t> sourceJoints = retarget.GetSourceJoints();

@@ -1,11 +1,11 @@
 #pragma once
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Graph/Graph.h"
 
 #include <any>
 #include <array>
-#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -351,7 +351,7 @@ public:
    template<auto... Members>
    NodeBuilder& InputList(const std::string_view name, const std::string_view type, std::vector<FieldDescription> elementFields, const PinSettings& settings = {}) {
       CheckOwner<Members...>();
-      assert(name.find('.') == std::string_view::npos && "A pin list's name cannot contain '.', which separates it from an element's index");
+      PKZL_CORE_ASSERT(name.find('.') == std::string_view::npos, "A pin list's name cannot contain '.', which separates it from an element's index");
       PinDescription pin = MakePin(name, PinDirection::Input, type, settings);
       pin.listField = m_Description.fields.size();
       AddField(MakeListField<Members...>(name, std::move(elementFields)));
@@ -359,7 +359,7 @@ public:
    }
 
    NodeBuilder& Output(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
-      assert(!settings.isRequired && !settings.allowsManyLinks && "isRequired and allowsManyLinks apply to inputs");
+      PKZL_CORE_ASSERT(!settings.isRequired && !settings.allowsManyLinks, "isRequired and allowsManyLinks apply to inputs");
       return AddPin(MakePin(name, PinDirection::Output, type, settings));
    }
 
@@ -385,7 +385,7 @@ public:
    // A child graph of the given kind. The ChildGraphInput and ChildGraphOutput calls that follow
    // declare its interface.
    NodeBuilder& ChildGraph(const std::string_view name, const std::string_view kind) {
-      assert(m_Description.FindChildGraph(name) == nullptr && "Two child graph slots of a node have the same name");
+      PKZL_CORE_ASSERT(m_Description.FindChildGraph(name) == nullptr, "Two child graph slots of a node have the same name");
       m_Description.childGraphs.push_back(ChildGraphSlot{.name = name, .kind = kind});
       return *this;
    }
@@ -393,7 +393,7 @@ public:
    // A value passed into the child graph declared last: an output of its graph.interfaceInput node.
    NodeBuilder& ChildGraphInput(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
       ChildGraphSlot& slot = GetLastChildGraph();
-      assert(FindInterfacePin(slot.inputs, name) == nullptr && "Two inputs of a child graph have the same name");
+      PKZL_CORE_ASSERT(FindInterfacePin(slot.inputs, name) == nullptr, "Two inputs of a child graph have the same name");
       slot.inputs.push_back(MakePin(name, PinDirection::Output, type, settings));
       return *this;
    }
@@ -401,7 +401,7 @@ public:
    // A value passed back from the child graph declared last: an input of its graph.interfaceOutput node.
    NodeBuilder& ChildGraphOutput(const std::string_view name, const std::string_view type, const PinSettings& settings = {}) {
       ChildGraphSlot& slot = GetLastChildGraph();
-      assert(FindInterfacePin(slot.outputs, name) == nullptr && "Two outputs of a child graph have the same name");
+      PKZL_CORE_ASSERT(FindInterfacePin(slot.outputs, name) == nullptr, "Two outputs of a child graph have the same name");
       slot.outputs.push_back(MakePin(name, PinDirection::Input, type, settings));
       return *this;
    }
@@ -433,7 +433,7 @@ private:
    }
 
    NodeBuilder& AddBoundInput(const std::string_view name, const std::string_view type, FieldDescription field) {
-      assert(Detail::IsPinTypeOf(m_Registry, type, field.type) && "A bound input's pin type must be registered, with the field's FieldType");
+      PKZL_CORE_ASSERT(Detail::IsPinTypeOf(m_Registry, type, field.type), "A bound input's pin type must be registered, with the field's FieldType");
       PinDescription pin = MakePin(name, PinDirection::Input, type, {.label = field.settings.label});
       pin.field = m_Description.fields.size();
       AddField(std::move(field));
@@ -441,19 +441,19 @@ private:
    }
 
    NodeBuilder& AddField(FieldDescription field) {
-      assert(m_Description.FindField(field.name) == nullptr && "Two fields of a node have the same name");
+      PKZL_CORE_ASSERT(m_Description.FindField(field.name) == nullptr, "Two fields of a node have the same name");
       m_Description.fields.push_back(std::move(field));
       return *this;
    }
 
    NodeBuilder& AddPin(PinDescription pin) {
-      assert(m_Description.FindPin(pin.name) == nullptr && "Two pins of a node have the same name");
+      PKZL_CORE_ASSERT(m_Description.FindPin(pin.name) == nullptr, "Two pins of a node have the same name");
       m_Description.pins.push_back(std::move(pin));
       return *this;
    }
 
    ChildGraphSlot& GetLastChildGraph() {
-      assert(!m_Description.childGraphs.empty() && "Declare the child graph (ChildGraph) before its interface");
+      PKZL_CORE_ASSERT(!m_Description.childGraphs.empty(), "Declare the child graph (ChildGraph) before its interface");
       return m_Description.childGraphs.back();
    }
 
@@ -472,7 +472,7 @@ public:
    template<auto... Members>
    GraphKindBuilder& Field(const std::string_view name, const FieldSettings& settings = {}) {
       static_assert(std::same_as<Detail::OwnerOf<Members...>, T>, "The field must be a member of the graph kind's link properties struct");
-      assert(m_Description.FindLinkField(name) == nullptr && "Two link fields of a graph kind have the same name");
+      PKZL_CORE_ASSERT(m_Description.FindLinkField(name) == nullptr, "Two link fields of a graph kind have the same name");
       m_Description.linkFields.push_back(MakeField<Members...>(name, settings));
       return *this;
    }
@@ -483,7 +483,7 @@ public:
    template<auto... Members>
    GraphKindBuilder& ListField(const std::string_view name, std::vector<FieldDescription> elementFields, const FieldSettings& settings = {}) {
       static_assert(std::same_as<Detail::OwnerOf<Members...>, T>, "The field must be a member of the graph kind's link properties struct");
-      assert(m_Description.FindLinkField(name) == nullptr && "Two link fields of a graph kind have the same name");
+      PKZL_CORE_ASSERT(m_Description.FindLinkField(name) == nullptr, "Two link fields of a graph kind have the same name");
       m_Description.linkFields.push_back(MakeListField<Members...>(name, std::move(elementFields), settings));
       return *this;
    }
@@ -503,7 +503,7 @@ public:
    template<auto... Members>
    GraphPropertiesBuilder& Field(const std::string_view name, const FieldSettings& settings = {}) {
       static_assert(std::same_as<Detail::OwnerOf<Members...>, T>, "The field must be a member of the graph kind's graph properties struct");
-      assert(m_Description.FindGraphField(name) == nullptr && "Two graph fields of a graph kind have the same name");
+      PKZL_CORE_ASSERT(m_Description.FindGraphField(name) == nullptr, "Two graph fields of a graph kind have the same name");
       m_Description.graphFields.push_back(MakeField<Members...>(name, settings));
       return *this;
    }
@@ -549,7 +549,7 @@ public:
    GraphPropertiesBuilder<T> RegisterGraphProperties(const std::string_view kind) {
       CheckPropertiesType<T>();
       GraphKindDescription& description = GetGraphKind(kind);
-      assert(description.createGraphProperties == nullptr && "The graph kind already has graph properties");
+      PKZL_CORE_ASSERT(description.createGraphProperties == nullptr, "The graph kind already has graph properties");
       description.createGraphProperties = []() -> std::any {
          return T{};
       };

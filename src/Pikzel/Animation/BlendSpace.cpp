@@ -1,7 +1,7 @@
 #include "Pikzel/Animation/BlendSpace.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -288,7 +288,7 @@ ComputeBlendSpaceWeights(const std::span<const std::array<float, 2>> positions, 
          result.weights[1] = {.sample = edge[1], .weight = t};
       }
    }
-   assert(result.count > 0 && "A triangulation of two or more samples has edges");
+   PKZL_CORE_ASSERT(result.count > 0, "A triangulation of two or more samples has edges");
    return result;
 }
 

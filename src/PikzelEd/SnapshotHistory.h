@@ -1,6 +1,7 @@
 #pragma once
 
-#include <cassert>
+#include "Pikzel/Core/Assert.h"
+
 #include <cstddef>
 #include <deque>
 #include <string>
@@ -73,12 +74,12 @@ public:
 
    // Steps back or forward, returning the state to replace the edited copy with.
    const T& Undo() {
-      assert(CanUndo() && "There is nothing to undo");
+      PKZL_ASSERT(CanUndo(), "There is nothing to undo");
       return m_Steps[--m_Current].state;
    }
 
    const T& Redo() {
-      assert(CanRedo() && "There is nothing to redo");
+      PKZL_ASSERT(CanRedo(), "There is nothing to redo");
       return m_Steps[++m_Current].state;
    }
 

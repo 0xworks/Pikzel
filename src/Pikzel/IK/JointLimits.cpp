@@ -1,4 +1,5 @@
 #include "Pikzel/IK/JointLimits.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/IK/IKChain.h"
 #include "Pikzel/IK/IKMath.h"
 
@@ -6,7 +7,6 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 
 namespace Pikzel {
@@ -93,7 +93,7 @@ ApplyJointLimit(const IKJointLimit& limit, const rtm::quatf& localRotation) {
 
 void
 ChainParentRotations(const std::span<const rtm::vqvf> localPose, const std::span<const uint16_t> chain, const std::span<const rtm::vqvf> model, const std::span<rtm::quatf> parentRotations) {
-   assert(model.size() == chain.size() && parentRotations.size() == chain.size() && "ChainParentRotations needs one model transform and one parent rotation per joint of the chain");
+   PKZL_CORE_ASSERT(model.size() == chain.size() && parentRotations.size() == chain.size(), "ChainParentRotations needs one model transform and one parent rotation per joint of the chain");
    // model = quat_mul(local, parentModel), so parentModel = quat_mul(conjugate(local), model). A
    // root's local rotation is its model rotation, which gives the identity.
    for (std::size_t i = 0; i < chain.size(); ++i) {
@@ -107,7 +107,7 @@ ClampChainJoint(const std::span<rtm::vqvf> chain, const std::span<const rtm::vqv
    if (limits.joints.empty() || limits.joints[index].type == IKJointLimitType::None) {
       return;
    }
-   assert(limits.joints.size() == chain.size() && limits.parentRotations.size() == chain.size() && "A chain's limits need one limit and one parent rotation per joint");
+   PKZL_CORE_ASSERT(limits.joints.size() == chain.size() && limits.parentRotations.size() == chain.size(), "A chain's limits need one limit and one parent rotation per joint");
    // The parent now: as it was, turned by however far the solve has turned the chain joint above
    // it (see IKChainLimits), D = quat_mul(conjugate(start), now).
    rtm::quatf parent = limits.parentRotations[index];

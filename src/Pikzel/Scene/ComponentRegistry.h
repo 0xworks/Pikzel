@@ -1,11 +1,11 @@
 #pragma once
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <any>
-#include <cassert>
 #include <concepts>
 #include <deque>
 #include <functional>
@@ -107,7 +107,7 @@ public:
    // name stays reserved: registering another component under it would make old files mean
    // something else, so Register refuses it.
    ComponentBuilder& FormerName(const std::string_view name) {
-      assert(name != m_Description.name && "A component's former name must differ from its name");
+      PKZL_CORE_ASSERT(name != m_Description.name, "A component's former name must differ from its name");
       m_Description.formerNames.push_back(name);
       return *this;
    }
@@ -185,7 +185,7 @@ private:
    }
 
    ComponentBuilder& Add(FieldDescription field) {
-      assert(m_Description.FindField(field.name) == nullptr && "Two fields of a component have the same name");
+      PKZL_CORE_ASSERT(m_Description.FindField(field.name) == nullptr, "Two fields of a component have the same name");
       m_Description.fields.push_back(std::move(field));
       return *this;
    }
@@ -208,8 +208,8 @@ public:
       static_assert(!std::is_empty_v<T>, "Tag components are not supported yet");
       static_assert(std::default_initializable<T>, "Registered components must be default-constructible, so that tools can add them");
       static_assert(std::copy_constructible<T> && std::is_copy_assignable_v<T>, "Registered components must be copyable, so that tools can save and restore them");
-      assert(Find(name) == nullptr && "A component with this name is already registered");
-      assert(Find<T>() == nullptr && "This component type is already registered");
+      PKZL_CORE_ASSERT(Find(name) == nullptr, "A component with this name is already registered");
+      PKZL_CORE_ASSERT(Find<T>() == nullptr, "This component type is already registered");
 
       ComponentDescription& description = m_Components.emplace_back(ComponentDescription{.name = name, .label = MakeDisplayLabel(name), .type = typeid(T)});
       description.isCore = CoreComponent<T>;

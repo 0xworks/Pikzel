@@ -6,6 +6,7 @@
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Audio/Mixer.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JobGroup.h"
 #include "Pikzel/Core/JobPool.h"
@@ -28,7 +29,6 @@
 #include <any>
 #include <array>
 #include <atomic>
-#include <cassert>
 #include <cctype>
 #include <cmath>
 #include <exception>
@@ -1071,7 +1071,7 @@ AssetDatabase::GetAssetsRelativePath(const std::filesystem::path& path) const {
 void
 AssetDatabase::Refresh() {
    PKZL_PROFILE_FUNCTION();
-   assert(!m_Compile && "Refresh rebuilds the sources a compile running in the background commits into");
+   PKZL_CORE_ASSERT(!m_Compile, "Refresh rebuilds the sources a compile running in the background commits into");
    // Scanned into lists of their own, which replace the database's only once complete, so that a
    // scan that fails part way leaves the database as it was. The asset index, in particular, holds
    // positions in m_Sources, so one must never change without the other.
@@ -1434,7 +1434,7 @@ AssetDatabase::CommitSource(AssetSource& source, ImportOutcome outcome, CompileR
 
 void
 AssetDatabase::StartCompileSources(std::vector<std::size_t> sourceIndices, JobPool& jobs) {
-   assert(!m_Compile && "A compile is already running: wait for it to finish before starting another");
+   PKZL_CORE_ASSERT(!m_Compile, "A compile is already running: wait for it to finish before starting another");
    m_Compile = std::make_unique<PendingCompile>(jobs);
    PendingCompile& compile = *m_Compile;
    compile.sourceIndices = std::move(sourceIndices);
@@ -1578,7 +1578,7 @@ AssetDatabase::CompileAll(JobPool& jobs) {
 CompileResult
 AssetDatabase::Compile(const AssetId sourceId) {
    PKZL_PROFILE_FUNCTION();
-   assert(!m_Compile && "Compile is not allowed while a compile runs in the background");
+   PKZL_CORE_ASSERT(!m_Compile, "Compile is not allowed while a compile runs in the background");
    CompileResult result;
    if (AssetSource* source = FindSourceForEdit(sourceId)) {
       CommitSource(*source, ImportSource(*source, m_AssetsDirectory, m_CompiledDirectory, {.graphNodes = m_GraphNodes, .readSceneDependencies = m_ReadSceneDependencies}), result);

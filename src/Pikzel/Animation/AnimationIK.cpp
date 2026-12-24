@@ -1,5 +1,6 @@
 #include "Pikzel/Animation/AnimationIK.h"
 #include "Pikzel/Animation/Skeleton.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/IK/AimIK.h"
 #include "Pikzel/IK/Ccd.h"
 #include "Pikzel/IK/Dls.h"
@@ -11,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <format>
 
 namespace Pikzel {
@@ -143,8 +143,8 @@ ResolveIKChains(const std::span<const AnimationIK> iks, const Skeleton& skeleton
 
 IKResult
 ApplyIK(const AnimationIK& ik, const ResolvedIKChain& chain, const Skeleton& skeleton, const AnimationIKGoal& goal, const float weight, const std::span<rtm::vqvf> pose, AnimationIKScratch& scratch, const std::span<const IKJointLimit> jointLimits) {
-   assert(!chain.joints.empty() && "ApplyIK on a chain that was not resolved");
-   assert((jointLimits.empty() || jointLimits.size() == skeleton.GetJointCount()) && "ApplyIK needs a joint limit per joint of the skeleton, or none");
+   PKZL_CORE_ASSERT(!chain.joints.empty(), "ApplyIK on a chain that was not resolved");
+   PKZL_CORE_ASSERT(jointLimits.empty() || jointLimits.size() == skeleton.GetJointCount(), "ApplyIK needs a joint limit per joint of the skeleton, or none");
    const std::size_t count = chain.joints.size();
    scratch.transforms.resize(2 * count);
    const std::span<rtm::vqvf> before(scratch.transforms.data(), count);

@@ -1,4 +1,5 @@
 #include "Pikzel/IK/Ccd.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/IK/IKMath.h"
 
 #include <rtm/quatf.h>
@@ -6,7 +7,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cmath>
 #include <vector>
 
@@ -32,7 +32,7 @@ LimitAngle(const rtm::quatf& rotation, const float maxAngle) {
 
 IKResult
 SolveCcd(const std::span<rtm::vqvf> chain, const CcdSettings& settings, const IKChainLimits& limits) {
-   assert(chain.size() >= 2 && "CCD needs a chain of at least two joints");
+   PKZL_CORE_ASSERT(chain.size() >= 2, "CCD needs a chain of at least two joints");
    const std::size_t count = chain.size();
    const std::size_t end = count - 1;
 

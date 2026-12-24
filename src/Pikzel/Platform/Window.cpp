@@ -12,7 +12,6 @@
 #include <GLFW/glfw3native.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cstddef>
 #include <format>
 #include <optional>

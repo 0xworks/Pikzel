@@ -1,9 +1,9 @@
 #include "Pikzel/Renderer/Camera.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
 
-#include <cassert>
 #include <cmath>
 
 namespace Pikzel {
@@ -16,7 +16,7 @@ CreateLookAtMatrix(const rtm::vector4f eye, const rtm::vector4f target, const rt
    const rtm::vector4f right = rtm::vector_normalize3(rtm::vector_cross3(forward, up));
    const rtm::vector4f cameraUp = rtm::vector_cross3(right, forward);
    const rtm::vector4f back = rtm::vector_neg(forward);
-   assert(rtm::vector_is_finite3(right) && "up must not be parallel to the view direction");
+   PKZL_CORE_ASSERT(rtm::vector_is_finite3(right), "up must not be parallel to the view direction");
 
    // The camera's transform would have these axes as its rows, and eye as its translation.
    // Its inverse, the view matrix, undoes the translation and then the rotation. The
@@ -33,9 +33,9 @@ CreateLookAtMatrix(const rtm::vector4f eye, const rtm::vector4f target, const rt
 
 rtm::matrix4x4f
 CreatePerspectiveMatrix(const float verticalFov, const float aspectRatio, const float nearDistance) {
-   assert(verticalFov > 0.0f && verticalFov < 3.14159265f && "verticalFov must be between 0 and pi radians");
-   assert(aspectRatio > 0.0f && "aspectRatio must be positive");
-   assert(nearDistance > 0.0f && "nearDistance must be positive");
+   PKZL_CORE_ASSERT(verticalFov > 0.0f && verticalFov < 3.14159265f, "verticalFov must be between 0 and pi radians");
+   PKZL_CORE_ASSERT(aspectRatio > 0.0f, "aspectRatio must be positive");
+   PKZL_CORE_ASSERT(nearDistance > 0.0f, "nearDistance must be positive");
 
    // A view-space point (x, y, z) in front of the camera has z < 0. The matrix produces the
    // clip-space point
@@ -63,8 +63,8 @@ CreatePerspectiveMatrix(const float verticalFov, const float aspectRatio, const 
 
 rtm::matrix4x4f
 CreateOrthographicMatrix(const float width, const float height, const float nearDistance, const float farDistance) {
-   assert(width > 0.0f && height > 0.0f && "width and height must be positive");
-   assert(farDistance > nearDistance && "farDistance must be beyond nearDistance");
+   PKZL_CORE_ASSERT(width > 0.0f && height > 0.0f, "width and height must be positive");
+   PKZL_CORE_ASSERT(farDistance > nearDistance, "farDistance must be beyond nearDistance");
 
    // A view-space point (x, y, z) in front of the camera has z < 0, and is -z in front of it.
    // x and y are scaled so that the box's edges land on -1 and +1. Depth is
@@ -85,7 +85,7 @@ CreateOrthographicMatrix(const float width, const float height, const float near
 
 rtm::matrix4x4f
 CreateCubeFaceViewMatrix(const rtm::vector4f position, const uint32_t face) {
-   assert(face < 6 && "A cube has faces 0 to 5");
+   PKZL_CORE_ASSERT(face < 6, "A cube has faces 0 to 5");
 
    // Each face looks down its own axis. The up directions are chosen so that, once x is
    // mirrored below, each face's right and up match the GPU's layout: +X has u towards -Z

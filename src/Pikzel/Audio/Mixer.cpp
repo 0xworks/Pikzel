@@ -1,9 +1,9 @@
 #include "Pikzel/Audio/Mixer.h"
 #include "Pikzel/Audio/Spatialisation.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Log.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <cstddef>
 
@@ -142,7 +142,7 @@ void
 Mixer::CollectFinishedVoices(std::vector<VoiceId>& finished) {
    while (const std::optional<uint32_t> slot = m_Finished.Pop()) {
       Slot& state = m_Slots[*slot];
-      assert(state.isUsed && "The audio thread finished a voice that was not playing");
+      PKZL_CORE_ASSERT(state.isUsed, "The audio thread finished a voice that was not playing");
       finished.push_back({.slot = *slot, .generation = state.generation});
       // The audio thread has let go of the clip: it reported the voice finished after its last
       // read of it.
@@ -242,7 +242,7 @@ Mixer::Stop(const uint32_t slot) {
 
 void
 Mixer::Render(const std::span<float> output) {
-   assert(output.size() % ChannelCount == 0 && "Render's output must be whole stereo frames");
+   PKZL_CORE_ASSERT(output.size() % ChannelCount == 0, "Render's output must be whole stereo frames");
 
    // Commands are applied at the start of the buffer, so a buffer is the finest timing the game
    // has: about 10 ms at the usual device period, finer than a frame.
@@ -486,7 +486,7 @@ void
 Mixer::Finish(const uint32_t slot) {
    m_Voices[slot].clip = nullptr;
    const bool isPushed = m_Finished.Push(slot);
-   assert(isPushed && "The finished queue holds every slot, so cannot be full");
+   PKZL_CORE_ASSERT(isPushed, "The finished queue holds every slot, so cannot be full");
    (void)isPushed;
 }
 

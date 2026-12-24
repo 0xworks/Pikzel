@@ -1,5 +1,6 @@
 #include "Pikzel/Renderer/EnvironmentMaps.h"
 #include "Pikzel/Asset/Image.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Renderer/Atmosphere.h"
 #include "Pikzel/Renderer/CommandList.h"
@@ -11,7 +12,6 @@
 #include "Pikzel/Renderer/Sampler.h"
 #include "Pikzel/Renderer/Shader.h"
 
-#include <cassert>
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -313,7 +313,7 @@ void
 EnvironmentMaps::Update(CommandList& commandList, const std::array<float, 3>& sunDirection) {
    PKZL_PROFILE_FUNCTION();
    PKZL_PROFILE_GPU_SCOPE(commandList, "Atmosphere environment");
-   assert(m_Passes && "Only an atmosphere's environment maps can be updated");
+   PKZL_CORE_ASSERT(m_Passes, "Only an atmosphere's environment maps can be updated");
    m_Passes->Record(commandList, TextureState::ShaderResource, IblConstants{.sunDirection = sunDirection}, m_EnvironmentCube, m_SpecularCube, m_IrradianceCube);
 }
 

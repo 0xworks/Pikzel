@@ -1,4 +1,5 @@
 #include "Pikzel/Core/FieldSerialization.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Id.h"
 #include "Pikzel/Core/Reflection.h"
@@ -8,7 +9,6 @@
 #include <rtm/vector4f.h>
 
 #include <array>
-#include <cassert>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -204,7 +204,7 @@ WriteField(const FieldDescription& field, const void* object, const std::filesys
          return field.Get<std::array<float, 3>>(object);
       case FieldType::OptionalFloat: {
          const std::optional<float>& value = field.Get<std::optional<float>>(object);
-         assert(value && "WriteField with an absent OptionalFloat: leave it out of the file instead");
+         PKZL_CORE_ASSERT(value, "WriteField with an absent OptionalFloat: leave it out of the file instead");
          return *value;
       }
       case FieldType::Vector3:
@@ -215,7 +215,7 @@ WriteField(const FieldDescription& field, const void* object, const std::filesys
          // By name rather than by number, so that an enum's values can be reordered, or new
          // ones added anywhere, without changing what existing files mean.
          const std::string_view name = field.GetEnumName(field.GetEnum(object));
-         assert(!name.empty() && "An Enum field holds a value that has no name");
+         PKZL_CORE_ASSERT(!name.empty(), "An Enum field holds a value that has no name");
          return std::string(name);
       }
       case FieldType::Guid:

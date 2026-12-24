@@ -1,4 +1,5 @@
 #include "Pikzel/Renderer/SwapChain.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Platform/Window.h"
@@ -6,7 +7,6 @@
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Nri.h"
 
-#include <cassert>
 #include <format>
 #include <stdexcept>
 #include <type_traits>
@@ -61,7 +61,7 @@ SwapChain::SwapChain(GraphicsDevice& device, const Window& window, const SwapCha
 : m_Device(device)
 , m_Window(window)
 , m_Settings(settings) {
-   assert(settings.framesInFlight > 0);
+   PKZL_CORE_ASSERT(settings.framesInFlight > 0);
    if (settings.depthFormat != Format::Unknown && !IsDepthFormat(settings.depthFormat)) {
       throw std::invalid_argument("SwapChainSettings::depthFormat must be a depth format");
    }
@@ -108,7 +108,7 @@ SwapChain::~SwapChain() {
 std::optional<Frame>
 SwapChain::BeginFrame() {
    PKZL_PROFILE_FUNCTION();
-   assert(!m_IsFrameInProgress && "BeginFrame() called twice without EndFrame()");
+   PKZL_CORE_ASSERT(!m_IsFrameInProgress, "BeginFrame() called twice without EndFrame()");
 
    const auto& nri = m_Device.GetNri();
 
@@ -236,7 +236,7 @@ SwapChain::BeginFrame() {
 void
 SwapChain::EndFrame() {
    PKZL_PROFILE_FUNCTION();
-   assert(m_IsFrameInProgress && "EndFrame() called without a successful BeginFrame()");
+   PKZL_CORE_ASSERT(m_IsFrameInProgress, "EndFrame() called without a successful BeginFrame()");
 
    const auto& nri = m_Device.GetNri();
    const FrameResources& frame = m_Frames[m_FrameIndex % m_Frames.size()];

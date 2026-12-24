@@ -1,4 +1,5 @@
 #include "Pikzel/Graph/NodeRegistry.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Id.h"
 #include "Pikzel/Graph/GraphAlgorithms.h"
@@ -319,8 +320,8 @@ NodeRegistry::RegisterPinType(const std::string_view name, const std::string_vie
 
 void
 NodeRegistry::RegisterPinType(const std::string_view name, const PinTypeSettings& settings) {
-   assert(FindPinType(name) == nullptr && "A pin type with this name is already registered");
-   assert((settings.hint != FieldHint::Asset || settings.fieldType == FieldType::Guid) && "FieldHint::Asset is for Guid pin types");
+   PKZL_CORE_ASSERT(FindPinType(name) == nullptr, "A pin type with this name is already registered");
+   PKZL_CORE_ASSERT(settings.hint != FieldHint::Asset || settings.fieldType == FieldType::Guid, "FieldHint::Asset is for Guid pin types");
    m_PinTypes.push_back(PinTypeDescription{.name = name, .label = MakeLabel(settings.label, name), .fieldType = settings.fieldType, .hint = settings.hint, .assetType = settings.assetType, .color = settings.color, .isDrawnBetweenNodes = settings.isDrawnBetweenNodes});
 }
 
@@ -372,7 +373,7 @@ NodeRegistry::GetNodes() const {
 
 GraphKindDescription&
 NodeRegistry::AddGraphKind(const std::string_view name, const GraphKindSettings& settings) {
-   assert(FindGraphKind(name) == nullptr && "A graph kind with this name is already registered");
+   PKZL_CORE_ASSERT(FindGraphKind(name) == nullptr, "A graph kind with this name is already registered");
    return m_GraphKinds.emplace_back(GraphKindDescription{.name = name, .label = MakeLabel(settings.label, name), .allowsCycles = settings.allowsCycles, .inputTypes = settings.inputTypes});
 }
 
@@ -380,14 +381,14 @@ NodeRegistry::AddGraphKind(const std::string_view name, const GraphKindSettings&
 GraphKindDescription&
 NodeRegistry::GetGraphKind(const std::string_view name) {
    const auto kind = std::ranges::find(m_GraphKinds, name, &GraphKindDescription::name);
-   assert(kind != m_GraphKinds.end() && "Register the graph kind before its graph properties");
+   PKZL_CORE_ASSERT(kind != m_GraphKinds.end(), "Register the graph kind before its graph properties");
    return *kind;
 }
 
 
 NodeDescription&
 NodeRegistry::AddNode(const std::string_view type, NodeSettings settings) {
-   assert(FindNode(type) == nullptr && "A node type with this name is already registered");
+   PKZL_CORE_ASSERT(FindNode(type) == nullptr, "A node type with this name is already registered");
    return m_Nodes.emplace_back(NodeDescription{
       .type = type,
       .label = MakeLabel(settings.label, type),
@@ -443,7 +444,7 @@ MakeListPinName(const std::string_view list, const std::size_t index) {
 
 std::size_t
 GetListPinCount(const NodeDescription& description, const PinDescription& list, const std::any& properties) {
-   assert(list.listField && "GetListPinCount with a pin that is not a pin list");
+   PKZL_CORE_ASSERT(list.listField, "GetListPinCount with a pin that is not a pin list");
    const void* object = description.GetProperties(properties);
    return object != nullptr ? description.fields[*list.listField].GetListSize(object) : 0;
 }
@@ -514,7 +515,7 @@ RemoveListElement(Graph& graph, const NodeRegistry& registry, const NodeId nodeI
 NodeId
 CreateNode(Graph& graph, const NodeRegistry& registry, const std::string_view type) {
    const NodeDescription* description = registry.FindNode(type);
-   assert(description != nullptr && "CreateNode with a node type that is not registered");
+   PKZL_CORE_ASSERT(description != nullptr, "CreateNode with a node type that is not registered");
    if (description == nullptr) {
       return NodeId::Invalid;
    }

@@ -1,7 +1,7 @@
 #include "Pikzel/Graph/Graph.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <algorithm>
-#include <cassert>
 #include <utility>
 
 namespace Pikzel {
@@ -118,7 +118,7 @@ Graph::GetLinks() const {
 
 bool
 Graph::AddInput(GraphInput input) {
-   assert(!input.name.empty() && "A graph input needs a name");
+   PKZL_CORE_ASSERT(!input.name.empty(), "A graph input needs a name");
    if (FindInput(input.name) != nullptr) {
       return false;
    }

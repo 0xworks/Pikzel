@@ -1,10 +1,10 @@
 #include "Pikzel/Scene/EntitySnapshot.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntityReferences.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <algorithm>
-#include <cassert>
 #include <ranges>
 #include <unordered_map>
 #include <unordered_set>
@@ -13,7 +13,7 @@ namespace Pikzel {
 
 EntitySnapshot
 CaptureEntity(const Scene& scene, const ComponentRegistry& registry, const Entity entity) {
-   assert(scene.IsValid(entity) && "CaptureEntity() needs a valid entity");
+   PKZL_CORE_ASSERT(scene.IsValid(entity), "CaptureEntity() needs a valid entity");
 
    EntitySnapshot snapshot;
    snapshot.id = scene.Get<Id>(entity);
@@ -56,7 +56,7 @@ RestoreEntity(Scene& scene, const ComponentRegistry& registry, const EntitySnaps
    Entity parent;
    if (snapshot.parent.Value != 0) {
       parent = scene.FindEntity(snapshot.parent);
-      assert(!parent.IsNull() && "RestoreEntity() needs the snapshot's parent to exist");
+      PKZL_CORE_ASSERT(!parent.IsNull(), "RestoreEntity() needs the snapshot's parent to exist");
    }
 
    Entity entity = scene.FindEntity(snapshot.id);
@@ -98,7 +98,7 @@ InstantiateCopies(Scene& scene, const ComponentRegistry& registry, const std::sp
       for (const ComponentSnapshot& component : snapshot.components) {
          component.description->assign(scene, copy, component.value);
       }
-      assert(!newIds.contains(snapshot.id) && "InstantiateCopies() needs each entity once");
+      PKZL_CORE_ASSERT(!newIds.contains(snapshot.id), "InstantiateCopies() needs each entity once");
       newIds.emplace(snapshot.id, scene.Get<const Id>(copy));
       copies.push_back(copy);
    }

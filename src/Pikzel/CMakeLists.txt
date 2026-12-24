@@ -89,6 +89,8 @@ target_sources(
       Audio/Spatialisation.cpp
       Audio/SpscQueue.h
 
+      Core/Assert.h
+      Core/Assert.cpp
       Core/BinaryStream.h
       Core/BinaryStream.cpp
       Core/FieldSerialization.h

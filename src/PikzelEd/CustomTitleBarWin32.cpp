@@ -27,13 +27,13 @@
 // rectangles each frame, and those are all it needs.
 
 #include "PikzelEd/CustomTitleBar.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Platform/Window.h"
 
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
 
-#include <cassert>
 #include <utility>
 #include <variant>
 
@@ -61,7 +61,7 @@ GetFrameThickness(const HWND hwnd) {
 struct CustomTitleBarWin32 {
    static LRESULT CALLBACK WindowProc(const HWND hwnd, const UINT message, const WPARAM wParam, const LPARAM lParam) {
       auto* titleBar = static_cast<CustomTitleBar*>(GetPropW(hwnd, TitleBarProperty));
-      assert(titleBar);
+      PKZL_ASSERT(titleBar);
       const auto previous = reinterpret_cast<WNDPROC>(titleBar->m_PreviousWindowProc);
 
       switch (message) {
@@ -222,7 +222,7 @@ CustomTitleBar::CustomTitleBar(Window& window)
 CustomTitleBar::~CustomTitleBar() {
    const HWND hwnd = GetHwnd(m_Window);
    [[maybe_unused]] const LONG_PTR current = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(m_PreviousWindowProc));
-   assert(current == reinterpret_cast<LONG_PTR>(&CustomTitleBarWin32::WindowProc) && "the window procedure was subclassed after the title bar and not put back");
+   PKZL_ASSERT(current == reinterpret_cast<LONG_PTR>(&CustomTitleBarWin32::WindowProc), "the window procedure was subclassed after the title bar and not put back");
    RemovePropW(hwnd, TitleBarProperty);
    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }

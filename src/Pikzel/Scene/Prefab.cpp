@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <any>
-#include <cassert>
 #include <exception>
 #include <format>
 #include <optional>

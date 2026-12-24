@@ -1,4 +1,5 @@
 #include "Pikzel/Renderer/GpuProfiler.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
@@ -7,7 +8,6 @@
 #include <tracy/TracyC.h>
 
 #include <atomic>
-#include <cassert>
 #include <cstring>
 #include <limits>
 #include <span>
@@ -34,7 +34,7 @@ constexpr uint8_t s_TracyContextTypeDirect3D12 = 4;
 GpuProfiler::GpuProfiler(GraphicsDevice& device, const uint32_t framesInFlight)
 : m_Device(device) {
    // Tracy identifies a query by a 16-bit ID, which must be unique across the frames in flight.
-   assert(static_cast<uint64_t>(framesInFlight) * s_QueriesPerFrame <= std::numeric_limits<uint16_t>::max() + 1ull);
+   PKZL_CORE_ASSERT(static_cast<uint64_t>(framesInFlight) * s_QueriesPerFrame <= std::numeric_limits<uint16_t>::max() + 1ull);
 
    const auto& nri = device.GetNri();
    const nri::DeviceDesc& deviceDesc = nri.GetDeviceDesc(device.GetDevice());
@@ -125,7 +125,7 @@ GpuProfiler::BeginFrame(nri::CommandBuffer& commandBuffer, const uint32_t inFlig
    if (!m_IsSupported) {
       return;
    }
-   assert(inFlightIndex < m_Frames.size());
+   PKZL_CORE_ASSERT(inFlightIndex < m_Frames.size());
    m_InFlightIndex = inFlightIndex;
    FrameQueries& frame = m_Frames[inFlightIndex];
 

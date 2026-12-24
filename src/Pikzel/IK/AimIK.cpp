@@ -1,4 +1,5 @@
 #include "Pikzel/IK/AimIK.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/IK/IKMath.h"
 
 #include <rtm/quatf.h>
@@ -6,7 +7,6 @@
 #include <rtm/vqvf.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 
 namespace Pikzel {
@@ -121,7 +121,7 @@ LimitTarget(const std::span<const rtm::vqvf> chain, const AimIKSettings& setting
 
 IKResult
 SolveAimIK(const std::span<rtm::vqvf> chain, const std::span<const float> weights, const AimIKSettings& settings) {
-   assert(!chain.empty() && weights.size() == chain.size() && "Aim IK needs a chain, and a weight per joint of it");
+   PKZL_CORE_ASSERT(!chain.empty() && weights.size() == chain.size(), "Aim IK needs a chain, and a weight per joint of it");
    AimJointSettings jointSettings{.target = settings.target, .aimAxis = settings.aimAxis, .offset = settings.offset, .upAxis = settings.upAxis, .pole = &settings.pole};
    const bool isLimited = LimitTarget(chain, settings, jointSettings.target);
    for (std::size_t i = 0; i < chain.size(); ++i) {

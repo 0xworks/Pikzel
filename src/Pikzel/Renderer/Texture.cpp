@@ -1,11 +1,11 @@
 #include "Pikzel/Renderer/Texture.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Nri.h"
 
 #include <algorithm>
 #include <bit>
-#include <cassert>
 #include <format>
 #include <stdexcept>
 #include <utility>
@@ -302,8 +302,8 @@ Texture::IsCube() const {
 
 RenderTarget
 Texture::GetRenderTarget(const uint32_t layer) const {
-   assert(!m_AttachmentViews.empty() && "Only textures with ColorAttachment or DepthAttachment usage can be rendered into");
-   assert(layer < m_AttachmentViews.size() && "The texture has no such layer");
+   PKZL_CORE_ASSERT(!m_AttachmentViews.empty(), "Only textures with ColorAttachment or DepthAttachment usage can be rendered into");
+   PKZL_CORE_ASSERT(layer < m_AttachmentViews.size(), "The texture has no such layer");
    return RenderTarget(*m_AttachmentViews[layer], m_Settings.width, m_Settings.height);
 }
 
@@ -316,21 +316,21 @@ Texture::GetNriTexture() const {
 
 nri::Descriptor&
 Texture::GetNriShaderResourceView() const {
-   assert(m_ShaderResourceView && "Only textures with ShaderResource usage can be read by shaders");
+   PKZL_CORE_ASSERT(m_ShaderResourceView, "Only textures with ShaderResource usage can be read by shaders");
    return *m_ShaderResourceView;
 }
 
 
 nri::Descriptor&
 Texture::GetNriShaderResourceView(const uint32_t mipLevel) const {
-   assert(mipLevel < m_MipShaderResourceViews.size() && "Single-level shader resource views need ShaderResource and Storage usage, and an existing mip level");
+   PKZL_CORE_ASSERT(mipLevel < m_MipShaderResourceViews.size(), "Single-level shader resource views need ShaderResource and Storage usage, and an existing mip level");
    return *m_MipShaderResourceViews[mipLevel];
 }
 
 
 nri::Descriptor&
 Texture::GetNriStorageView(const uint32_t mipLevel) const {
-   assert(mipLevel < m_StorageViews.size() && "Storage views need Storage usage, and an existing mip level");
+   PKZL_CORE_ASSERT(mipLevel < m_StorageViews.size(), "Storage views need Storage usage, and an existing mip level");
    return *m_StorageViews[mipLevel];
 }
 

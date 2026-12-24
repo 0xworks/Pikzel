@@ -1,9 +1,9 @@
 #include "Pikzel/Scripting/ScriptComponents.h"
 
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 
-#include <cassert>
 #include <cstdint>
 #include <format>
 #include <limits>
@@ -69,7 +69,7 @@ GetScriptType(const ComponentDescription& component, const FieldDescription& fie
       case FieldType::Id:
          return {"Entity", "Entity"};
       default:
-         assert(false && "a field scripts do not see");
+         PKZL_CORE_ASSERT(false, "a field scripts do not see");
          return {};
    }
 }
@@ -117,7 +117,7 @@ void
 WriteEnum(std::string& out, const ComponentDescription& component, const FieldDescription& field) {
    out += std::format("// The values of {}.{}.\npublic enum {} {{\n", component.name, field.name, GetEnumName(component, field));
    for (const EnumValue& value : field.settings.enumValues) {
-      assert(value.value >= std::numeric_limits<int32_t>::min() && value.value <= std::numeric_limits<int32_t>::max() && "C# enums are generated with int values");
+      PKZL_CORE_ASSERT(value.value >= std::numeric_limits<int32_t>::min() && value.value <= std::numeric_limits<int32_t>::max(), "C# enums are generated with int values");
       out += std::format("   {} = {},\n", value.name, value.value);
    }
    out += "}\n\n";

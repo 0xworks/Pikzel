@@ -1,10 +1,10 @@
 #include "Pikzel/IK/Fabrik.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/IK/IKMath.h"
 
 #include <rtm/vector4f.h>
 
 #include <array>
-#include <cassert>
 #include <vector>
 
 namespace Pikzel {
@@ -28,7 +28,7 @@ PlaceOnLine(const rtm::vector4f& anchor, const rtm::vector4f& towards, const flo
 
 IKResult
 SolveFabrik(const std::span<rtm::vqvf> chain, const FabrikSettings& settings) {
-   assert(chain.size() >= 2 && "FABRIK needs a chain of at least two joints");
+   PKZL_CORE_ASSERT(chain.size() >= 2, "FABRIK needs a chain of at least two joints");
    const std::size_t count = chain.size();
 
    std::array<rtm::vector4f, s_InlineJoints> inlinePositions;

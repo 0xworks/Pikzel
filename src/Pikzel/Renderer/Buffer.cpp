@@ -1,8 +1,8 @@
 #include "Pikzel/Renderer/Buffer.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Nri.h"
 
-#include <cassert>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -127,8 +127,8 @@ Buffer::operator=(Buffer&& other) noexcept {
 
 void
 Buffer::Write(const std::span<const std::byte> data, const uint64_t offset) {
-   assert(m_IsHostWritable && "Write() needs a buffer created with isHostWritable");
-   assert(offset + data.size() <= m_Size && "Write() past the end of the buffer");
+   PKZL_CORE_ASSERT(m_IsHostWritable, "Write() needs a buffer created with isHostWritable");
+   PKZL_CORE_ASSERT(offset + data.size() <= m_Size, "Write() past the end of the buffer");
 
    // NRI keeps host-visible memory persistently mapped, so Map is cheap. Unmap is still
    // called because on Vulkan it flushes CPU caches if the memory is not host-coherent.
@@ -144,8 +144,8 @@ Buffer::Write(const std::span<const std::byte> data, const uint64_t offset) {
 
 void
 Buffer::Read(const std::span<std::byte> data, const uint64_t offset) const {
-   assert(m_IsHostReadable && "Read() needs a buffer created with isHostReadable");
-   assert(offset + data.size() <= m_Size && "Read() past the end of the buffer");
+   PKZL_CORE_ASSERT(m_IsHostReadable, "Read() needs a buffer created with isHostReadable");
+   PKZL_CORE_ASSERT(offset + data.size() <= m_Size, "Read() past the end of the buffer");
 
    // On Vulkan, mapping invalidates CPU caches if the memory is not host-coherent, so the
    // CPU sees what the GPU wrote rather than stale cached data.
@@ -191,30 +191,30 @@ Buffer::GetNriBuffer() const {
 
 nri::Descriptor&
 Buffer::GetNriConstantBufferView() const {
-   assert(m_ConstantBufferView && "Only buffers created with BufferUsage::Constant have a constant buffer view");
+   PKZL_CORE_ASSERT(m_ConstantBufferView, "Only buffers created with BufferUsage::Constant have a constant buffer view");
    return *m_ConstantBufferView;
 }
 
 
 nri::Descriptor&
 Buffer::GetNriShaderResourceView() const {
-   assert(m_ShaderResourceView && "Only buffers created with BufferUsage::ShaderResource have a shader resource view");
+   PKZL_CORE_ASSERT(m_ShaderResourceView, "Only buffers created with BufferUsage::ShaderResource have a shader resource view");
    return *m_ShaderResourceView;
 }
 
 
 nri::Descriptor&
 Buffer::GetNriStorageView() const {
-   assert(m_StorageView && "Only buffers created with BufferUsage::Storage have a storage view");
+   PKZL_CORE_ASSERT(m_StorageView, "Only buffers created with BufferUsage::Storage have a storage view");
    return *m_StorageView;
 }
 
 
 void
 Buffer::Create(const BufferSettings& settings) {
-   assert(settings.size > 0 && "A buffer cannot be empty");
-   assert(!(settings.isHostWritable && settings.isHostReadable) && "A buffer is host-writable or host-readable, not both");
-   assert((settings.structureStride > 0 || !(HasFlag(settings.usage, BufferUsage::ShaderResource) || HasFlag(settings.usage, BufferUsage::Storage))) && "A ShaderResource or Storage buffer needs a structureStride");
+   PKZL_CORE_ASSERT(settings.size > 0, "A buffer cannot be empty");
+   PKZL_CORE_ASSERT(!(settings.isHostWritable && settings.isHostReadable), "A buffer is host-writable or host-readable, not both");
+   PKZL_CORE_ASSERT(settings.structureStride > 0 || !(HasFlag(settings.usage, BufferUsage::ShaderResource) || HasFlag(settings.usage, BufferUsage::Storage)), "A ShaderResource or Storage buffer needs a structureStride");
 
    m_Size = settings.size;
    m_Usage = settings.usage;

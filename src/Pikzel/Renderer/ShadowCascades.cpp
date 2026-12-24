@@ -1,20 +1,20 @@
 #include "Pikzel/Renderer/ShadowCascades.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Renderer/Camera.h"
 
 #include <rtm/matrix4x4f.h>
 #include <rtm/vector4f.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 
 namespace Pikzel {
 
 std::vector<float>
 ComputeCascadeSplits(const float nearDistance, const float farDistance, const uint32_t cascadeCount, const float logarithmicWeight) {
-   assert(nearDistance > 0.0f && farDistance > nearDistance && "Need 0 < nearDistance < farDistance");
-   assert(cascadeCount > 0 && "Need at least one cascade");
-   assert(logarithmicWeight >= 0.0f && logarithmicWeight <= 1.0f && "logarithmicWeight blends between 0 and 1");
+   PKZL_CORE_ASSERT(nearDistance > 0.0f && farDistance > nearDistance, "Need 0 < nearDistance < farDistance");
+   PKZL_CORE_ASSERT(cascadeCount > 0, "Need at least one cascade");
+   PKZL_CORE_ASSERT(logarithmicWeight >= 0.0f && logarithmicWeight <= 1.0f, "logarithmicWeight blends between 0 and 1");
 
    // The logarithmic split puts boundary i at near * (far / near)^(i / count), so every
    // cascade's far distance is the same multiple of its near distance. The uniform split
@@ -35,7 +35,7 @@ ComputeCascadeSplits(const float nearDistance, const float farDistance, const ui
 
 FrustumSliceSphere
 ComputeFrustumSliceSphere(const float verticalFov, const float aspectRatio, const float nearDistance, const float farDistance) {
-   assert(farDistance > nearDistance && nearDistance >= 0.0f && "Need 0 <= nearDistance < farDistance");
+   PKZL_CORE_ASSERT(farDistance > nearDistance && nearDistance >= 0.0f, "Need 0 <= nearDistance < farDistance");
 
    // At distance z in front of the camera, the frustum's corners are z * k from the view
    // axis, where k is the half-diagonal of the view at distance 1:

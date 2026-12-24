@@ -1,7 +1,7 @@
 #include "Pikzel/Renderer/Color.h"
+#include "Pikzel/Core/Assert.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 
 namespace Pikzel {
@@ -13,7 +13,7 @@ namespace {
 // Release builds clamp instead, so a bad value cannot propagate further.
 float
 CheckUnitRange(const float value) {
-   assert(value >= 0.0f && value <= 1.0f && "Color component must be in the range [0, 1]");
+   PKZL_CORE_ASSERT(value >= 0.0f && value <= 1.0f, "Color component must be in the range [0, 1]");
    return std::clamp(value, 0.0f, 1.0f);
 }
 
@@ -34,7 +34,7 @@ Color::FromSrgb8(const uint8_t r, const uint8_t g, const uint8_t b, const uint8_
 
 Color
 Color::FromSrgbHex(const uint32_t rgb, const float a) {
-   assert(rgb <= 0xFFFFFF && "Hex color must be 0xRRGGBB; alpha is a separate argument");
+   PKZL_CORE_ASSERT(rgb <= 0xFFFFFF, "Hex color must be 0xRRGGBB; alpha is a separate argument");
    const auto r = static_cast<uint8_t>((rgb >> 16) & 0xFF);
    const auto g = static_cast<uint8_t>((rgb >> 8) & 0xFF);
    const auto b = static_cast<uint8_t>(rgb & 0xFF);

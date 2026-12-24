@@ -1,9 +1,9 @@
 #include "Pikzel/Renderer/Pipeline.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Nri.h"
 #include "Pikzel/Renderer/Shader.h"
 
-#include <cassert>
 #include <cstddef>
 #include <format>
 #include <stdexcept>
@@ -107,7 +107,7 @@ ValidateLayout(const GraphicsDevice& device, const std::vector<DescriptorSetLayo
 
 void
 ValidateSettings(const GraphicsDevice& device, const GraphicsPipelineSettings& settings) {
-   assert(settings.vertexShader && "GraphicsPipelineSettings::vertexShader must be set");
+   PKZL_CORE_ASSERT(settings.vertexShader, "GraphicsPipelineSettings::vertexShader must be set");
    if (settings.colorFormat == Format::Unknown && settings.depthFormat == Format::Unknown) {
       throw std::invalid_argument("GraphicsPipelineSettings needs a colorFormat, a depthFormat, or both");
    }
@@ -300,7 +300,7 @@ Pipeline::Pipeline(GraphicsDevice& device, const ComputePipelineSettings& settin
 , m_RootDescriptors(settings.rootDescriptors)
 , m_PushConstantsSize(settings.pushConstantsSize)
 , m_IsCompute(true) {
-   assert(settings.computeShader && "ComputePipelineSettings::computeShader must be set");
+   PKZL_CORE_ASSERT(settings.computeShader, "ComputePipelineSettings::computeShader must be set");
    ValidateLayout(device, settings.descriptorSets, settings.pushConstantsSize, settings.rootDescriptors);
 
    const auto& nri = device.GetNri();
