@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cmath>
 #include <cstddef>
@@ -274,6 +275,9 @@ TEST_CASE("Mistakes in saved input actions are reported", "[input][project]") {
 
    write(R"([{"name": "Jump", "type": "Button"}, {"name": "Jump", "type": "Button"}])");
    CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+
+   write(R"([{"name": "Jump", "type": "Button"}, {"name": "", "type": "Button"}])");
+   CHECK_THROWS_WITH(pk::LoadProjectSettings(directory.GetPath()), Catch::Matchers::ContainsSubstring("input action 2 has no name"));
 
    write(R"([{"name": "Jump", "type": "Button", "bindings": [{"key": "Space"}]}])");
    CHECK(pk::LoadProjectSettings(directory.GetPath()).inputActions.size() == 1);

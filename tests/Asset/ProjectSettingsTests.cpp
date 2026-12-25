@@ -3,10 +3,12 @@
 #include "TemporaryDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -224,4 +226,36 @@ TEST_CASE("The audio mix is saved by bus name, and left out while it is the defa
    CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
    WriteText(file, R"({"format": "Pikzel Project", "version": 2, "audioBuses": {"Music": -1}})");
    CHECK_THROWS(pk::LoadProjectSettings(directory.GetPath()));
+}
+
+
+TEST_CASE("Saving project settings leaves a file that cannot be read as it is", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsUnreadable");
+   const std::filesystem::path file = directory.GetPath() / pk::ProjectSettingsFileName;
+   // An action without a name, two with the same one, and a file that is not JSON.
+   const std::string_view text = GENERATE(
+      R"({"format": "Pikzel Project", "version": 2, "inputActions": [{"name": "", "type": "Button", "bindings": [{"key": "Space"}]}]})",
+      R"({"format": "Pikzel Project", "version": 2, "inputActions": [{"name": "Jump", "type": "Button"}, {"name": "Jump", "type": "Button"}]})",
+      R"({"format": )"
+   );
+   WriteText(file, text);
+   CHECK_THROWS(pk::SaveProjectSettings(directory.GetPath(), {.fixedUpdateRate = 50.0f}));
+   CHECK(ReadText(file) == text);
+
+   // Once it is corrected, settings are saved again.
+   WriteText(file, R"({"format": "Pikzel Project", "version": 2})");
+   pk::SaveProjectSettings(directory.GetPath(), {.fixedUpdateRate = 50.0f});
+   CHECK(pk::LoadProjectSettings(directory.GetPath()).fixedUpdateRate == 50.0f);
+}
+
+
+TEST_CASE("Project settings holding numbers JSON cannot hold still save a file that loads", "[asset][project]") {
+   const TemporaryDirectory directory("ProjectSettingsNonFinite");
+   pk::ProjectSettings settings;
+   settings.inputActions = {{.name = "Move", .type = pk::InputActionType::Axis, .deadZone = std::numeric_limits<float>::quiet_NaN(), .bindings = {{.source = pk::Key::W, .scale = -std::numeric_limits<float>::infinity()}}}};
+   pk::SaveProjectSettings(directory.GetPath(), settings);
+   const pk::ProjectSettings loaded = pk::LoadProjectSettings(directory.GetPath());
+   REQUIRE(loaded.inputActions.size() == 1);
+   CHECK(loaded.inputActions[0].deadZone == 0.0f);
+   CHECK(loaded.inputActions[0].bindings.at(0).scale == -std::numeric_limits<float>::max());
 }

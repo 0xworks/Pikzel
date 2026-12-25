@@ -154,6 +154,9 @@ ReadInputActions(const Json& json) {
 
       InputAction action;
       action.name = ReadString(RequireField(actionJson, "name", position), std::format("{}'s name", position));
+      if (action.name.empty()) {
+         throw std::runtime_error(std::format("{} has no name", position));
+      }
       // Messages from here on name the action, which is easier to find in the file than its
       // position.
       const std::string what = std::format("input action '{}'", action.name);

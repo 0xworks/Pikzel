@@ -398,10 +398,11 @@ private:
    void OpenInCodeEditor(const SourceLocation& location);
    void OpenScriptClass(const std::string& className);
    void OpenScriptProject();
-   // Reads the project's settings again, as they may have been edited by hand while the editor
-   // was in the background, and gives the game the input actions they now define. Settings that
-   // cannot be read are reported, once for as long as the problem stays the same, and the ones
-   // already loaded kept.
+   // Reads the project's settings, and gives them to the game: as the project opens, and again when
+   // the editor comes back from the background, as they may have been edited by hand meanwhile.
+   // Settings that cannot be read are reported, once for as long as the problem stays the same, and
+   // the ones already loaded kept, or the defaults if there are none. SaveProjectSettings then
+   // refuses to replace the file.
    void ReloadProjectSettings();
    // Saves the project's collision layers, and has the world use them.
    void SetCollisionLayers(const CollisionLayers& layers);
@@ -641,7 +642,7 @@ private:
    // one succeeds.
    std::string m_RefreshProblem;
    std::string m_CompileProblem;
-   // Why the project's settings could not be read again. Empty once they can.
+   // Why the project's settings could not be read. Empty once they can.
    std::string m_SettingsProblem;
    bool m_IsDemoWindowOpen = false;
    // Set by the File menu to leave the editor at the end of the frame.

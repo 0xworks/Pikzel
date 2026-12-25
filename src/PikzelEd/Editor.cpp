@@ -170,7 +170,6 @@ Editor::Editor(const EditorSettings& settings)
 , m_BackgroundJobs({.name = "Background worker", .threadCount = 2})
 // The components are registered in the body, before anything is compiled.
 , m_AssetDatabase(settings.projectPath, MakeSceneDependencyReader(m_Components))
-, m_ProjectSettings(LoadProjectSettings(m_AssetDatabase.GetProjectDirectory()))
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()}, m_BackgroundJobs)
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
 , m_UiRenderer(m_Device, m_AssetManager, ViewportPanel::ColorFormat, m_SwapChain.GetFramesInFlight())
@@ -195,9 +194,6 @@ Editor::Editor(const EditorSettings& settings)
    RegisterScriptComponents(m_Components);
    AddAiSystems(m_SceneDocument.world);
    AddGameplaySystems(m_SceneDocument.world);
-   m_SceneDocument.world.GetPhysics().SetCollisionLayers(m_ProjectSettings.collisionLayers);
-   m_SceneDocument.world.SetFixedDeltaTime(1.0f / m_ProjectSettings.fixedUpdateRate);
-   m_SceneDocument.world.GetAudio().SetMix(m_ProjectSettings.audioMix);
    try {
       m_AudioDevice = std::make_unique<AudioDevice>(m_Mixer);
       m_SceneDocument.world.GetAudio().SetMixer(&m_Mixer);
@@ -379,6 +375,10 @@ Editor::Editor(const EditorSettings& settings)
    AddPanelSettingsHandler();
    AddCodeEditorSettingsHandler();
    AddViewportSettingsHandler();
+
+   // The project opens with the default settings if its own cannot be read: a mistake in one of them
+   // should not keep the user from everything else in the project.
+   ReloadProjectSettings();
 
    // Compiles whatever changed since the project was last open (everything, the first time,
    // or after Library has been deleted), before a scene needs it. The one compile the editor
@@ -1107,7 +1107,7 @@ Editor::ReloadProjectSettings() {
       // Read every time the window regains the focus, so the same problem is not shown again.
       if (m_SettingsProblem != e.what()) {
          m_SettingsProblem = e.what();
-         m_Toasts.Show(std::format("{} The settings loaded before are still in use.", m_SettingsProblem), ToastKind::Error);
+         m_Toasts.Show(std::format("{}. Until the file is corrected, the last settings that could be read are used, or the defaults if none could, and changes to them are not saved.", m_SettingsProblem), ToastKind::Error);
       }
    }
 }

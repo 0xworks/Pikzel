@@ -2,6 +2,7 @@
 #include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JsonNumbers.h"
 #include "Pikzel/Input/InputSerialization.h"
 
 #include <algorithm>
@@ -212,6 +213,13 @@ LoadProjectSettings(const std::filesystem::path& projectDirectory) {
 
 void
 SaveProjectSettings(const std::filesystem::path& projectDirectory, const ProjectSettings& settings) {
+   // The settings to save cannot hold what is in a file that could not be read.
+   try {
+      LoadProjectSettings(projectDirectory);
+   } catch (const std::exception& e) {
+      throw std::runtime_error(std::format("The project settings were not saved, as that would lose what is in their file. {}", e.what()));
+   }
+
    Json json = {
       {"format", s_Format},
       {"version", s_Version},
@@ -236,6 +244,7 @@ SaveProjectSettings(const std::filesystem::path& projectDirectory, const Project
    if (settings.window != GameWindowSettings{}) {
       json["window"] = WriteGameWindow(settings.window);
    }
+   WarnReplacedNumbers("Project settings", ReplaceNonFinite(json));
    const std::string text = json.dump(3) + "\n";
    Filesystem::WriteFile(projectDirectory / ProjectSettingsFileName, std::as_bytes(std::span(text)));
 }

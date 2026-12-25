@@ -148,7 +148,7 @@ Actions belong to the project, not to a scene: every scene in a game is played w
 }
 ```
 
-A binding names its control with one of `key`, `mouseButton`, `mouseAxis`, `gamepadButton` or `gamepadAxis`, using the names in `InputCodes.h` (`GetName` and the `Parse*` functions). `scale` defaults to 1, `component` is needed only by two-dimensional actions, and `deadZone` is not read for buttons. Mistakes (an unknown key name, a binding naming two controls, two actions with one name) are reported with the action's name when the file is loaded.
+A binding names its control with one of `key`, `mouseButton`, `mouseAxis`, `gamepadButton` or `gamepadAxis`, using the names in `InputCodes.h` (`GetName` and the `Parse*` functions). `scale` defaults to 1, `component` is needed only by two-dimensional actions, and `deadZone` is not read for buttons. Mistakes (an unknown key name, a binding naming two controls, an action with no name, two actions with one name) are reported when the file is loaded, with the action's name, or its place in the list if it has none. As with any mistake in `Project.json`, the editor still opens the project, with the default settings, and leaves the file as it is until it is corrected: it saves no settings over a file it could not read. The player does not start.
 
 There is no editor for actions yet; for now the file is edited by hand. The editor reads it again whenever its window regains the focus, so a change shows up as soon as you switch back.
 

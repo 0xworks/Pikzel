@@ -117,7 +117,8 @@ struct ProjectSettings {
 ProjectSettings LoadProjectSettings(const std::filesystem::path& projectDirectory);
 
 // Writes the settings of the project at projectDirectory, replacing any there. Throws
-// std::runtime_error if the file cannot be written.
+// std::runtime_error if the file cannot be written, or if there is one that cannot be read, which is
+// left as it is for whoever made the mistake in it to correct.
 void SaveProjectSettings(const std::filesystem::path& projectDirectory, const ProjectSettings& settings);
 
 }
