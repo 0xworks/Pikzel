@@ -153,6 +153,17 @@ CallSafely(const std::string_view name, const std::invoke_result_t<Function> fai
    }
 }
 
+// The same, for a function that returns nothing.
+template<typename Function>
+void
+CallSafely(const std::string_view name, Function&& function) noexcept {
+   try {
+      function();
+   } catch (...) {
+      ReportScriptApiException(name);
+   }
+}
+
 // Whether the context is there; logs if not.
 bool IsScriptContextValid(const ScriptContext* context);
 

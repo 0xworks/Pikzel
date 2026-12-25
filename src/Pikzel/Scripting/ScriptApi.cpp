@@ -89,18 +89,15 @@ FromScriptTransform(const ScriptTransform& transform) {
 
 int32_t
 IsEntityValid(ScriptContext* context, const uint64_t entity) {
-   try {
+   return CallSafely("IsEntityValid", 0, [&] {
       return IsScriptContextValid(context) && !FromScriptHandle(*context, entity).IsNull() ? 1 : 0;
-   } catch (...) {
-      ReportScriptApiException("IsEntityValid");
-      return 0;
-   }
+   });
 }
 
 
 int32_t
 GetEntityName(ScriptContext* context, const uint64_t entity, const char** name, int32_t* length) {
-   try {
+   return CallSafely("GetEntityName", 0, [&] {
       if (!IsScriptContextValid(context) || !name || !length) {
          return 0;
       }
@@ -112,16 +109,13 @@ GetEntityName(ScriptContext* context, const uint64_t entity, const char** name, 
       *name = component ? component->Value.data() : "";
       *length = component ? static_cast<int32_t>(component->Value.size()) : 0;
       return 1;
-   } catch (...) {
-      ReportScriptApiException("GetEntityName");
-      return 0;
-   }
+   });
 }
 
 
 uint64_t
 FindEntityByName(ScriptContext* context, const char* name, const int32_t length) {
-   try {
+   return CallSafely("FindEntityByName", uint64_t{0}, [&]() -> uint64_t {
       std::string_view wanted;
       if (!IsScriptContextValid(context) || !ToScriptStringView(name, length, wanted)) {
          return 0;
@@ -133,10 +127,7 @@ FindEntityByName(ScriptContext* context, const char* name, const int32_t length)
          }
       });
       return found.IsNull() ? 0 : ToScriptHandle(found, context->session);
-   } catch (...) {
-      ReportScriptApiException("FindEntityByName");
-      return 0;
-   }
+   });
 }
 
 
@@ -144,7 +135,7 @@ FindEntityByName(ScriptContext* context, const char* name, const int32_t length)
 // a field holding an entity that has since been destroyed is no mistake.
 int32_t
 GetEntityId(ScriptContext* context, const uint64_t entity, uint64_t* id) {
-   try {
+   return CallSafely("GetEntityId", 0, [&] {
       if (!IsScriptContextValid(context) || id == nullptr) {
          return 0;
       }
@@ -154,31 +145,25 @@ GetEntityId(ScriptContext* context, const uint64_t entity, uint64_t* id) {
       }
       *id = context->scene.Get<const Id>(resolved).Value;
       return 1;
-   } catch (...) {
-      ReportScriptApiException("GetEntityId");
-      return 0;
-   }
+   });
 }
 
 
 uint64_t
 FindEntityById(ScriptContext* context, const uint64_t id) {
-   try {
+   return CallSafely("FindEntityById", uint64_t{0}, [&]() -> uint64_t {
       if (!IsScriptContextValid(context) || id == 0) {
          return 0;
       }
       const Entity found = context->scene.FindEntity(Id{id});
       return found.IsNull() ? 0 : ToScriptHandle(found, context->session);
-   } catch (...) {
-      ReportScriptApiException("FindEntityById");
-      return 0;
-   }
+   });
 }
 
 
 int32_t
 DestroyEntity(ScriptContext* context, const uint64_t entity) {
-   try {
+   return CallSafely("DestroyEntity", 0, [&] {
       if (!IsScriptContextValid(context)) {
          return 0;
       }
@@ -191,16 +176,13 @@ DestroyEntity(ScriptContext* context, const uint64_t entity) {
          context->pendingDestroys.push_back(resolved);
       }
       return 1;
-   } catch (...) {
-      ReportScriptApiException("DestroyEntity");
-      return 0;
-   }
+   });
 }
 
 
 int32_t
 GetTransform(ScriptContext* context, const uint64_t entity, const ScriptSpace space, ScriptTransform* transform) {
-   try {
+   return CallSafely("GetTransform", 0, [&] {
       if (!IsScriptContextValid(context) || !transform) {
          return 0;
       }
@@ -213,16 +195,13 @@ GetTransform(ScriptContext* context, const uint64_t entity, const ScriptSpace sp
       const Scene& scene = context->scene;
       *transform = ToScriptTransform(space == ScriptSpace::World ? scene.ComputeWorldTransform(resolved) : scene.Get<Transform>(resolved));
       return 1;
-   } catch (...) {
-      ReportScriptApiException("GetTransform");
-      return 0;
-   }
+   });
 }
 
 
 int32_t
 SetTransform(ScriptContext* context, const uint64_t entity, const ScriptSpace space, const ScriptTransform* transform) {
-   try {
+   return CallSafely("SetTransform", 0, [&] {
       if (!IsScriptContextValid(context) || !transform) {
          return 0;
       }
@@ -239,88 +218,68 @@ SetTransform(ScriptContext* context, const uint64_t entity, const ScriptSpace sp
       const Transform value = FromScriptTransform(*transform);
       local = space == ScriptSpace::World ? RelativeTransform(value, scene.ComputeParentWorldTransform(resolved), local) : value;
       return 1;
-   } catch (...) {
-      ReportScriptApiException("SetTransform");
-      return 0;
-   }
+   });
 }
 
 
 int32_t
 IsActionDown(ScriptContext* context, const char* action, const int32_t length) {
-   try {
+   return CallSafely("IsActionDown", 0, [&] {
       std::string_view name;
       return IsScriptContextValid(context) && ToScriptStringView(action, length, name) && context->actions.IsDown(name) ? 1 : 0;
-   } catch (...) {
-      ReportScriptApiException("IsActionDown");
-      return 0;
-   }
+   });
 }
 
 
 int32_t
 IsActionPressed(ScriptContext* context, const char* action, const int32_t length) {
-   try {
+   return CallSafely("IsActionPressed", 0, [&] {
       std::string_view name;
       return IsScriptContextValid(context) && ToScriptStringView(action, length, name) && context->actions.IsPressed(name) ? 1 : 0;
-   } catch (...) {
-      ReportScriptApiException("IsActionPressed");
-      return 0;
-   }
+   });
 }
 
 
 int32_t
 IsActionReleased(ScriptContext* context, const char* action, const int32_t length) {
-   try {
+   return CallSafely("IsActionReleased", 0, [&] {
       std::string_view name;
       return IsScriptContextValid(context) && ToScriptStringView(action, length, name) && context->actions.IsReleased(name) ? 1 : 0;
-   } catch (...) {
-      ReportScriptApiException("IsActionReleased");
-      return 0;
-   }
+   });
 }
 
 
 float
 GetActionAxis(ScriptContext* context, const char* action, const int32_t length) {
-   try {
+   return CallSafely("GetActionAxis", 0.0f, [&] {
       std::string_view name;
       return IsScriptContextValid(context) && ToScriptStringView(action, length, name) ? context->actions.GetAxis(name) : 0.0f;
-   } catch (...) {
-      ReportScriptApiException("GetActionAxis");
-      return 0.0f;
-   }
+   });
 }
 
 
 void
 GetActionAxis2D(ScriptContext* context, const char* action, const int32_t length, ScriptVector2* value) {
-   try {
+   CallSafely("GetActionAxis2D", [&] {
       std::string_view name;
       if (!value || !IsScriptContextValid(context) || !ToScriptStringView(action, length, name)) {
          return;
       }
       const rtm::float2f axis = context->actions.GetAxis2D(name);
       *value = {axis.x, axis.y};
-   } catch (...) {
-      ReportScriptApiException("GetActionAxis2D");
-   }
+   });
 }
 
 
 uint64_t
 GetActiveCamera(ScriptContext* context) {
-   try {
+   return CallSafely("GetActiveCamera", uint64_t{0}, [&]() -> uint64_t {
       if (!IsScriptContextValid(context)) {
          return 0;
       }
       const Entity camera = context->cameras.GetActiveCamera(context->scene);
       return camera.IsNull() ? 0 : ToScriptHandle(camera, context->session);
-   } catch (...) {
-      ReportScriptApiException("GetActiveCamera");
-      return 0;
-   }
+   });
 }
 
 
@@ -328,7 +287,7 @@ GetActiveCamera(ScriptContext* context) {
 // intended (the component is added next), so this only warns.
 int32_t
 PushCamera(ScriptContext* context, const uint64_t camera) {
-   try {
+   return CallSafely("PushCamera", 0, [&] {
       if (!IsScriptContextValid(context)) {
          return 0;
       }
@@ -342,16 +301,13 @@ PushCamera(ScriptContext* context, const uint64_t camera) {
       }
       context->cameras.Push(resolved);
       return 1;
-   } catch (...) {
-      ReportScriptApiException("PushCamera");
-      return 0;
-   }
+   });
 }
 
 
 int32_t
 RemoveCamera(ScriptContext* context, const uint64_t camera) {
-   try {
+   return CallSafely("RemoveCamera", 0, [&] {
       if (!IsScriptContextValid(context)) {
          return 0;
       }
@@ -363,10 +319,7 @@ RemoveCamera(ScriptContext* context, const uint64_t camera) {
       }
       context->cameras.Remove(resolved);
       return 1;
-   } catch (...) {
-      ReportScriptApiException("RemoveCamera");
-      return 0;
-   }
+   });
 }
 
 
@@ -374,7 +327,7 @@ RemoveCamera(ScriptContext* context, const uint64_t camera) {
 // no hint why, so such a line is refused here, where it can be told to the script.
 int32_t
 DrawLine(ScriptContext* context, const ScriptVector3* from, const ScriptVector3* to, const ScriptColor* color) {
-   try {
+   return CallSafely("DrawLine", 0, [&] {
       if (!IsScriptContextValid(context) || !from || !to || !color || !context->debugLines) {
          return 0;
       }
@@ -398,10 +351,7 @@ DrawLine(ScriptContext* context, const ScriptVector3* from, const ScriptVector3*
          .color = {color->r, color->g, color->b, color->a},
       });
       return 1;
-   } catch (...) {
-      ReportScriptApiException("DrawLine");
-      return 0;
-   }
+   });
 }
 
 
