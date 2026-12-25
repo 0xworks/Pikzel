@@ -14,6 +14,7 @@
 // the generator has run.
 
 #include "Pikzel/AI/AiSystems.h"
+#include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Gameplay/GameplaySystems.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
@@ -48,7 +49,7 @@ Write(const std::filesystem::path& path, const std::string& text) {
    std::ofstream file(path, std::ios::binary | std::ios::trunc);
    file << text;
    if (!file) {
-      throw std::runtime_error("Could not write " + path.string());
+      throw std::runtime_error("Could not write " + pk::Filesystem::ToUtf8(path));
    }
 }
 
@@ -75,7 +76,7 @@ main(const int argc, char* argv[]) {
       if (!std::filesystem::exists(output) || ReadWithoutCarriageReturns(output) != text) {
          std::filesystem::create_directories(output.parent_path());
          Write(output, text);
-         std::cout << "Wrote " << output.string() << "\n";
+         std::cout << "Wrote " << pk::Filesystem::ToUtf8(output) << "\n";
       }
       if (argc == 3) {
          Write(argv[2], {});
