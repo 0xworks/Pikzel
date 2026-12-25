@@ -20,6 +20,10 @@ constexpr float s_ReachMargin = 2e-4f;
 // no direction: the bones are within about a twentieth of a degree of a straight line.
 constexpr float s_StraightThreshold = 1e-3f;
 
+// A bone shorter than this is taken to have no length, as its direction would be mostly rounding
+// error. IK works in model space, where a millimetre is 1e-3.
+constexpr float s_MinBoneLength = 1e-7f;
+
 
 float
 Angle(const float cosine) {
@@ -41,28 +45,34 @@ FindBendAxis(const std::span<const rtm::vqvf> chain, const TwoBoneIKSettings& se
    if (rtm::vector_length3(posed) > threshold) {
       return rtm::vector_normalize3(posed);
    }
-   // Straight. For B to end on the pole's side of AC, the limb must fold about (P − A) × (C − A):
-   // folding about that axis swings C away from the pole, and step 2's swing of the whole limb
-   // back onto the line to the target then carries B towards it.
+   // The bones lie along one line: the limb is straight, or folded shut. Straight, C − A gives the
+   // line. Folded, C can be on A, or so near it that C − A points anywhere, so the longer bone
+   // gives it instead: C − A points the same way as that bone, where it points any way at all.
+   const rtm::vector4f ab = rtm::vector_sub(b, a);
+   const rtm::vector4f bc = rtm::vector_sub(c, b);
+   const bool isFolded = static_cast<float>(rtm::vector_dot3(ab, bc)) < 0.0f;
+   const rtm::vector4f limb = !isFolded ? rtm::vector_sub(c, a) : (upper >= lower ? ab : bc);
+   // For B to end on the pole's side of AC, the limb must fold about (P − A) × limb: folding about
+   // that axis swings C away from the pole, and step 2's swing of the whole limb back onto the line
+   // to the target then carries B towards it.
    if (settings.pole) {
-      const rtm::vector4f fromPole = rtm::vector_cross3(rtm::vector_sub(*settings.pole, a), rtm::vector_sub(c, a));
+      const rtm::vector4f fromPole = rtm::vector_cross3(rtm::vector_sub(*settings.pole, a), limb);
       if (rtm::vector_length3(fromPole) > threshold) {
          return rtm::vector_normalize3(fromPole);
       }
    }
+   const rtm::vector4f along = rtm::vector_normalize3(limb);
    if (settings.restBendAxis) {
       const rtm::vector4f rest = rtm::quat_mul_vector3(*settings.restBendAxis, chain[1].rotation);
       // Only the part perpendicular to the limb bends it.
-      const rtm::vector4f along = rtm::vector_normalize3(rtm::vector_sub(c, a));
       const rtm::vector4f perpendicular = rtm::vector_sub(rest, rtm::vector_mul(along, static_cast<float>(rtm::vector_dot3(rest, along))));
       if (rtm::vector_length3(perpendicular) > s_StraightThreshold) {
          return rtm::vector_normalize3(perpendicular);
       }
    }
    // Nothing says which way: any axis perpendicular to the limb.
-   const rtm::vector4f limb = rtm::vector_normalize3(rtm::vector_sub(c, a));
-   const rtm::vector4f other = std::abs(rtm::vector_get_x(limb)) < 0.9f ? rtm::vector_set(1.0f, 0.0f, 0.0f) : rtm::vector_set(0.0f, 1.0f, 0.0f);
-   return rtm::vector_normalize3(rtm::vector_cross3(limb, other));
+   const rtm::vector4f other = std::abs(rtm::vector_get_x(along)) < 0.9f ? rtm::vector_set(1.0f, 0.0f, 0.0f) : rtm::vector_set(0.0f, 1.0f, 0.0f);
+   return rtm::vector_normalize3(rtm::vector_cross3(along, other));
 }
 
 }
@@ -76,15 +86,24 @@ SolveTwoBoneIK(const std::span<rtm::vqvf> chain, const TwoBoneIKSettings& settin
    const float upper = rtm::vector_distance3(a, chain[1].translation);
    const float lower = rtm::vector_distance3(chain[1].translation, chain[2].translation);
    const float reach = upper + lower;
-   if (upper <= 0.0f || lower <= 0.0f) {
-      return {.error = rtm::vector_distance3(chain[2].translation, target)};
+   // Reached if the clamping below cost no more than its margin.
+   const float tolerance = s_ReachMargin * reach;
+   const float shorter = std::min(upper, lower);
+   if (shorter < s_MinBoneLength) {
+      const float error = rtm::vector_distance3(chain[2].translation, target);
+      return {.isReached = error <= tolerance, .error = error};
    }
 
-   const float margin = s_ReachMargin * reach;
+   // The limb spans distances from |upper − lower| to upper + lower, a range twice the shorter
+   // bone wide. The margin taken off each end is at most a quarter of it, so that a tiny bone
+   // still leaves nearest below farthest.
+   const float margin = std::min(tolerance, 0.5f * shorter);
    const float nearest = std::abs(upper - lower) + margin;
    const float farthest = reach - margin;
    const float targetDistance = rtm::vector_distance3(a, target);
-   const float distance = std::clamp(targetDistance, nearest, farthest);
+   // Not std::clamp, which needs nearest <= farthest: a bone lost in rounding against the other
+   // can leave them the wrong way round by a hair.
+   const float distance = std::max(std::min(targetDistance, farthest), nearest);
 
    // 1. Bend B. The interior angle at B now is that between BA and BC, and turning BC by the
    //    difference about the bend axis gives it the one the law of cosines asks for.
@@ -100,7 +119,7 @@ SolveTwoBoneIK(const std::span<rtm::vqvf> chain, const TwoBoneIKSettings& settin
 
    // 3. Twist A about the line to the target, bringing B round towards the pole. C is on the line,
    //    so it does not move.
-   if (settings.pole && targetDistance > margin) {
+   if (settings.pole && targetDistance > tolerance) {
       const rtm::vector4f line = rtm::vector_normalize3(rtm::vector_sub(target, a));
       if (const std::optional<float> twist = AngleAbout(line, rtm::vector_sub(chain[1].translation, a), rtm::vector_sub(*settings.pole, a))) {
          RotateChain(chain, 0, rtm::quat_from_axis_angle(line, *twist));
@@ -111,9 +130,8 @@ SolveTwoBoneIK(const std::span<rtm::vqvf> chain, const TwoBoneIKSettings& settin
       chain[2].rotation = rtm::quat_lerp(chain[2].rotation, *settings.targetRotation, std::clamp(settings.targetRotationWeight, 0.0f, 1.0f));
    }
 
-   // Reached if the clamping cost no more than its margin.
    const float error = rtm::vector_distance3(chain[2].translation, target);
-   return {.isReached = error <= margin, .error = error};
+   return {.isReached = error <= tolerance, .error = error};
 }
 
 }

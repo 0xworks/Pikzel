@@ -34,11 +34,11 @@
 //     which is usually what is wanted.
 //
 // The bend axis is the normal of the plane ABC as the pose has it, so a slightly bent arm keeps
-// bending the way it was authored to. When the limb is straight that plane does not exist, and
-// the axis comes from the pole instead (the normal of the plane through A, C and the pole, signed
-// so that B bends towards it), or failing that from the joint's own rest bend axis, which the
-// caller works out from the skeleton's rest pose. These are the cases where careless solvers flip
-// the elbow from one frame to the next.
+// bending the way it was authored to. When the limb is straight, or folded shut, that plane does
+// not exist, and the axis comes from the pole instead (the normal of the plane through the limb
+// and the pole, signed so that B bends towards it), or failing that from the joint's own rest bend
+// axis, which the caller works out from the skeleton's rest pose. These are the cases where
+// careless solvers flip the elbow from one frame to the next.
 //
 // A target out of reach gives a straight limb pointing at it; one too close, a limb folded as far
 // as its bones allow. The distance is clamped a hair short of both, so that the limb never locks
@@ -55,14 +55,15 @@ struct TwoBoneIKSettings {
    // limb, as it was relative to B.
    std::optional<rtm::quatf> targetRotation;
    float targetRotationWeight = 1.0f;
-   // The axis B bends about when the limb is straight and the pole does not say: a unit vector
-   // in B's own frame (turned by B's model space rotation to use it). None picks one
-   // perpendicular to the limb.
+   // The axis B bends about when the limb is straight, or folded shut, and the pole does not say:
+   // a unit vector in B's own frame (turned by B's model space rotation to use it). None picks
+   // one perpendicular to the limb.
    std::optional<rtm::vector4f> restBendAxis;
 };
 
 // Solves the chain of exactly three joints (A, B, C, each an ancestor of the next; see
-// IKChain.h) in model space, in place. Leaves it as it is if a bone has no length.
+// IKChain.h) in model space, in place. Leaves it as it is if a bone has no length (or
+// is under 1e-7 long, too short to have a direction).
 IKResult SolveTwoBoneIK(std::span<rtm::vqvf> chain, const TwoBoneIKSettings& settings);
 
 }
