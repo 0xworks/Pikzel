@@ -275,11 +275,14 @@ private:
    // toast. Opening a prefab opens it in the prefab editor, leaving the scene open.
    void OpenScene(const std::filesystem::path& path);
    void SaveScene(const std::filesystem::path& path);
+   // Saves the scene to the file it was opened from or last saved to, which it must have. If that was
+   // changed outside the editor, asks what to do first (see DrawSceneFileQuestion).
+   void SaveOpenScene();
    // Asks where to save the scene and saves it there. Does nothing if the dialog is cancelled.
    void SaveSceneAs();
 
    // Whether the scene has changed since it was opened or saved: whether its undo history is
-   // at another step than the one it was saved at. While playing, the edits made before play
+   // at another step than the one it was saved at, or its file is gone. While playing, the edits made before play
    // started are the ones that count, as Stop undoes the rest.
    bool IsSceneModified() const;
    // The names of the documents with unsaved changes that leaving as kind says would lose: the
@@ -318,6 +321,14 @@ private:
    // Loads the scene's file again, as an undoable step (see ReplaceSceneContents), and counts it
    // as saved. Throws std::runtime_error if the file cannot be read.
    void RevertScene();
+   // Makes the scene match loaded, read from its file, as an undoable step, and counts it as saved.
+   void ReplaceSceneFromFile(Scene loaded, std::string description);
+   // Looks for changes made to the scene's file outside the editor (see DocumentFile), and loads it
+   // again if there are some and the scene has no unsaved edits. Not while playing, as the scene is
+   // then not the one being edited.
+   FileChange CheckSceneFile();
+   // Asks what to do about the scene's file while SaveOpenScene waits for an answer.
+   void DrawSceneFileQuestion();
    // The base directory paths in the scene are written relative to: its file's, or for a scene
    // never saved, the Assets folder.
    std::filesystem::path GetSceneBaseDirectory() const;
@@ -344,6 +355,10 @@ private:
    // Called once a frame, between frames: commits a compile whose imports are done, and reloads
    // what it changed, then starts the compile asked for meanwhile, if any.
    void UpdateAssetCompile();
+   // Called once a frame, between frames: once the window has regained the focus, looks for changes
+   // made outside the editor to the files of the scene and of what is open in the panels. Waits for
+   // the refresh and compile asked for at the same time, and for any edit under way.
+   void UpdateOpenFiles();
    // Shows why the assets could not be refreshed or compiled, unless it is what lastProblem, which
    // it updates, already says and only the window regaining the focus asked. Gives up on a package
    // waiting for them.
@@ -616,6 +631,12 @@ private:
    // one compiles changes made outside the editor, which a toast reports (see Toasts.h).
    bool m_IsOutsideChangeQueued = false;
    bool m_IsCompilingOutsideChanges = false;
+   // Whether open files are to be checked for changes made outside the editor (see UpdateOpenFiles).
+   bool m_IsFileCheckQueued = false;
+   // Whether the user is being asked about the scene's file, and whether the popup is still to be
+   // opened.
+   bool m_IsAskingAboutSceneFile = false;
+   bool m_IsSceneFileQuestionRequested = false;
    // Why the last refresh, and the last compile, failed, or what the refresh left out. Empty once
    // one succeeds.
    std::string m_RefreshProblem;

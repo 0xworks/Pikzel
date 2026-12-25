@@ -20,6 +20,8 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/Autosave.h"
+#include "PikzelEd/DocumentFile.h"
+#include "PikzelEd/FileChangeControls.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/Toasts.h"
 #include "PikzelImGui/GraphEditor.h"
@@ -56,6 +58,7 @@ struct GraphPanel::Document {
    uint32_t id = 0;
    // Empty for a graph never saved.
    std::filesystem::path path;
+   DocumentFile file;
    Graph graph;
    GraphHistory history;
    GraphEditor editor;
@@ -93,6 +96,11 @@ struct GraphPanel::Document {
    , autosave(autosaves, GraphFileExtension)
    , loadDiagnostics(std::move(warnings)) {}
 
+   // A graph whose file is gone is unsaved even with no edits: this is the only copy left.
+   bool HasUnsavedChanges() const {
+      return !history.IsSaved() || file.GetChange() == FileChange::Missing;
+   }
+
    std::string GetName() const {
       return path.empty() ? std::string("Untitled") : Filesystem::ToUtf8(path.filename());
    }
@@ -102,6 +110,21 @@ struct GraphPanel::Document {
 namespace {
 
 constexpr std::array s_GraphFilters = {FileFilter{.name = "Pikzel graph", .extensions = "pkgraph"}};
+
+
+struct LoadedGraph {
+   std::optional<Graph> graph;
+   std::vector<Diagnostic> warnings;
+};
+
+
+// Reads the graph file at path into loaded, for a DocumentFile. Both must outlive what it returns.
+DocumentFile::Parse
+MakeParser(const std::filesystem::path& path, const NodeRegistry& registry, LoadedGraph& loaded) {
+   return [&](const std::string& text) {
+      loaded.graph = DeserializeGraph(text, registry, loaded.warnings, path.parent_path());
+   };
+}
 
 }
 
@@ -137,9 +160,11 @@ GraphPanel::Open(const std::filesystem::path& path) {
       }
    }
    try {
-      std::vector<Diagnostic> warnings;
-      Graph graph = LoadGraph(path, m_Registry, warnings);
-      auto document = std::make_unique<Document>(m_NextDocumentId++, path, std::move(graph), std::move(warnings), m_Autosave);
+      DocumentFile file;
+      LoadedGraph loaded;
+      file.Load(path, MakeParser(path, m_Registry, loaded));
+      auto document = std::make_unique<Document>(m_NextDocumentId++, path, std::move(*loaded.graph), std::move(loaded.warnings), m_Autosave);
+      document->file = std::move(file);
       Validate(*document);
       m_SelectRequest = document.get();
       m_Documents.push_back(std::move(document));
@@ -183,11 +208,11 @@ GraphPanel::OnImGui(EditorContext& context) {
    if (ImGui::BeginTabBar("Documents", ImGuiTabBarFlags_Reorderable | ImGuiTabBarFlags_AutoSelectNewTabs)) {
       for (const std::unique_ptr<Document>& document : m_Documents) {
          bool isOpen = true;
-         ImGuiTabItemFlags flags = document->history.IsSaved() ? ImGuiTabItemFlags_None : ImGuiTabItemFlags_UnsavedDocument;
+         ImGuiTabItemFlags flags = document->HasUnsavedChanges() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
          if (m_SelectRequest == document.get()) {
             flags |= ImGuiTabItemFlags_SetSelected;
          }
-         const std::string label = std::format("{}###Document{}", document->GetName(), document->id);
+         const std::string label = std::format("{}{}###Document{}", document->file.GetChange() == FileChange::None ? "" : PKZL_ICON_WARNING " ", document->GetName(), document->id);
          if (ImGui::BeginTabItem(label.c_str(), &isOpen, flags)) {
             m_Active = document.get();
             DrawDocument(*document, context);
@@ -201,10 +226,12 @@ GraphPanel::OnImGui(EditorContext& context) {
    }
    m_SelectRequest = nullptr;
 
-   // A document with nothing unsaved closes at once; otherwise the user is asked.
-   if (m_CloseRequest != nullptr && m_CloseRequest->history.IsSaved()) {
+   // A document with nothing unsaved closes at once; otherwise the user is asked. If saving it then
+   // raises the question of its file, closing waits for that answer.
+   DrawFileQuestion();
+   if (m_CloseRequest != nullptr && !m_CloseRequest->HasUnsavedChanges()) {
       Close(*m_CloseRequest);
-   } else if (m_CloseRequest != nullptr && !ImGui::IsPopupOpen("Close Graph")) {
+   } else if (m_CloseRequest != nullptr && m_FileQuestion == nullptr && !ImGui::IsPopupOpen("Close Graph")) {
       ImGui::OpenPopup("Close Graph");
    }
    DrawCloseConfirmation();
@@ -279,6 +306,7 @@ GraphPanel::DrawToolbar() {
 // below them; the graph on the right.
 void
 GraphPanel::DrawDocument(Document& document, EditorContext& context) {
+   DrawFileChangeNotice(document.file);
    GraphEditResult result;
    const ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV;
    if (ImGui::BeginTable("Document", 2, tableFlags, ImGui::GetContentRegionAvail())) {
@@ -882,7 +910,7 @@ std::vector<std::string>
 GraphPanel::GetUnsavedNames() const {
    std::vector<std::string> names;
    for (const std::unique_ptr<Document>& document : m_Documents) {
-      if (!document->history.IsSaved()) {
+      if (document->HasUnsavedChanges()) {
          names.push_back(document->GetName());
       }
    }
@@ -896,11 +924,110 @@ bool
 GraphPanel::SaveAll() {
    bool isAllSaved = true;
    for (const std::unique_ptr<Document>& document : m_Documents) {
-      if (!document->history.IsSaved() && !Save(*document)) {
+      if (document->HasUnsavedChanges() && !Save(*document)) {
          isAllSaved = false;
       }
    }
    return isAllSaved;
+}
+
+
+// Only what is new is told: a change left for the user to deal with is still there the next time
+// the editor regains the focus.
+void
+GraphPanel::CheckFiles() {
+   std::map<FileChange, std::vector<std::string>> changes;
+   for (const std::unique_ptr<Document>& document : m_Documents) {
+      if (document->path.empty()) {
+         continue;
+      }
+      const FileChange previous = document->file.GetChange();
+      const FileChange change = CheckFile(*document);
+      if (change == previous) {
+         continue;
+      }
+      changes[change].push_back(document->GetName());
+      // A recovery file older than the graph's file is taken to be out of date (see Autosave::Read),
+      // which this one, holding edits that are nowhere else, now would be. So it is written again.
+      if (!document->history.IsSaved() && (change == FileChange::Conflict || change == FileChange::Unreadable)) {
+         document->autosave.Remove();
+         WriteAutosave(*document);
+      }
+   }
+   for (const auto& [change, names] : changes) {
+      ShowFileChangeToast(m_Toasts, change, "graph", names);
+   }
+}
+
+
+FileChange
+GraphPanel::CheckFile(Document& document) {
+   LoadedGraph loaded;
+   // An edit still under way is not in the history yet.
+   const bool hasUnsavedEdits = !document.history.IsSaved() || GraphEditor::IsEditing();
+   const FileChange change = document.file.Check(document.path, hasUnsavedEdits, MakeParser(document.path, m_Registry, loaded));
+   if (change == FileChange::Reload) {
+      ReplaceGraph(document, std::move(*loaded.graph), std::move(loaded.warnings));
+   }
+   return change;
+}
+
+
+// An undo step, rather than a new history, so that nothing done before is lost: undoing it goes back
+// to the graph as it was, edits and all, as unsaved changes to the new file. The document keeps its
+// GraphEditor, which finds nodes by id and leaves a child graph that is gone, so what is open and
+// selected stays so wherever it still exists.
+void
+GraphPanel::ReplaceGraph(Document& document, Graph graph, std::vector<Diagnostic> warnings) const {
+   document.history.Record("Reload File", graph);
+   document.history.MarkSaved();
+   document.graph = std::move(graph);
+   document.loadDiagnostics = std::move(warnings);
+   Validate(document);
+}
+
+
+void
+GraphPanel::AskAboutFile(Document& document) {
+   if (m_FileQuestion != nullptr) {
+      return;
+   }
+   m_FileQuestion = &document;
+   m_IsFileQuestionRequested = true;
+   m_SelectRequest = &document;
+   // The popup is part of the panel's window, so that must be in view.
+   SetOpen(true);
+   ImGui::SetWindowFocus(GetTitle().c_str());
+}
+
+
+void
+GraphPanel::DrawFileQuestion() {
+   if (m_FileQuestion == nullptr) {
+      return;
+   }
+   Document& document = *m_FileQuestion;
+   const FileChangeAnswer answer = DrawFileChangePopup(m_IsFileQuestionRequested, document.GetName(), document.file);
+   if (answer == FileChangeAnswer::None) {
+      return;
+   }
+   m_FileQuestion = nullptr;
+   if (answer == FileChangeAnswer::Overwrite) {
+      WriteFile(document);
+      return;
+   }
+   // If its tab was being closed it stays open, to show what was loaded, and so that loading it can
+   // be undone.
+   m_CloseRequest = nullptr;
+   if (answer == FileChangeAnswer::Load) {
+      try {
+         LoadedGraph loaded;
+         document.file.Load(document.path, MakeParser(document.path, m_Registry, loaded));
+         ReplaceGraph(document, std::move(*loaded.graph), std::move(loaded.warnings));
+      } catch (const std::exception& e) {
+         m_Toasts.Show(e.what(), ToastKind::Error);
+      }
+   }
 }
 
 
@@ -909,6 +1036,25 @@ GraphPanel::Save(Document& document) {
    if (document.path.empty()) {
       return SaveAs(document);
    }
+   // Checked here as well as when the editor regains the focus, as the file may have changed since.
+   switch (const FileChange change = CheckFile(document)) {
+      case FileChange::None:
+      case FileChange::Missing:
+         break;
+      case FileChange::Reload:
+         ShowFileChangeToast(m_Toasts, change, "graph", std::array{document.GetName()});
+         return true;
+      case FileChange::Conflict:
+      case FileChange::Unreadable:
+         AskAboutFile(document);
+         return false;
+   }
+   return WriteFile(document);
+}
+
+
+bool
+GraphPanel::WriteFile(Document& document) {
    // Its file is being read by the compile under way (see AssetDatabase.h). Saving waits, rather
    // than racing it: compiling a graph is quick.
    if (const AssetSource* source = FindSource(document); source != nullptr && m_Database.IsCompiling(source->id)) {
@@ -916,7 +1062,7 @@ GraphPanel::Save(Document& document) {
       return false;
    }
    try {
-      SaveGraph(document.graph, m_Registry, document.path);
+      document.file.Write(document.path, SerializeGraph(document.graph, m_Registry, document.path.parent_path()));
       document.history.MarkSaved();
       document.autosave.Remove();
       PKZL_LOG_INFO("Saved graph '{}'", Filesystem::ToUtf8(document.path));
@@ -956,7 +1102,8 @@ GraphPanel::SaveAs(Document& document) {
       return false;
    }
    const std::filesystem::path previous = std::exchange(document.path, *path);
-   if (!Save(document)) {
+   // The dialog has asked about writing over a file that is already there.
+   if (!WriteFile(document)) {
       document.path = previous;
       return false;
    }
@@ -1000,17 +1147,23 @@ GraphPanel::UpdateAutosave() {
    for (const std::unique_ptr<Document>& document : m_Documents) {
       if (document->history.IsSaved()) {
          document->autosave.Remove();
-         continue;
+      } else {
+         WriteAutosave(*document);
       }
-      const AssetSource* source = FindSource(*document);
-      if (source == nullptr) {
-         continue;
-      }
-      try {
-         document->autosave.Write(source->id, SerializeGraph(document->graph, m_Registry, document->path.parent_path()));
-      } catch (const std::exception& e) {
-         m_Toasts.Show(std::format("Graph '{}' could not be auto-saved. {}", document->GetName(), e.what()), ToastKind::Warning);
-      }
+   }
+}
+
+
+void
+GraphPanel::WriteAutosave(Document& document) {
+   const AssetSource* source = FindSource(document);
+   if (source == nullptr) {
+      return;
+   }
+   try {
+      document.autosave.Write(source->id, SerializeGraph(document.graph, m_Registry, document.path.parent_path()));
+   } catch (const std::exception& e) {
+      m_Toasts.Show(std::format("Graph '{}' could not be auto-saved. {}", document.GetName(), e.what()), ToastKind::Warning);
    }
 }
 
@@ -1031,6 +1184,7 @@ GraphPanel::Close(Document& document) {
       return candidate.get() == &document;
    });
    m_CloseRequest = nullptr;
+   m_FileQuestion = nullptr;
    m_Active = nullptr;
 }
 
@@ -1068,6 +1222,10 @@ GraphPanel::DrawCloseConfirmation() {
    bool isClosing = false;
    if (ImGui::Button("Save")) {
       isClosing = Save(*document);
+      // Not saved because of its file: that is asked about next, before closing goes on.
+      if (m_FileQuestion != nullptr) {
+         ImGui::CloseCurrentPopup();
+      }
    }
    ImGui::SameLine();
    if (ImGui::Button("Don't Save")) {

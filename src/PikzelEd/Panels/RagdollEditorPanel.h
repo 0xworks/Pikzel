@@ -4,7 +4,7 @@
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Renderer/DebugLine.h"
 #include "PikzelAssetPipeline/RagdollFile.h"
-#include "PikzelEd/Panels/AssetEditorPanel.h"
+#include "PikzelEd/Panels/AssetFileEditorPanel.h"
 #include "PikzelEd/RagdollMeshes.h"
 #include "PikzelEd/ScenePreview.h"
 #include "PikzelEd/HistoryControls.h"
@@ -16,6 +16,7 @@
 #include <rtm/types.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -50,6 +51,9 @@ class Toasts;
 // suit its skeleton (BindRagdoll) can, with a warning, since a ragdoll names joints rather than
 // belonging to one skeleton, but it will not be built on that skeleton.
 //
+// See AssetFileEditorPanel for what happens if the ragdoll's file is changed outside the editor
+// while it is open here.
+//
 // The preview
 // -----------
 // The ragdoll being edited is shown in a preview of the panel's own (see ScenePreview): the model
@@ -70,7 +74,7 @@ class Toasts;
 // from fattening the shape of the bone it rides with. Set Relaxed Pose sets every bone's relaxed
 // rotation (see RagdollBone::relaxedRotation) from a frame of a clip, or from the selected
 // character's pose in the scene, for the pose a limp ragdoll settles into.
-class RagdollEditorPanel final : public AssetEditorPanel {
+class RagdollEditorPanel final : public AssetFileEditorPanel {
 public:
    // animation loads the skeletons and clips the panel reads, as the properties panel's does. The
    // preview is drawn with device, imGuiRenderer and assets; framesInFlight is the swap chain's.
@@ -88,12 +92,13 @@ public:
    // may have changed. Call AssetManager::Invalidate first.
    void InvalidateAssets(std::span<const AssetId> ids) override;
 
-   bool HasUnappliedEdits() const override;
-   const std::string& GetAssetName() const override;
-
 protected:
    void OnImGui(EditorContext& context) override;
-   void SaveEdits(const AssetSource& source) override;
+   void Load() override;
+   bool HasEdits() const override;
+   std::function<void()> PrepareReload(const std::string& text) override;
+   std::string WriteEdits() const override;
+   void MarkApplied() override;
 
 private:
    // A RotationEditor keeps the address of the rotation it shows, so the rotations being edited
@@ -104,8 +109,6 @@ private:
       rtm::quatf box;
    };
 
-   // Reads the ragdoll from its file into the saved and edited copies.
-   void Load();
    // Checks the edited ragdoll: why it cannot be applied, in m_Problem, and why it cannot be used
    // on its skeleton, in m_SkeletonProblem.
    void Check(const Skeleton* skeleton);
@@ -146,13 +149,9 @@ private:
 
    AnimationSystem& m_Animation;
 
-   // The name of the ragdoll being edited, its file's stem.
-   std::string m_Name;
    // The ragdoll as being edited, and as saved.
    RagdollSource m_Edited;
    RagdollSource m_Saved;
-   // Why the file could not be read, if it could not.
-   std::string m_Error;
    std::string m_Problem;
    std::string m_SkeletonProblem;
    bool m_IsApplyRequested = false;

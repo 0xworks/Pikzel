@@ -16,6 +16,8 @@ target_sources(
    PRIVATE
       Autosave.h
       Autosave.cpp
+      DocumentFile.h
+      DocumentFile.cpp
       EditorContext.h
       EditorContext.cpp
       EntityClipboard.h
@@ -57,6 +59,8 @@ target_sources(
       EditorCamera.cpp
       EntityCommandControls.h
       EntityCommandControls.cpp
+      FileChangeControls.h
+      FileChangeControls.cpp
       FileDialogs.h
       FileDialogs.cpp
       PhysicsDebugLines.h
@@ -96,6 +100,8 @@ target_sources(
       Panels/AssetBrowserPanel.cpp
       Panels/AssetEditorPanel.h
       Panels/AssetEditorPanel.cpp
+      Panels/AssetFileEditorPanel.h
+      Panels/AssetFileEditorPanel.cpp
       Panels/AssetViewerPanel.h
       Panels/AssetViewerPanel.cpp
       Panels/BoneMaskEditorPanel.h

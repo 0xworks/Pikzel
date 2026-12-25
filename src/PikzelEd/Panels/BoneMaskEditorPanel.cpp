@@ -1,9 +1,9 @@
 #include "PikzelEd/Panels/BoneMaskEditorPanel.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetFile.h"
-#include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
+#include "PikzelEd/FileChangeControls.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Icons.h"
@@ -61,7 +61,7 @@ DescribeMaskEdit(const BoneMaskSource& before, const BoneMaskSource& after) {
 
 
 BoneMaskEditorPanel::BoneMaskEditorPanel(AssetDatabase& database, Toasts& toasts, CompileCallback onCompile)
-: AssetEditorPanel("Bone Mask", PKZL_ICON_CIRCLE_HALF, ImGuiWindowFlags_None, database, toasts, std::move(onCompile)) {
+: AssetFileEditorPanel("bone mask", "Bone Mask", PKZL_ICON_CIRCLE_HALF, ImGuiWindowFlags_None, database, toasts, std::move(onCompile)) {
    // Opened by choosing a mask to edit.
    SetOpenByDefault(false);
 }
@@ -88,23 +88,25 @@ BoneMaskEditorPanel::InvalidateAssets(std::span<const AssetId>) {
 
 void
 BoneMaskEditorPanel::Load() {
-   m_Error.clear();
    m_Saved = {};
-   m_Name.clear();
-   const AssetSource* source = m_Database.FindSource(m_Source);
-   if (source == nullptr) {
-      m_Error = "The mask's file no longer exists.";
-   } else {
-      m_Name = Filesystem::ToUtf8(source->path.stem());
-      try {
-         m_Saved = LoadBoneMaskSource(m_Database.GetAssetsDirectory() / source->path);
-      } catch (const std::exception& e) {
-         m_Error = e.what();
-      }
-   }
+   LoadFile([this](const std::string& text) {
+      m_Saved = ParseBoneMaskSource(text);
+   });
    m_Edited = m_Saved;
    m_History.Reset(m_Edited);
    m_EditDescription.clear();
+}
+
+
+// An undo step, rather than a new history, as in GraphPanel::ReplaceGraph.
+std::function<void()>
+BoneMaskEditorPanel::PrepareReload(const std::string& text) {
+   return [this, source = ParseBoneMaskSource(text)] {
+      m_Saved = source;
+      m_Edited = source;
+      m_EditDescription.clear();
+      m_History.Record("Reload File", m_Edited);
+   };
 }
 
 
@@ -113,6 +115,7 @@ BoneMaskEditorPanel::Load() {
 void
 BoneMaskEditorPanel::OnImGui(EditorContext&) {
    DrawUnappliedEditsPopup();
+   DrawFileQuestion();
    if (m_Source.IsNull()) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextWrapped("Double-click a bone mask (.pkmask) in the asset browser to edit it here, or start one with New Bone Mask on a skeleton's menu.");
@@ -125,6 +128,7 @@ BoneMaskEditorPanel::OnImGui(EditorContext&) {
    }
 
    DrawHeader();
+   DrawFileChangeNotice(m_File);
    if (ImGui::BeginChild("Weights")) {
       DrawWeights();
    }
@@ -185,7 +189,7 @@ BoneMaskEditorPanel::DrawHeader() {
    ImGui::TextUnformatted(m_Name.c_str());
    ImGui::SameLine();
    OnHistoryAction(DrawHistoryButtons(m_History));
-   if (m_Edited != m_Saved) {
+   if (HasUnappliedEdits()) {
       ImGui::SameLine();
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
       {
@@ -350,20 +354,19 @@ BoneMaskEditorPanel::DrawWeights() {
 
 
 bool
-BoneMaskEditorPanel::HasUnappliedEdits() const {
+BoneMaskEditorPanel::HasEdits() const {
    return m_Edited != m_Saved;
 }
 
 
-const std::string&
-BoneMaskEditorPanel::GetAssetName() const {
-   return m_Name;
+std::string
+BoneMaskEditorPanel::WriteEdits() const {
+   return WriteBoneMaskSource(m_Edited);
 }
 
 
 void
-BoneMaskEditorPanel::SaveEdits(const AssetSource& source) {
-   SaveBoneMaskSource(m_Database.GetAssetsDirectory() / source.path, m_Edited);
+BoneMaskEditorPanel::MarkApplied() {
    m_Saved = m_Edited;
 }
 

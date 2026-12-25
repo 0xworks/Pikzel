@@ -12,6 +12,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/AssetPreviewScene.h"
+#include "PikzelEd/FileChangeControls.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/PhysicsDebugLines.h"
 #include "PikzelImGui/DuotoneIcons.h"
@@ -168,7 +169,7 @@ DescribeEdit(const RagdollSource& before, const RagdollSource& after) {
 
 
 RagdollEditorPanel::RagdollEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, AnimationSystem& animation, const uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile)
-: AssetEditorPanel("Ragdoll Editor", PKZL_ICON_PERSON_SIMPLE, ImGuiWindowFlags_None, database, toasts, std::move(onCompile))
+: AssetFileEditorPanel("ragdoll", "Ragdoll Editor", PKZL_ICON_PERSON_SIMPLE, ImGuiWindowFlags_None, database, toasts, std::move(onCompile))
 , m_Animation(animation)
 , m_Preview(device, imGuiRenderer, assets, framesInFlight)
 , m_Rotations(std::make_unique<EditedRotations>(EditedRotations{.relaxed = rtm::quat_identity(), .box = rtm::quat_identity()})) {
@@ -197,23 +198,30 @@ RagdollEditorPanel::Open(const AssetId source) {
 
 void
 RagdollEditorPanel::Load() {
-   m_Error.clear();
    m_Saved = {};
-   m_Name.clear();
-   const AssetSource* source = m_Database.FindSource(m_Source);
-   if (source == nullptr) {
-      m_Error = "The ragdoll's file no longer exists.";
-   } else {
-      m_Name = Filesystem::ToUtf8(source->path.stem());
-      try {
-         m_Saved = LoadRagdollSource(m_Database.GetAssetsDirectory() / source->path);
-      } catch (const std::exception& e) {
-         m_Error = e.what();
-      }
-   }
+   LoadFile([this](const std::string& text) {
+      m_Saved = ParseRagdollSource(text);
+   });
    m_Edited = m_Saved;
    m_History.Reset(m_Edited);
    m_EditDescription.clear();
+}
+
+
+// An undo step, rather than a new history, as in GraphPanel::ReplaceGraph. The selected bone is found
+// again by its joint, since bones added or removed in the file move the others.
+std::function<void()>
+RagdollEditorPanel::PrepareReload(const std::string& text) {
+   return [this, source = ParseRagdollSource(text)] {
+      const std::vector<RagdollBone>& bones = m_Edited.ragdoll.bones;
+      if (m_SelectedBone) {
+         m_SelectedBone = *m_SelectedBone < bones.size() ? FindBone(source.ragdoll, bones[*m_SelectedBone].joint) : std::nullopt;
+      }
+      m_Saved = source;
+      m_Edited = source;
+      m_EditDescription.clear();
+      m_History.Record("Reload File", m_Edited);
+   };
 }
 
 
@@ -239,6 +247,7 @@ RagdollEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
 void
 RagdollEditorPanel::OnImGui(EditorContext& context) {
    DrawUnappliedEditsPopup();
+   DrawFileQuestion();
    m_SelectedCharacter = context.scene.IsValid(context.selection.GetActive()) ? context.selection.GetActive() : Entity{};
    m_PreviewLines.clear();
    if (m_Source.IsNull()) {
@@ -256,6 +265,7 @@ RagdollEditorPanel::OnImGui(EditorContext& context) {
    const Skeleton* skeleton = skeletonAsset == nullptr ? nullptr : &skeletonAsset->skeleton;
    Check(skeleton);
    DrawHeader();
+   DrawFileChangeNotice(m_File);
    UpdatePreviewScene();
 
    // Laid out as the asset viewer is: the properties on the left and the preview on the right in
@@ -528,7 +538,7 @@ RagdollEditorPanel::DrawHeader() {
    ImGui::TextUnformatted(m_Name.c_str());
    ImGui::SameLine();
    OnHistoryAction(DrawHistoryButtons(m_History));
-   if (m_Edited != m_Saved) {
+   if (HasUnappliedEdits()) {
       ImGui::SameLine();
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
       {
@@ -1042,22 +1052,21 @@ RagdollEditorPanel::RemoveBone(const uint32_t index) {
 
 
 bool
-RagdollEditorPanel::HasUnappliedEdits() const {
+RagdollEditorPanel::HasEdits() const {
    return m_Edited != m_Saved;
 }
 
 
-const std::string&
-RagdollEditorPanel::GetAssetName() const {
-   return m_Name;
+// The ragdoll is checked again here, as m_Problem is only up to date while the panel is in view.
+std::string
+RagdollEditorPanel::WriteEdits() const {
+   CheckRagdollDefinition(m_Edited.ragdoll);
+   return WriteRagdollSource(m_Edited);
 }
 
 
-// The ragdoll is checked again here, as m_Problem is only up to date while the panel is in view.
 void
-RagdollEditorPanel::SaveEdits(const AssetSource& source) {
-   CheckRagdollDefinition(m_Edited.ragdoll);
-   SaveRagdollSource(m_Database.GetAssetsDirectory() / source.path, m_Edited);
+RagdollEditorPanel::MarkApplied() {
    m_Saved = m_Edited;
 }
 

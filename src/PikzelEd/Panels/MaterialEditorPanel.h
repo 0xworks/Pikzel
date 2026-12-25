@@ -4,7 +4,7 @@
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
 #include "Pikzel/Scene/Entity.h"
-#include "PikzelEd/Panels/AssetEditorPanel.h"
+#include "PikzelEd/Panels/AssetFileEditorPanel.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/ScenePreview.h"
 #include "PikzelEd/SnapshotHistory.h"
@@ -41,7 +41,8 @@ class Toasts;
 // m_PreviewMaterial), which nothing in the scene refers to, so giving it to the asset manager and
 // the preview's renderer (see SceneRenderer::ReplaceMaterial) cannot reach the scene's renderer.
 // Closing the panel stops editing. Doing that, or opening another material, with edits not applied
-// asks what to do with them first (see AssetEditorPanel).
+// asks what to do with them first (see AssetEditorPanel). See AssetFileEditorPanel for what happens
+// if the material's file is changed outside the editor while it is open here.
 //
 // The copy has an undo history of its own, as the ragdoll editor's has (see SnapshotHistory and
 // RecordEdit), which Ctrl+Z and Ctrl+Y step through while the panel has the focus.
@@ -63,7 +64,7 @@ class Toasts;
 // nothing in particular ("file3"). The picker names them after what they are for instead, from the
 // model's own materials ("Bodymat Base Color"), groups them by model, and offers only those in
 // the color space the slot reads (see DrawTextureRow).
-class MaterialEditorPanel final : public AssetEditorPanel {
+class MaterialEditorPanel final : public AssetFileEditorPanel {
 public:
    // A texture offered for a material's texture slot (see DrawTextureRow).
    struct TextureChoice {
@@ -103,18 +104,15 @@ public:
    // may have changed. Call AssetManager::Invalidate first.
    void InvalidateAssets(std::span<const AssetId> ids) override;
 
-   bool HasUnappliedEdits() const override;
-   const std::string& GetAssetName() const override;
-
 protected:
    void OnImGui(EditorContext& context) override;
-   void SaveEdits(const AssetSource& source) override;
+   void Load() override;
+   bool HasEdits() const override;
+   std::function<void()> PrepareReload(const std::string& text) override;
+   std::string WriteEdits() const override;
+   void MarkApplied() override;
 
 private:
-   // Reads the material from its file into the saved and edited copies.
-   void Load();
-   // Whether the material's file, or its name, is no longer what Load read.
-   bool HasFileChanged() const;
    // Stops editing, dropping the edited copy.
    void Close();
    // Shows material in the preview.
@@ -138,9 +136,9 @@ private:
 
    AssetManager& m_Assets;
 
-   // The name of the material being edited, its file's stem, as compiling names it. m_Source is
-   // its file's source id, which is also the material's asset id.
-   std::string m_Name;
+   // m_Name is the material's, as compiling names it. m_Source is its file's source id, which is
+   // also the material's asset id.
+   //
    // A material compiled from a model, rather than a file of its own, which is shown but not
    // edited, and the name of the model's file.
    bool m_IsReadOnly = false;
@@ -155,8 +153,6 @@ private:
    // control gave it one this frame.
    SnapshotHistory<MaterialAsset> m_History;
    std::string m_EditDescription;
-   // Why the material could not be read, if it could not.
-   std::string m_Error;
    bool m_IsApplyRequested = false;
 
    ScenePreview m_Preview;

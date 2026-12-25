@@ -21,6 +21,7 @@
 #include "PikzelAssetPipeline/SceneDependencies.h"
 #include "PikzelEd/EntityCommandControls.h"
 #include "PikzelEd/EntityEdits.h"
+#include "PikzelEd/FileChangeControls.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelEd/Panels/BoneMaskEditorPanel.h"
 #include "PikzelEd/Panels/ClipViewerPanel.h"
@@ -252,6 +253,8 @@ Editor::Editor(const EditorSettings& settings)
       CompileAssets({&source, 1});
    });
    m_ClipViewer = clipViewer.get();
+   // Applying in the material, ragdoll and bone mask editors writes a deleted file again, which only a
+   // refresh finds.
    auto materialEditor = std::make_unique<MaterialEditorPanel>(
       m_Device,
       m_ImGui.GetRenderer(),
@@ -260,15 +263,18 @@ Editor::Editor(const EditorSettings& settings)
       m_SwapChain.GetFramesInFlight(),
       m_Toasts,
       [this](const AssetId source) {
+         CompileChangedAssets();
          CompileAssets({&source, 1});
       }
    );
    m_MaterialEditor = materialEditor.get();
    auto ragdollEditor = std::make_unique<RagdollEditorPanel>(m_Device, m_ImGui.GetRenderer(), m_AssetManager, m_AssetDatabase, m_SceneDocument.world.GetAnimation(), m_SwapChain.GetFramesInFlight(), m_Toasts, [this](const AssetId source) {
+      CompileChangedAssets();
       CompileAssets({&source, 1});
    });
    m_RagdollEditor = ragdollEditor.get();
    auto boneMaskEditor = std::make_unique<BoneMaskEditorPanel>(m_AssetDatabase, m_Toasts, [this](const AssetId source) {
+      CompileChangedAssets();
       CompileAssets({&source, 1});
    });
    m_BoneMaskEditor = boneMaskEditor.get();
@@ -470,11 +476,13 @@ Editor::Run() {
          ReloadProjectSettings();
          CompileChangedAssets();
          m_IsOutsideChangeQueued = true;
+         m_IsFileCheckQueued = true;
       }
       m_WasFocused = isFocused;
       // Here, between frames, as a reload must be: no panel is drawing the database's sources,
       // and no script is running.
       UpdateAssetCompile();
+      UpdateOpenFiles();
       UpdateScripts();
       UpdatePackaging();
       UpdateAutosave();
@@ -571,7 +579,10 @@ Editor::OpenScene(const std::filesystem::path& path) {
       m_PrefabEditor->Open(m_AssetDatabase.ReadOrCreateSourceId(ToAbsolute(path)));
       return;
    }
-   SetScene(LoadScene(path, m_Components), ToAbsolute(path));
+   DocumentFile file;
+   Scene scene = LoadSceneFile(file, ToAbsolute(path), m_Components);
+   SetScene(std::move(scene), ToAbsolute(path));
+   m_SceneDocument.file = std::move(file);
    PKZL_LOG_INFO("Opened scene '{}' ({} entities)", Filesystem::ToUtf8(m_SceneDocument.path), m_SceneDocument.world.GetScene().GetEntityCount());
    // The scene is open by now, so a .meta that cannot be read only leaves it without an id: it
    // cannot become the startup scene until that is fixed.
@@ -595,7 +606,7 @@ Editor::SaveScene(const std::filesystem::path& path) {
    if (const std::size_t failedCount = RecordAllPrefabOverrides(); failedCount > 0) {
       m_Toasts.Show(std::format("The latest changes to {} prefab instance{} could not be recorded with the scene: see the console.", failedCount, failedCount == 1 ? "" : "s"), ToastKind::Error);
    }
-   Pikzel::SaveScene(m_SceneDocument.world.GetScene(), m_Components, absolutePath);
+   m_SceneDocument.file.Write(absolutePath, SerializeScene(m_SceneDocument.world.GetScene(), m_Components, absolutePath.parent_path()));
    m_SceneDocument.path = absolutePath;
    m_SceneDocument.history.MarkSaved();
    RemoveAutosave();
@@ -627,6 +638,25 @@ Editor::SaveScene(const std::filesystem::path& path) {
 }
 
 
+// The file is checked as if there were edits, so that it is not loaded here if there are none: a
+// checkout may have changed prefabs too, which must be compiled first (see UpdateOpenFiles).
+void
+Editor::SaveOpenScene() {
+   std::optional<Scene> loaded;
+   const FileChange change = m_SceneDocument.CheckFile(true, loaded);
+   if (change != FileChange::Conflict && change != FileChange::Unreadable) {
+      SaveScene(m_SceneDocument.path);
+      return;
+   }
+   if (change == FileChange::Conflict && !IsSceneModified()) {
+      m_IsFileCheckQueued = true;
+      return;
+   }
+   m_IsAskingAboutSceneFile = true;
+   m_IsSceneFileQuestionRequested = true;
+}
+
+
 // Scenes are usually kept in the project's Assets folder, alongside what they use.
 void
 Editor::SaveSceneAs() {
@@ -645,7 +675,7 @@ Editor::SaveSceneAs() {
 
 bool
 Editor::IsSceneModified() const {
-   return !(IsPlaying() ? m_EditHistory : m_SceneDocument.history).IsSaved();
+   return !(IsPlaying() ? m_EditHistory : m_SceneDocument.history).IsSaved() || m_SceneDocument.file.GetChange() == FileChange::Missing;
 }
 
 
@@ -753,7 +783,7 @@ Editor::RunLeaveSceneRequest() {
             if (m_SceneDocument.path.empty()) {
                SaveSceneAs();
             } else {
-               SaveScene(m_SceneDocument.path);
+               SaveOpenScene();
             }
          });
       }
@@ -883,13 +913,72 @@ Editor::RevertScene() {
    if (m_SceneDocument.path.empty()) {
       return;
    }
-   Scene saved = LoadScene(m_SceneDocument.path, m_Components);
-   UpdateLoadedPrefabInstances(saved);
-   ReplaceSceneContents(saved, "Revert Scene");
+   ReplaceSceneFromFile(LoadSceneFile(m_SceneDocument.file, m_SceneDocument.path, m_Components), "Revert Scene");
+   m_Toasts.Show(std::format("Reverted '{}' to its file. Undo (Ctrl+Z) brings the changes back.", m_SceneDocument.GetName()));
+}
+
+
+void
+Editor::ReplaceSceneFromFile(Scene loaded, std::string description) {
+   UpdateLoadedPrefabInstances(loaded);
+   ReplaceSceneContents(loaded, std::move(description));
    m_SceneDocument.history.MarkSaved();
    RemoveAutosave();
    UpdateTitle();
-   m_Toasts.Show(std::format("Reverted '{}' to its file. Undo (Ctrl+Z) brings the changes back.", m_SceneDocument.GetName()));
+}
+
+
+// Only what is new is told, as in GraphPanel::CheckFiles.
+FileChange
+Editor::CheckSceneFile() {
+   if (IsPlaying() || m_SceneDocument.path.empty()) {
+      return FileChange::None;
+   }
+   // The source is found by id, so a scene moved with its .meta is followed.
+   if (const AssetSource* source = m_SceneDocument.sourceId.IsNull() ? nullptr : m_AssetDatabase.FindSource(m_SceneDocument.sourceId)) {
+      m_SceneDocument.path = m_AssetDatabase.GetAssetsDirectory() / source->path;
+   }
+   const FileChange previous = m_SceneDocument.file.GetChange();
+   std::optional<Scene> loaded;
+   // An edit still under way is not in the history yet.
+   const bool hasUnsavedEdits = !m_SceneDocument.history.IsSaved() || IsEditUnderWay();
+   const FileChange change = m_SceneDocument.CheckFile(hasUnsavedEdits, loaded);
+   if (change == FileChange::Reload) {
+      // The file's instances are as their prefabs now are, which may not be the versions held.
+      m_SceneDocument.prefabs.Clear();
+      ReplaceSceneFromFile(std::move(*loaded), "Reload File");
+   }
+   if (change != previous) {
+      const std::string name = m_SceneDocument.GetName();
+      ShowFileChangeToast(m_Toasts, change, "scene", {&name, 1});
+      // Now older than the file, the recovery file would be ignored, so it is written again (see
+      // GraphPanel::CheckFiles).
+      if (hasUnsavedEdits && (change == FileChange::Conflict || change == FileChange::Unreadable)) {
+         RemoveAutosave();
+         AutosaveScene();
+      }
+   }
+   return change;
+}
+
+
+void
+Editor::DrawSceneFileQuestion() {
+   if (!m_IsAskingAboutSceneFile) {
+      return;
+   }
+   const FileChangeAnswer answer = DrawFileChangePopup(m_IsSceneFileQuestionRequested, m_SceneDocument.GetName(), m_SceneDocument.file);
+   if (answer == FileChangeAnswer::None) {
+      return;
+   }
+   m_IsAskingAboutSceneFile = false;
+   TryFileAction([&] {
+      if (answer == FileChangeAnswer::Overwrite) {
+         SaveScene(m_SceneDocument.path);
+      } else if (answer == FileChangeAnswer::Load) {
+         ReplaceSceneFromFile(LoadSceneFile(m_SceneDocument.file, m_SceneDocument.path, m_Components), "Reload File");
+      }
+   });
 }
 
 
@@ -1401,6 +1490,27 @@ Editor::UpdateAssetCompile() {
 }
 
 
+// The files are looked at directly, rather than going by which sources were compiled, as a file that
+// was deleted, or that has merge conflict markers in it, is never compiled.
+//
+// The compile is waited for because of the scene: loaded any earlier, its instances would be updated
+// to their prefabs as they were before, losing what the file says about anything new in them. (If
+// the compile changes prefabs the scene uses, UpdateChangedPrefabs has checked the scene by now.)
+void
+Editor::UpdateOpenFiles() {
+   if (!m_IsFileCheckQueued || m_IsAssetRefreshQueued || m_AssetDatabase.IsCompiling() || IsEditUnderWay()) {
+      return;
+   }
+   m_IsFileCheckQueued = false;
+   CheckSceneFile();
+   m_PrefabEditor->CheckFile();
+   m_GraphPanel->CheckFiles();
+   m_MaterialEditor->CheckFile();
+   m_RagdollEditor->CheckFile();
+   m_BoneMaskEditor->CheckFile();
+}
+
+
 // The window regaining the focus asks for a refresh every time, so while a problem lasts, that
 // alone does not report it again. Anything the user did is told each time that it had no effect.
 void
@@ -1574,6 +1684,9 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
    if (result.changedAssets.empty()) {
       return;
    }
+   // A compile may find changes without the window having lost the focus, such as one asked for in the
+   // asset browser.
+   m_IsFileCheckQueued = true;
    for (const AssetId id : result.changedAssets) {
       m_AssetManager.Invalidate(id);
    }
@@ -1617,6 +1730,12 @@ Editor::UpdateLoadedPrefabInstances(Scene& scene) {
 // left to tell what the instance changed from what the prefab did.
 void
 Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
+   // A checkout may have changed the scene along with its prefabs. Its file is looked at first, as
+   // updating its instances is an edit, after which it could not be loaded without asking. Loaded
+   // now, its instances already follow the new prefabs.
+   if (CheckSceneFile() == FileChange::Reload) {
+      return;
+   }
    Scene& scene = m_SceneDocument.world.GetScene();
    std::vector<Entity> roots;
    for (const AssetId prefab : prefabs) {
@@ -1769,6 +1888,10 @@ Editor::CreatePrefab(const Entity entity) {
 //
 // The prefab editor, if it has the prefab open, loads the file again. If it has unsaved edits to
 // it, nothing is applied: one or the other would be lost.
+//
+// The same goes for a file that something else has changed since the version the instance follows.
+// The user need not choose between the two, though: once the new version is compiled, the instance
+// follows it with its own changes kept, and applying it then loses nothing.
 void
 Editor::ApplyPrefab(const Entity instanceRoot) {
    Scene& scene = m_SceneDocument.world.GetScene();
@@ -1783,6 +1906,18 @@ Editor::ApplyPrefab(const Entity instanceRoot) {
       throw std::runtime_error(std::format("Cannot apply '{}': the prefab editor has unsaved changes to its prefab. Save or revert them first.", GetEntityLabel(scene, instanceRoot)));
    }
    const std::filesystem::path path = m_AssetDatabase.GetAssetsDirectory() / source->path;
+   // Compared as scenes written out again, not as text, so that only what they hold matters: a file
+   // written by hand, or by an older version of the engine, may say the same thing differently.
+   std::string saved;
+   try {
+      saved = SerializeScene(LoadScene(path, m_Components), m_Components, path.parent_path());
+   } catch (const std::exception& e) {
+      throw std::runtime_error(std::format("Cannot apply '{}': its prefab's file cannot be read, and applying would replace it. {}", GetEntityLabel(scene, instanceRoot), e.what()));
+   }
+   if (saved != SerializeScene(*old, m_Components, {})) {
+      CompileChangedAssets();
+      throw std::runtime_error(std::format("'{}' was not applied, as its prefab's file was changed outside the editor. Apply it again once it has been updated to follow the prefab.", GetEntityLabel(scene, instanceRoot)));
+   }
    const std::vector<Entity> instances = FindPrefabInstances(scene, prefabId);
 
    std::vector<EntitySnapshot> before;
@@ -1882,6 +2017,8 @@ Editor::Stop() {
    // stay selected.
    m_SceneDocument.context.selection.RemoveInvalid(m_SceneDocument.world.GetScene());
    PKZL_LOG_INFO("Stopped playing");
+   // The scene's file is not looked at while playing.
+   m_IsFileCheckQueued = true;
    if (std::vector<AssetId> prefabs = std::exchange(m_PendingPrefabUpdates, {}); !prefabs.empty()) {
       std::ranges::sort(prefabs);
       const auto [first, last] = std::ranges::unique(prefabs);
@@ -2277,6 +2414,7 @@ Editor::DrawUi() {
    RunPrefabRequest();
    DrawPackagingProgress();
    DrawUnsavedChangesPopup();
+   DrawSceneFileQuestion();
    // The viewport shows the toasts, unless another panel's tab hides it or it is closed.
    if (!m_Toasts.IsDrawnThisFrame()) {
       const ImGuiViewport* mainViewport = ImGui::GetMainViewport();
@@ -2419,7 +2557,7 @@ Editor::DrawMenuBar() {
          m_FileAction = FileAction::SaveAs;
       } else {
          TryFileAction([&] {
-            SaveScene(m_SceneDocument.path);
+            SaveOpenScene();
          });
       }
    }
@@ -2655,7 +2793,7 @@ Editor::DrawStatus(const float leftX, const float rightX) {
    struct Status {
       std::string text;
       ImVec4 color;
-      const char* tooltip = "";
+      std::string tooltip;
    };
    std::vector<Status> statuses;
    if (m_AssetDatabase.IsCompiling()) {
@@ -2670,6 +2808,10 @@ Editor::DrawStatus(const float leftX, const float rightX) {
       statuses.push_back({"Building scripts...", Theme::TextMuted, "The scripts changed, and are being built. They are loaded when the build finishes, and replace the running ones if the game is playing."});
    } else if (m_HasScriptBuildFailed) {
       statuses.push_back({"Scripts failed to build", Theme::Warning, "The latest build of the scripts failed, so the scripts loaded before carry on. The errors are in the console."});
+   }
+   if (std::string change = DescribeFileChange(m_SceneDocument.file); !change.empty()) {
+      const bool isMissing = m_SceneDocument.file.GetChange() == FileChange::Missing;
+      statuses.push_back({isMissing ? "Scene file missing" : "Scene file changed", Theme::Warning, std::move(change)});
    }
    if (statuses.empty()) {
       return {};
@@ -2694,7 +2836,7 @@ Editor::DrawStatus(const float leftX, const float rightX) {
       ImGui::SetCursorScreenPos(textPos);
       const ScopedId id(static_cast<int>(i));
       ImGui::InvisibleButton("##Status", textSize);
-      ImGui::SetItemTooltip("%s", status.tooltip);
+      ImGui::SetItemTooltip("%s", status.tooltip.c_str());
       drawList.AddText(textPos, ImGui::GetColorU32(status.color), status.text.c_str());
       x += textSize.x + 2.0f * style.ItemSpacing.x;
    }

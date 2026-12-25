@@ -9,6 +9,7 @@
 #include "Pikzel/Scene/Components/Transform.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelAssetPipeline/MaterialFile.h"
+#include "PikzelEd/FileChangeControls.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/SunLight.h"
 #include "PikzelImGui/AssetDragDrop.h"
@@ -151,7 +152,7 @@ ContainsIgnoringCase(const std::string_view text, const std::string_view search)
 
 
 MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile)
-: AssetEditorPanel("Material Editor", PKZL_ICON_PALETTE, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, database, toasts, std::move(onCompile))
+: AssetFileEditorPanel("material", "Material Editor", PKZL_ICON_PALETTE, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, database, toasts, std::move(onCompile))
 , m_Assets(assets)
 , m_Preview(device, imGuiRenderer, assets, framesInFlight) {
    // Opened by choosing a material to edit.
@@ -192,28 +193,25 @@ MaterialEditorPanel::Open(const AssetId source) {
 // changing the model (or copied into a file, with the asset browser's New Material From This).
 void
 MaterialEditorPanel::Load() {
-   m_Error.clear();
    m_SavedMaterial = {};
-   m_Name.clear();
    m_ModelFile.clear();
-   const AssetSource* source = m_Database.FindSource(m_Source);
-   const AssetInfo* asset = source == nullptr ? m_Database.FindAsset(m_Source) : nullptr;
+   const AssetInfo* asset = m_Database.FindSource(m_Source) == nullptr ? m_Database.FindAsset(m_Source) : nullptr;
    m_IsReadOnly = asset != nullptr;
-   try {
-      if (source != nullptr) {
-         m_Name = Filesystem::ToUtf8(source->path.stem());
-         m_SavedMaterial = LoadMaterialSource(m_Database.GetAssetsDirectory() / source->path);
-      } else if (asset != nullptr) {
-         m_Name = asset->name;
-         if (const AssetSource* model = m_Database.FindSource(asset->sourceId)) {
-            m_ModelFile = Filesystem::ToUtf8(model->path.filename());
-         }
-         m_SavedMaterial = ReadAssetFile<MaterialAsset>(m_Database.GetCompiledDirectory(), m_Source);
-      } else {
-         m_Error = "The material no longer exists.";
+   if (m_IsReadOnly) {
+      ResetFile();
+      m_Name = asset->name;
+      if (const AssetSource* model = m_Database.FindSource(asset->sourceId)) {
+         m_ModelFile = Filesystem::ToUtf8(model->path.filename());
       }
-   } catch (const std::exception& e) {
-      m_Error = e.what();
+      try {
+         m_SavedMaterial = ReadAssetFile<MaterialAsset>(m_Database.GetCompiledDirectory(), m_Source);
+      } catch (const std::exception& e) {
+         m_Error = e.what();
+      }
+   } else {
+      LoadFile([this](const std::string& text) {
+         m_SavedMaterial = ParseMaterialSource(text);
+      });
    }
    m_EditedMaterial = m_SavedMaterial;
    m_History.Reset(m_EditedMaterial);
@@ -222,9 +220,23 @@ MaterialEditorPanel::Load() {
 }
 
 
+// An undo step, rather than a new history, as in GraphPanel::ReplaceGraph.
+std::function<void()>
+MaterialEditorPanel::PrepareReload(const std::string& text) {
+   return [this, material = ParseMaterialSource(text)] {
+      m_SavedMaterial = material;
+      m_EditedMaterial = material;
+      m_EditDescription.clear();
+      m_History.Record("Reload File", m_EditedMaterial);
+      Preview(m_EditedMaterial);
+   };
+}
+
+
 void
 MaterialEditorPanel::Close() {
    m_Source = {};
+   ResetFile();
    m_EditedMaterial = {};
    m_SavedMaterial = {};
 }
@@ -291,26 +303,9 @@ void
 MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
    m_Preview.InvalidateAssets(ids);
    m_AreTextureChoicesStale = true;
-   // The file may have been changed outside the editor. Edits not yet applied are kept.
-   if (!m_Source.IsNull() && std::ranges::contains(ids, m_Source) && !HasUnappliedEdits() && HasFileChanged()) {
+   // One compiled from a model has no file of its own for CheckFile to look at.
+   if (m_IsReadOnly && !m_Source.IsNull() && std::ranges::contains(ids, m_Source)) {
       Load();
-   }
-}
-
-
-// Loading a material starts its undo history again, so one that is only recompiled, as after
-// applying it, is left alone.
-bool
-MaterialEditorPanel::HasFileChanged() const {
-   const AssetSource* source = m_Database.FindSource(m_Source);
-   if (source == nullptr || !m_Error.empty() || m_Name != Filesystem::ToUtf8(source->path.stem())) {
-      return true;
-   }
-   try {
-      return LoadMaterialSource(m_Database.GetAssetsDirectory() / source->path) != m_SavedMaterial;
-   } catch (const std::exception&) {
-      // Load reports it.
-      return true;
    }
 }
 
@@ -337,6 +332,7 @@ MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlightInd
 void
 MaterialEditorPanel::OnImGui(EditorContext&) {
    DrawUnappliedEditsPopup();
+   DrawFileQuestion();
    const auto showMessage = [](const char* message, const ImVec4& color) {
       const ScopedColor textColor(ImGuiCol_Text, color);
       ImGui::TextWrapped("%s", message);
@@ -361,7 +357,7 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
       ImGui::SameLine();
       ImGui::TextDisabled("%s", std::format("{} Read only, from {}", PKZL_ICON_LOCK, m_ModelFile).c_str());
       ImGui::SetItemTooltip("This material is compiled from a model file, so it changes only when the model does. To edit a copy, use New Material From This on its menu in the asset browser.");
-   } else if (m_EditedMaterial != m_SavedMaterial) {
+   } else if (HasUnappliedEdits()) {
       ImGui::SameLine();
       const bool isBeingCompiled = m_Database.IsCompiling(m_Source);
       {
@@ -382,6 +378,8 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::TextUnformatted("Not applied");
    }
+
+   DrawFileChangeNotice(m_File);
 
    // In a panel wider than it is tall, the properties are on the left and the preview fills the
    // rest of the panel's height on the right, with a divider between them that can be dragged.
@@ -664,20 +662,19 @@ MaterialEditorPanel::DrawProperties() {
 
 
 bool
-MaterialEditorPanel::HasUnappliedEdits() const {
+MaterialEditorPanel::HasEdits() const {
    return m_EditedMaterial != m_SavedMaterial;
 }
 
 
-const std::string&
-MaterialEditorPanel::GetAssetName() const {
-   return m_Name;
+std::string
+MaterialEditorPanel::WriteEdits() const {
+   return WriteMaterialSource(m_EditedMaterial);
 }
 
 
 void
-MaterialEditorPanel::SaveEdits(const AssetSource& source) {
-   SaveMaterialSource(m_Database.GetAssetsDirectory() / source.path, m_EditedMaterial);
+MaterialEditorPanel::MarkApplied() {
    m_SavedMaterial = m_EditedMaterial;
 }
 

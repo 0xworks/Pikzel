@@ -1,6 +1,7 @@
 #include "PikzelEd/EditorDocument.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
+#include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/TransformGizmo.h"
 
@@ -31,6 +32,7 @@ void
 EditorDocument::Replace(Scene scene, std::filesystem::path newPath) {
    world.SetScene(std::move(scene));
    path = std::move(newPath);
+   file = {};
    sourceId = {};
    context.selection.Clear();
    history.Clear();
@@ -52,6 +54,14 @@ EditorDocument::ReplaceContents(const Scene& contents, std::string description) 
 }
 
 
+FileChange
+EditorDocument::CheckFile(const bool hasUnsavedEdits, std::optional<Scene>& loaded) {
+   return file.Check(path, hasUnsavedEdits, [&](const std::string& text) {
+      loaded = DeserializeScene(text, context.components, path.parent_path());
+   });
+}
+
+
 void
 EditorDocument::Undo() {
    if (history.CanUndo() && !IsEditUnderWay()) {
@@ -65,6 +75,16 @@ EditorDocument::Redo() {
    if (history.CanRedo() && !IsEditUnderWay()) {
       context.selection.Set(history.Redo(world.GetScene(), context.components));
    }
+}
+
+
+Scene
+LoadSceneFile(DocumentFile& file, const std::filesystem::path& path, const ComponentRegistry& components) {
+   Scene scene;
+   file.Load(path, [&](const std::string& text) {
+      scene = DeserializeScene(text, components, path.parent_path());
+   });
+   return scene;
 }
 
 

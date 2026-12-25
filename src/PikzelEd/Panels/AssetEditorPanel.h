@@ -24,7 +24,9 @@ struct AssetSource;
 //
 // Everything else that happens to the asset leaves the edits alone. If its file is recompiled,
 // renamed or deleted they stay in the panel; with the file gone they cannot be applied, which
-// Apply says, but they can still be discarded.
+// Apply says, but they can still be discarded. The editors of files of their own go further: they
+// write a deleted file again, and ask before writing over one changed outside the editor (see
+// AssetFileEditorPanel).
 class AssetEditorPanel : public Panel {
 public:
    using CompileCallback = std::function<void(AssetId)>;
@@ -40,7 +42,7 @@ public:
    // Saves the edits and has the source compiled. Returns whether nothing is left unapplied. If
    // the edits cannot be saved, they are kept, and a toast says why. The source cannot be saved
    // while it is being compiled, as its files are being read.
-   bool Apply();
+   virtual bool Apply();
 
 protected:
    // Writes the edits to source, and counts them as saved. Throws std::runtime_error, leaving them
@@ -58,10 +60,10 @@ protected:
    AssetDatabase& m_Database;
    // The source being edited, or null for none.
    AssetId m_Source;
-
-private:
    Toasts& m_Toasts;
    CompileCallback m_OnCompile;
+
+private:
    // What LeaveAsset was given, while the user is being asked.
    std::function<void()> m_PendingLeave;
    bool m_IsPopupRequested = false;

@@ -8,6 +8,7 @@
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/EntityCommandControls.h"
+#include "PikzelEd/FileChangeControls.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/Toasts.h"
 #include "PikzelEd/ViewportDebugLines.h"
@@ -133,7 +134,7 @@ PrefabEditorPanel::GetPrefab() const {
 
 bool
 PrefabEditorPanel::IsModified() const {
-   return m_Contents && !m_Prefab.IsNull() && !m_Contents->document.history.IsSaved();
+   return m_Contents && !m_Prefab.IsNull() && (!m_Contents->document.history.IsSaved() || m_Contents->document.file.GetChange() == FileChange::Missing);
 }
 
 
@@ -152,7 +153,8 @@ PrefabEditorPanel::Load(const AssetId prefab) {
       throw std::runtime_error(std::format("Cannot open prefab {}: it is not in the project", prefab));
    }
    const std::filesystem::path path = m_Services.assetDatabase.GetAssetsDirectory() / source->path;
-   Scene scene = LoadScene(path, m_Services.components);
+   DocumentFile file;
+   Scene scene = LoadSceneFile(file, path, m_Services.components);
    // The open prefab's edits have been saved or discarded by now (see Open), or it is being
    // reverted.
    m_Autosave.Remove();
@@ -162,6 +164,7 @@ PrefabEditorPanel::Load(const AssetId prefab) {
    Contents& contents = *m_Contents;
    contents.renderer.ReleaseAssets();
    contents.document.Replace(std::move(scene), path);
+   contents.document.file = std::move(file);
    contents.document.sourceId = prefab;
    contents.renderer.LoadAssets(contents.document.world.GetScene());
    if (const std::optional<BoundingBox> bounds = contents.renderer.ComputeBounds(contents.document.world.GetScene())) {
@@ -169,6 +172,7 @@ PrefabEditorPanel::Load(const AssetId prefab) {
    }
    m_Prefab = prefab;
    m_PendingOpen.reset();
+   m_IsAskingAboutFile = false;
    PKZL_LOG_INFO("Opened prefab '{}'", Filesystem::ToUtf8(source->path.generic_u8string()));
    RecoverAutosave();
 }
@@ -231,27 +235,128 @@ PrefabEditorPanel::Save() {
       }
       return false;
    }
+   // Checked here as well as when the editor regains the focus, as the file may have changed since.
+   switch (const FileChange change = UpdateFromFile()) {
+      case FileChange::None:
+      case FileChange::Missing:
+         break;
+      case FileChange::Reload: {
+         const std::string name = GetPrefabName();
+         ShowFileChangeToast(m_Toasts, change, "prefab", {&name, 1});
+         return true;
+      }
+      case FileChange::Conflict:
+      case FileChange::Unreadable:
+         m_IsAskingAboutFile = true;
+         m_IsFileQuestionRequested = true;
+         // The popup is part of the panel's window, so that must be in view.
+         SetOpen(true);
+         ImGui::SetWindowFocus(GetTitle().c_str());
+         return false;
+   }
+   return WriteFile();
+}
+
+
+bool
+PrefabEditorPanel::WriteFile() {
    EditorDocument& document = m_Contents->document;
    try {
-      const AssetSource* source = m_Services.assetDatabase.FindSource(m_Prefab);
-      if (source == nullptr) {
-         throw std::runtime_error("the prefab is no longer in the project");
-      }
       // A prefab is a scene with one root: one with more or fewer would fail to compile.
       GetPrefabRoot(document.world.GetScene());
-      document.path = m_Services.assetDatabase.GetAssetsDirectory() / source->path;
-      SaveScene(document.world.GetScene(), m_Services.components, document.path);
-      PKZL_LOG_INFO("Saved prefab '{}'", Filesystem::ToUtf8(source->path.generic_u8string()));
+      document.file.Write(document.path, SerializeScene(document.world.GetScene(), m_Services.components, document.path.parent_path()));
+      PKZL_LOG_INFO("Saved prefab '{}'", Filesystem::ToUtf8(document.path));
    } catch (const std::exception& e) {
       m_Toasts.Show(std::format("The prefab was not saved: {}", e.what()), ToastKind::Error);
       return false;
    }
    document.history.MarkSaved();
    m_Autosave.Remove();
+   try {
+      // The same id as before, unless the file was deleted along with its .meta.
+      m_Prefab = m_Services.assetDatabase.ReadOrCreateSourceId(document.path);
+      document.sourceId = m_Prefab;
+   } catch (const std::exception& e) {
+      m_Toasts.Show(e.what(), ToastKind::Error);
+   }
    if (m_Callbacks.onSaved) {
       m_Callbacks.onSaved(m_Prefab);
    }
    return true;
+}
+
+
+// Only what is new is told, as in GraphPanel::CheckFiles.
+void
+PrefabEditorPanel::CheckFile() {
+   if (!m_Contents || m_Prefab.IsNull()) {
+      return;
+   }
+   const EditorDocument& document = m_Contents->document;
+   const FileChange previous = document.file.GetChange();
+   const FileChange change = UpdateFromFile();
+   if (change == previous) {
+      return;
+   }
+   const std::string name = GetPrefabName();
+   ShowFileChangeToast(m_Toasts, change, "prefab", {&name, 1});
+   // Now older than the file, the recovery file would be ignored, so it is written again (see
+   // GraphPanel::CheckFiles).
+   if (!document.history.IsSaved() && (change == FileChange::Conflict || change == FileChange::Unreadable)) {
+      m_Autosave.Remove();
+      UpdateAutosave();
+   }
+}
+
+
+FileChange
+PrefabEditorPanel::UpdateFromFile() {
+   EditorDocument& document = m_Contents->document;
+   // The source is found by id, so a file renamed or moved with its .meta is followed.
+   if (const AssetSource* source = m_Services.assetDatabase.FindSource(m_Prefab)) {
+      document.path = m_Services.assetDatabase.GetAssetsDirectory() / source->path;
+   }
+   std::optional<Scene> loaded;
+   // An edit still under way is not in the history yet.
+   const FileChange change = document.CheckFile(!document.history.IsSaved() || IsEditUnderWay(), loaded);
+   if (change == FileChange::Reload) {
+      ReplacePrefab(*loaded);
+   }
+   return change;
+}
+
+
+// Undone, it goes back to the prefab as it was, as unsaved edits (see GraphPanel::ReplaceGraph).
+void
+PrefabEditorPanel::ReplacePrefab(const Scene& scene) {
+   EditorDocument& document = m_Contents->document;
+   document.ReplaceContents(scene, "Reload File");
+   document.history.MarkSaved();
+   m_Autosave.Remove();
+   m_Contents->renderer.LoadAssets(document.world.GetScene());
+}
+
+
+void
+PrefabEditorPanel::DrawFileQuestion() {
+   if (!m_IsAskingAboutFile) {
+      return;
+   }
+   EditorDocument& document = m_Contents->document;
+   const FileChangeAnswer answer = DrawFileChangePopup(m_IsFileQuestionRequested, document.GetName(), document.file);
+   if (answer == FileChangeAnswer::None) {
+      return;
+   }
+   m_IsAskingAboutFile = false;
+   if (answer == FileChangeAnswer::Overwrite) {
+      WriteFile();
+   } else if (answer == FileChangeAnswer::Load) {
+      try {
+         ReplacePrefab(LoadSceneFile(document.file, document.path, m_Services.components));
+      } catch (const std::exception& e) {
+         m_Toasts.Show(e.what(), ToastKind::Error);
+      }
+   }
 }
 
 
@@ -296,12 +401,14 @@ PrefabEditorPanel::SetCollisionLayers(const CollisionLayers& layers) {
 void
 PrefabEditorPanel::OnImGui(EditorContext&) {
    DrawUnsavedChangesPopup();
+   DrawFileQuestion();
    if (!m_Contents || m_Prefab.IsNull()) {
       DrawEmpty();
       return;
    }
    HandleShortcuts();
    DrawToolbar();
+   DrawFileChangeNotice(m_Contents->document.file);
    DrawDocument();
    // The panels may ask for prefab actions, which make no sense inside a prefab (they hide them
    // here anyway: see EditorContext::isPrefab).

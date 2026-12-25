@@ -55,6 +55,10 @@ struct CollisionLayers;
 // undoable step on top of the file's contents, so undoing it goes back to the prefab as saved, and
 // a toast says so. Saving, discarding the edits and reverting remove the recovery file.
 //
+// If the prefab's file is changed outside the editor while it is open here (see DocumentFile), it is
+// loaded again, as an undo step, unless there are unsaved edits: then saving asks which to keep. If
+// the file is deleted, the prefab stays open as unsaved, and saving writes it again.
+//
 // Opening another prefab while this one has unsaved edits asks whether to save them, discard them
 // or keep editing this one. Prefabs cannot hold prefab instances yet, so prefabs cannot be added
 // to one (see EditorContext::isPrefab).
@@ -83,13 +87,18 @@ public:
 
    // The prefab open, or null if none is.
    AssetId GetPrefab() const;
-   // Whether the open prefab has been edited since it was opened or saved.
+   // Whether the open prefab has been edited since it was opened or saved, or its file is gone.
    bool IsModified() const;
    // The open prefab's file name, for asking about its unsaved edits.
    std::string GetPrefabName() const;
-   // Saves the open prefab to its file and reports it to onSaved. Returns whether it was saved: not if
-   // writing it fails, or while it is being compiled, which a toast says.
+   // Saves the open prefab to its file and reports it to onSaved. Returns whether nothing is left
+   // unsaved: not if writing it fails, or while it is being compiled, which a toast says, or if the
+   // file was changed outside the editor, when the user is asked what to do first.
    bool Save();
+
+   // Looks for changes made to the prefab's file outside the editor, for when it regains the focus.
+   // Not while an edit is under way, as it may replace the prefab.
+   void CheckFile();
 
    // Writes the open prefab's recovery file if it has unsaved edits the file does not have yet,
    // or removes the file if it has none any more. Failures are shown in a toast.
@@ -128,6 +137,14 @@ private:
    // Recovers the open prefab from its recovery file, if it has one newer than its file.
    void RecoverAutosave();
    bool CanSave() const;
+   // Checks the file for changes made outside the editor, and loads it again if there are some and
+   // the prefab has no unsaved edits.
+   FileChange UpdateFromFile();
+   // Makes the open prefab match scene, loaded from its file, as an undo step.
+   void ReplacePrefab(const Scene& scene);
+   // The part of saving that writes the file, whatever is in it now.
+   bool WriteFile();
+   void DrawFileQuestion();
    void HandleShortcuts();
    void DrawToolbar();
    void DrawUnsavedChangesPopup();
@@ -148,6 +165,10 @@ private:
    // A prefab asked for while the open one has unsaved edits, waiting for the user to say what
    // to do with them.
    std::optional<AssetId> m_PendingOpen;
+   // Whether the user is being asked about the prefab's file, and whether the popup is still to be
+   // opened.
+   bool m_IsAskingAboutFile = false;
+   bool m_IsFileQuestionRequested = false;
 
    // The share of the panel's width the hierarchy and properties take, and of that column's
    // height the hierarchy takes.

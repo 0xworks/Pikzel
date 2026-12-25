@@ -21,7 +21,9 @@ class FileDialogs;
 class Graph;
 class NodeRegistry;
 class Toasts;
+enum class FileChange : uint8_t;
 struct AssetSource;
+struct Diagnostic;
 struct GraphEditResult;
 struct Node;
 struct NodeDebugState;
@@ -51,6 +53,10 @@ struct NewGraphKind {
 // as an undoable step on top of the file's contents, and a toast says so. Saving, and closing a tab
 // without saving, remove the recovery file.
 //
+// A graph's file may be changed outside the editor while the graph is open here (see
+// DocumentFile). With no unsaved changes the graph is loaded again, as an undo step, which keeps the
+// view of it. Otherwise its tab is marked, and saving it asks which to keep.
+//
 // An animation graph is also shown as it plays on a character in the scene (see
 // DrawDebugTarget): which nodes are in use and how much each shows, clips' times, blends'
 // weights and the graph inputs' values, read from the character's graph instance each frame.
@@ -72,8 +78,13 @@ public:
    // closes.
    std::vector<std::string> GetUnsavedNames() const;
    // Saves every graph with unsaved changes, asking where for any that has no file yet. Returns
-   // whether all of them were saved.
+   // whether all of them were saved. If any files were changed outside the editor, it asks about
+   // the first, and leaves the rest unsaved.
    bool SaveAll();
+
+   // Looks for changes made to the open graphs' files outside the editor, for when it regains the
+   // focus. Not while an edit is under way, as it may replace the graphs.
+   void CheckFiles();
 
    // Writes the recovery file of each open graph with unsaved changes it does not have yet, and
    // removes those of graphs with none any more. Failures are shown in a toast.
@@ -102,6 +113,18 @@ private:
    // on the graph's skeleton. Reports samples it cannot place in the console.
    GraphEditResult PlaceBlendSpaceSamples(const Graph& root, const Graph& graph, Node& node) const;
    void Validate(Document& document) const;
+   // Checks document's file for changes made outside the editor, and loads it again if there are
+   // some and document has no unsaved changes.
+   FileChange CheckFile(Document& document);
+   // Makes graph, loaded from document's file, the document's contents, as an undo step that counts
+   // as saved.
+   void ReplaceGraph(Document& document, Graph graph, std::vector<Diagnostic> warnings) const;
+   // Brings document's tab to the front to ask whether to write over its file, unless another is
+   // being asked about.
+   void AskAboutFile(Document& document);
+   void DrawFileQuestion();
+   // Writes document's recovery file, if it has a source id to name it by.
+   void WriteAutosave(Document& document);
    // Recovers document from its recovery file, if it has one newer than its file.
    void RecoverAutosave(Document& document);
    // Removes document's recovery file, and closes its tab.
@@ -112,8 +135,11 @@ private:
    // The project's source for the document's file, or null if it has none yet.
    const AssetSource* FindSource(const Document& document) const;
    // Saves document to its file, or asks where if it has none. Returns whether it was saved: not
-   // while its file is being compiled.
+   // while its file is being compiled, nor if it was changed outside the editor, which is asked
+   // about instead (see AskAboutFile).
    bool Save(Document& document);
+   // The part of saving that writes the file, whatever is in it now.
+   bool WriteFile(Document& document);
    bool SaveAs(Document& document);
    void Undo(Document& document);
    void Redo(Document& document);
@@ -135,6 +161,10 @@ private:
    Document* m_SelectRequest = nullptr;
    // A document with unsaved changes whose tab was closed, awaiting the user's answer.
    Document* m_CloseRequest = nullptr;
+   // A document that was not saved because its file was changed outside the editor, awaiting the
+   // user's answer, and whether the popup asking is still to be opened.
+   Document* m_FileQuestion = nullptr;
+   bool m_IsFileQuestionRequested = false;
    // Gives each document's tab an ID that survives renaming it by saving under another name.
    uint32_t m_NextDocumentId = 1;
 };
