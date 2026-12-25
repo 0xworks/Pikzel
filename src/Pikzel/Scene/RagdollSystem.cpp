@@ -225,6 +225,9 @@ AdvanceWeight(const float weight, const float deltaTime, const float duration, c
 RagdollBinding
 BindRagdoll(const RagdollDefinition& definition, const Skeleton& skeleton) {
    CheckRagdollDefinition(definition);
+   if (definition.bones.empty()) {
+      throw std::invalid_argument("it has no bones");
+   }
    const std::span<const uint16_t> parents = skeleton.GetParents();
    const std::span<const rtm::vqvf> restPose = skeleton.GetModelRestPose();
    RagdollBinding binding;

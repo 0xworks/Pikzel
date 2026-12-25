@@ -323,6 +323,26 @@ TEST_CASE("A ragdoll that cannot be bound to its skeleton is reported once, and 
 }
 
 
+// As a ragdoll file is before any bones are added to it in the editor.
+TEST_CASE("A ragdoll with no bones is reported once, and not built", "[scene][ragdoll]") {
+   pk::RagdollDefinition definition = MakeDefinition();
+   definition.bones.clear();
+   CoreLogCapture log;
+   RagdollFixture fixture(definition);
+   fixture.Run(5);
+   CHECK_FALSE(fixture.world.GetPhysics().HasRagdoll(fixture.character));
+
+   // Switched on, or powered, it still has none, and the pose stays animation's.
+   const bool isPowered = GENERATE(true, false);
+   fixture.GetRagdoll().IsPowered = isPowered;
+   fixture.GetRagdoll().IsSimulated = !isPowered;
+   fixture.Run(5);
+   CHECK_FALSE(fixture.world.GetPhysics().HasRagdoll(fixture.character));
+   CHECK(fixture.GetRagdoll().Weight == 0.0f);
+   CHECK(log.Count("it has no bones") == 1);
+}
+
+
 TEST_CASE("A kinematic ragdoll follows the animated pose, and writes back the pose it was given", "[scene][ragdoll]") {
    RagdollFixture fixture;
    fixture.Run(10);

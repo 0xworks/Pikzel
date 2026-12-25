@@ -51,7 +51,9 @@ struct RagdollBinding {
 // rotation relative to its parent bone in the rest pose (taken as the bind pose). Throws
 // std::invalid_argument, naming the bone, if the skeleton has no joint of a bone's name, or a
 // bone's parent's joint is not one of the bone's joint's ancestors: the check a definition cannot
-// make alone, as it knows no skeleton (see Physics/RagdollDefinition.h).
+// make alone, as it knows no skeleton (see Physics/RagdollDefinition.h). Throws it for a definition
+// with no bones too: that is valid to save, as a ragdoll not yet fitted to its skeleton, but there
+// is nothing to build from it.
 RagdollBinding BindRagdoll(const RagdollDefinition& definition, const Skeleton& skeleton);
 
 // Which of a ragdoll's bones are simulated while it is powered (see "Powered" in RagdollSystem),
