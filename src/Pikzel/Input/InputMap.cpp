@@ -17,6 +17,88 @@ namespace {
 constexpr float s_PressThreshold = 0.5f;
 
 
+// Which part of the frame a key or button is read over. The three differ only when it went down
+// during the frame, which is what tells a tap from a hold.
+enum class ReadPeriod {
+   // Down at any point during the frame: a tap within it counts.
+   Any,
+   // Down at the end of the frame.
+   End,
+   // Down since before the frame, and never let go of during it.
+   Whole
+};
+
+
+bool
+IsDownOver(const ReadPeriod period, const bool isDown, const bool isPressed) {
+   switch (period) {
+      case ReadPeriod::Any:
+         return isDown || isPressed;
+      case ReadPeriod::End:
+         return isDown;
+      case ReadPeriod::Whole:
+         return isDown && !isPressed;
+   }
+   return false;
+}
+
+
+// Gamepad axes and mouse axes have one value a frame, whatever the period.
+float
+ReadSource(const InputState& state, const InputSource& source, const uint32_t gamepad, const ReadPeriod period) {
+   struct Reader {
+      const InputState& state;
+      uint32_t gamepad;
+      ReadPeriod period;
+
+      float operator()(const Key key) const {
+         return IsDownOver(period, state.IsKeyDown(key), state.IsKeyPressed(key)) ? 1.0f : 0.0f;
+      }
+      float operator()(const MouseButton button) const {
+         return IsDownOver(period, state.IsMouseButtonDown(button), state.IsMouseButtonPressed(button)) ? 1.0f : 0.0f;
+      }
+      float operator()(const MouseAxis axis) const {
+         switch (axis) {
+            case MouseAxis::MoveX:
+               return static_cast<float>(state.GetCursorDelta().x);
+            case MouseAxis::MoveY:
+               // The cursor's +Y is down; MouseAxis's is up.
+               return static_cast<float>(-state.GetCursorDelta().y);
+            case MouseAxis::ScrollX:
+               return static_cast<float>(state.GetHorizontalScroll());
+            case MouseAxis::ScrollY:
+               return static_cast<float>(state.GetVerticalScroll());
+            case MouseAxis::Count:
+               break;
+         }
+         return 0.0f;
+      }
+      // Gamepads are polled, so a button is never seen pressed without being down.
+      float operator()(const GamepadButton button) const {
+         return IsDownOver(period, state.IsGamepadButtonDown(gamepad, button), state.IsGamepadButtonPressed(gamepad, button)) ? 1.0f : 0.0f;
+      }
+      float operator()(const GamepadAxis axis) const {
+         return state.GetGamepadAxis(gamepad, axis);
+      }
+   };
+   return std::visit(Reader{state, gamepad, period}, source);
+}
+
+
+// Whether the control was held at the end of the last frame, let go of during this one and
+// pressed again. Only keys and mouse buttons report enough to tell.
+bool
+IsPressedAgain(const InputState& state, const InputSource& source) {
+   if (const Key* key = std::get_if<Key>(&source)) {
+      return state.WasKeyDown(*key) && state.IsKeyPressed(*key);
+   }
+   if (const MouseButton* button = std::get_if<MouseButton>(&source)) {
+      return state.WasMouseButtonDown(*button) && state.IsMouseButtonPressed(*button);
+   }
+   return false;
+}
+
+
 // Removes the dead zone from a magnitude in [0, 1], and stretches what is left to fill [0, 1]
 // again: deadZone maps to 0 and 1 stays 1, so the output rises smoothly from the dead zone's
 // edge.
@@ -62,20 +144,20 @@ ApplyDeadZone(const float value, const float deadZone) {
 
 
 rtm::float2f
-EvaluateButton(const InputState& state, const InputAction& action, const uint32_t gamepad) {
+EvaluateButton(const InputState& state, const InputAction& action, const uint32_t gamepad, const ReadPeriod period) {
    float value = 0.0f;
    for (const InputBinding& binding : action.bindings) {
-      value = std::max(value, ReadInputSource(state, binding.source, gamepad) * binding.scale);
+      value = std::max(value, ReadSource(state, binding.source, gamepad, period) * binding.scale);
    }
    return {std::clamp(value, 0.0f, 1.0f), 0.0f};
 }
 
 
 rtm::float2f
-EvaluateAxis(const InputState& state, const InputAction& action, const uint32_t gamepad) {
+EvaluateAxis(const InputState& state, const InputAction& action, const uint32_t gamepad, const ReadPeriod period) {
    float value = 0.0f;
    for (const InputBinding& binding : action.bindings) {
-      value += ReadInputSource(state, binding.source, gamepad) * binding.scale;
+      value += ReadSource(state, binding.source, gamepad, period) * binding.scale;
    }
    return {ApplyDeadZone(value, action.deadZone), 0.0f};
 }
@@ -85,11 +167,11 @@ EvaluateAxis(const InputState& state, const InputAction& action, const uint32_t 
 // the same speed as W alone, rather than about 1.41 times as fast. The dead zone then shortens
 // the vector without turning it.
 rtm::float2f
-EvaluateAxis2D(const InputState& state, const InputAction& action, const uint32_t gamepad) {
+EvaluateAxis2D(const InputState& state, const InputAction& action, const uint32_t gamepad, const ReadPeriod period) {
    float x = 0.0f;
    float y = 0.0f;
    for (const InputBinding& binding : action.bindings) {
-      const float value = ReadInputSource(state, binding.source, gamepad) * binding.scale;
+      const float value = ReadSource(state, binding.source, gamepad, period) * binding.scale;
       (binding.component == InputAxisComponent::X ? x : y) += value;
    }
    return ApplyRadialDeadZone(x, y, action.deadZone);
@@ -105,13 +187,13 @@ EvaluateAxis2D(const InputState& state, const InputAction& action, const uint32_
 // and the scaled rate is shortened by the same factor. Limiting the level to length 1 also keeps
 // two keys held together from turning faster than one.
 rtm::float2f
-EvaluateDelta(const InputState& state, const InputAction& action, const uint32_t gamepad, const float deltaTime) {
+EvaluateDelta(const InputState& state, const InputAction& action, const uint32_t gamepad, const ReadPeriod period, const float deltaTime) {
    const bool isTwoDimensional = action.type == InputActionType::Delta2D;
    rtm::float2f amount = {0.0f, 0.0f};
    rtm::float2f rate = {0.0f, 0.0f};
    rtm::float2f level = {0.0f, 0.0f};
    for (const InputBinding& binding : action.bindings) {
-      const float value = ReadInputSource(state, binding.source, gamepad);
+      const float value = ReadSource(state, binding.source, gamepad, period);
       const bool isY = isTwoDimensional && binding.component == InputAxisComponent::Y;
       if (IsAmount(binding.source)) {
          (isY ? amount.y : amount.x) += value * binding.scale;
@@ -129,6 +211,23 @@ EvaluateDelta(const InputState& state, const InputAction& action, const uint32_t
 float
 GetMagnitude(const rtm::float2f value) {
    return std::sqrt(value.x * value.x + value.y * value.y);
+}
+
+
+rtm::float2f
+Evaluate(const InputState& state, const InputAction& action, const uint32_t gamepad, const ReadPeriod period, const float deltaTime) {
+   switch (action.type) {
+      case InputActionType::Button:
+         return EvaluateButton(state, action, gamepad, period);
+      case InputActionType::Axis:
+         return EvaluateAxis(state, action, gamepad, period);
+      case InputActionType::Axis2D:
+         return EvaluateAxis2D(state, action, gamepad, period);
+      case InputActionType::Delta:
+      case InputActionType::Delta2D:
+         return EvaluateDelta(state, action, gamepad, period, deltaTime);
+   }
+   return {0.0f, 0.0f};
 }
 
 }
@@ -155,28 +254,32 @@ InputMap::InputMap(std::vector<InputAction> actions)
 }
 
 
+// An action is pressed when it is down now and has been up since it was last seen down. That is
+// so if any of these holds:
+//
+//  - It read as up last frame.
+//  - It ended the last frame up, though a tap made it read as down.
+//  - It ended the last frame down, but the control holding it was let go of and pressed again
+//    during this one, with nothing else holding the action meanwhile. One control taking over
+//    from another is not a press: which came first within the frame is not known.
 void
 InputMap::Update(const InputState& state, const float deltaTime, const uint32_t gamepad) {
    for (size_t i = 0; i < m_Actions.size(); ++i) {
       const InputAction& action = m_Actions[i];
       ActionState& actionState = m_States[i];
-      switch (action.type) {
-         case InputActionType::Button:
-            actionState.value = EvaluateButton(state, action, gamepad);
-            break;
-         case InputActionType::Axis:
-            actionState.value = EvaluateAxis(state, action, gamepad);
-            break;
-         case InputActionType::Axis2D:
-            actionState.value = EvaluateAxis2D(state, action, gamepad);
-            break;
-         case InputActionType::Delta:
-         case InputActionType::Delta2D:
-            actionState.value = EvaluateDelta(state, action, gamepad, deltaTime);
-            break;
-      }
+      const auto isDownOver = [&](const ReadPeriod period) {
+         return GetMagnitude(Evaluate(state, action, gamepad, period, deltaTime)) >= s_PressThreshold;
+      };
+      const bool isPressedAgain = std::ranges::any_of(action.bindings, [&](const InputBinding& binding) {
+         return IsPressedAgain(state, binding.source);
+      });
+      const bool wasUp = !actionState.isDown || !actionState.isDownAtEnd || (isPressedAgain && !isDownOver(ReadPeriod::Whole));
+
+      actionState.value = Evaluate(state, action, gamepad, ReadPeriod::Any, deltaTime);
       actionState.wasDown = actionState.isDown;
       actionState.isDown = GetMagnitude(actionState.value) >= s_PressThreshold;
+      actionState.isPressed = actionState.isDown && wasUp;
+      actionState.isDownAtEnd = isDownOver(ReadPeriod::End);
    }
 }
 
@@ -186,6 +289,7 @@ InputMap::Resume(const InputState& state, const float deltaTime, const uint32_t 
    Update(state, deltaTime, gamepad);
    for (ActionState& actionState : m_States) {
       actionState.wasDown = actionState.isDown;
+      actionState.isPressed = false;
    }
 }
 
@@ -200,7 +304,7 @@ InputMap::IsDown(const std::string_view action) const {
 bool
 InputMap::IsPressed(const std::string_view action) const {
    const ActionState* state = Find(action);
-   return state && state->isDown && !state->wasDown;
+   return state && state->isPressed;
 }
 
 
@@ -251,40 +355,7 @@ InputMap::Find(const std::string_view action) const {
 
 float
 ReadInputSource(const InputState& state, const InputSource& source, const uint32_t gamepad) {
-   struct Reader {
-      const InputState& state;
-      uint32_t gamepad;
-
-      float operator()(const Key key) const {
-         return state.IsKeyDown(key) ? 1.0f : 0.0f;
-      }
-      float operator()(const MouseButton button) const {
-         return state.IsMouseButtonDown(button) ? 1.0f : 0.0f;
-      }
-      float operator()(const MouseAxis axis) const {
-         switch (axis) {
-            case MouseAxis::MoveX:
-               return static_cast<float>(state.GetCursorDelta().x);
-            case MouseAxis::MoveY:
-               // The cursor's +Y is down; MouseAxis's is up.
-               return static_cast<float>(-state.GetCursorDelta().y);
-            case MouseAxis::ScrollX:
-               return static_cast<float>(state.GetHorizontalScroll());
-            case MouseAxis::ScrollY:
-               return static_cast<float>(state.GetVerticalScroll());
-            case MouseAxis::Count:
-               break;
-         }
-         return 0.0f;
-      }
-      float operator()(const GamepadButton button) const {
-         return state.IsGamepadButtonDown(gamepad, button) ? 1.0f : 0.0f;
-      }
-      float operator()(const GamepadAxis axis) const {
-         return state.GetGamepadAxis(gamepad, axis);
-      }
-   };
-   return std::visit(Reader{state, gamepad}, source);
+   return ReadSource(state, source, gamepad, ReadPeriod::Any);
 }
 
 

@@ -93,10 +93,13 @@ public:
    void Resume(InputFrame frame);
 
    bool IsKeyDown(Key key) const;
+   // Whether it was down at the end of the previous frame.
+   bool WasKeyDown(Key key) const;
    bool IsKeyPressed(Key key) const;
    bool IsKeyReleased(Key key) const;
 
    bool IsMouseButtonDown(MouseButton button) const;
+   bool WasMouseButtonDown(MouseButton button) const;
    bool IsMouseButtonPressed(MouseButton button) const;
    bool IsMouseButtonReleased(MouseButton button) const;
 

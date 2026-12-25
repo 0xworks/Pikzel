@@ -63,6 +63,12 @@ InputState::IsKeyDown(const Key key) const {
 
 
 bool
+InputState::WasKeyDown(const Key key) const {
+   return m_Previous.keysDown[ToIndex(key)];
+}
+
+
+bool
 InputState::IsKeyPressed(const Key key) const {
    const size_t index = ToIndex(key);
    return m_Current.keysPressed[index] || (m_Current.keysDown[index] && !m_Previous.keysDown[index]);
@@ -81,6 +87,12 @@ InputState::IsKeyReleased(const Key key) const {
 bool
 InputState::IsMouseButtonDown(const MouseButton button) const {
    return m_Current.mouseButtonsDown[ToIndex(button)];
+}
+
+
+bool
+InputState::WasMouseButtonDown(const MouseButton button) const {
+   return m_Previous.mouseButtonsDown[ToIndex(button)];
 }
 
 

@@ -51,6 +51,19 @@ A typical "Move" binds W, S, A and D (S and A with scale -1) and the left stick'
 
 Every query works for every type: a Button reads as an axis of 0 or 1, and an axis is "down" while pushed at least halfway, so `IsPressed("Move")` is a reasonable "started moving" check.
 
+### Taps
+
+A key or mouse button tapped within one frame is never down at the end of one, but its action must not miss it. The action reads the control as pushed for the whole of that frame: it is pressed and down, with the value a held key would give, and is released in the next frame. This differs from `InputState`, which reports the control itself, and has a tap pressed and released in the same frame and never down.
+
+The tap counts in the value, for every type of action, rather than only in `IsPressed`:
+
+- **It works however the game reads the action.** A menu moved by an `Axis2D` moves, a check of `IsDown("Fire")` fires, and code that starts something on the press and stops it on the release sees them in that order, in two frames.
+- **It costs a little precision.** A tap of W moves the character for a whole frame, though the key was down for part of one. The frame does not record for how long, and a tap that happens to span the end of a frame has always counted for a whole one too.
+
+Opposite keys tapped in the same frame cancel out, as they do when held.
+
+A control let go of and pressed again within one frame, having been held before it, presses its action again without releasing it, as in `InputState`. It does not if another of the action's bindings held it down throughout, since the action never came up. Nor is it a press when one control takes over from another in the same frame. Taps are found only for keys and mouse buttons: gamepads are polled, so there are none to find.
+
 ### Dead zones
 
 Sticks never rest exactly at zero. Without a dead zone a character creeps. Each axis action has a `deadZone` (0.2 by default), and two choices in how it is applied are worth explaining:

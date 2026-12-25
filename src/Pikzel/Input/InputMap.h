@@ -41,6 +41,18 @@
 // than to each axis (a "radial" dead zone) keeps the stick's directions true: per-axis dead zones
 // snap a stick pushed nearly straight up to exactly straight up.
 //
+// Taps
+// ----
+// A key or mouse button can go down and up again within one frame. A control tapped like that
+// reads as pushed for the whole of that frame, so its action is pressed and down in it, with the
+// value a held key would give, and is released in the next. (InputState, which reports the
+// control itself, has a tap pressed and released in one frame, and never down.)
+//
+// Counting the tap in the value, rather than only in IsPressed, means that it works however a
+// game reads the action: a menu moved by an axis moves, and a check of IsDown sees it. The cost
+// is that a tap moves a character for a whole frame rather than for the part of it the key was
+// down, as a tap across the end of a frame always has.
+//
 // Delta actions
 // -------------
 // Turning a camera with the mouse and with a stick are different kinds of input. The mouse
@@ -115,7 +127,8 @@ public:
 
    // Reads every action's bindings from state. deltaTime is the frame's length in seconds,
    // which Delta actions multiply their rates by. Gamepad bindings read gamepad number gamepad;
-   // keyboard and mouse bindings read the keyboard and mouse, which every map shares.
+   // keyboard and mouse bindings read the keyboard and mouse, which every map shares. Call it once
+   // for each frame state is given, or a tap is pressed again by each further call.
    void Update(const InputState& state, float deltaTime, uint32_t gamepad = 0);
 
    // Updates as above, but after a gap in the input (see InputState::Resume): an action held now
@@ -127,6 +140,10 @@ public:
    // axis is "down" while it is pushed at least halfway. GetAxis of a two-dimensional action is
    // its X. A Delta action is "down" while its amount this frame is at least 0.5, which is
    // seldom useful.
+   //
+   // IsPressed is true in the frame an action goes down, and IsReleased in the first frame it is
+   // no longer down. An action let go of and pressed again within one frame is pressed again
+   // without being released.
    //
    // Asking about an action the map does not have reads as nothing (not down, zero), and logs a
    // warning the first time each name is asked about. Bindings are data, so a missing action is
@@ -144,8 +161,12 @@ public:
 private:
    struct ActionState {
       rtm::float2f value = {0.0f, 0.0f};
+      // Down at any point during the frame, and the same for the frame before.
       bool isDown = false;
       bool wasDown = false;
+      bool isPressed = false;
+      // Down at the end of the frame, which it is not after a tap.
+      bool isDownAtEnd = false;
    };
 
    // Transparent hashing, so that lookups by string_view need not build a std::string.
@@ -165,7 +186,8 @@ private:
    mutable std::unordered_set<std::string, NameHash, std::equal_to<>> m_ReportedUnknownActions;
 };
 
-// What a single control reads in state, before scaling. Gamepad controls read gamepad number
+// What a single control reads in state, before scaling. A key or mouse button reads 1 if it was
+// down at any point during the frame (see "Taps" above). Gamepad controls read gamepad number
 // gamepad. Exposed for the editor, which shows what each binding reads.
 float ReadInputSource(const InputState& state, const InputSource& source, uint32_t gamepad);
 

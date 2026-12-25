@@ -34,6 +34,18 @@ Frame(const std::initializer_list<pk::Key> keysDown) {
 }
 
 
+// A frame in which each of keysPressed went down, as the window reports it, and those also in
+// keysDown are still down at its end.
+pk::InputFrame
+PressFrame(const std::initializer_list<pk::Key> keysPressed, const std::initializer_list<pk::Key> keysDown = {}) {
+   pk::InputFrame frame = Frame(keysDown);
+   for (const pk::Key key : keysPressed) {
+      frame.keysPressed[static_cast<size_t>(key)] = true;
+   }
+   return frame;
+}
+
+
 pk::InputFrame
 StickFrame(const float x, const float y) {
    pk::InputFrame frame;
@@ -333,4 +345,254 @@ TEST_CASE("The mouse wheel drives a one-dimensional delta", "[input]") {
    CHECK(map.GetAxis("Zoom") == 1.0f);
    Step(state, map, {});
    CHECK(map.GetAxis("Zoom") == 0.0f);
+}
+
+
+TEST_CASE("A key tapped within one frame presses its action for that frame", "[input]") {
+   pk::InputState state;
+   pk::InputMap map(GetActions());
+
+   Step(state, map, PressFrame({pk::Key::Space}));
+   REQUIRE_FALSE(state.IsKeyDown(pk::Key::Space));
+   CHECK(map.IsPressed("Jump"));
+   CHECK(map.IsDown("Jump"));
+   CHECK_FALSE(map.IsReleased("Jump"));
+   CHECK(map.GetAxis("Jump") == 1.0f);
+
+   Step(state, map, {});
+   CHECK(map.IsReleased("Jump"));
+   CHECK_FALSE(map.IsDown("Jump"));
+   CHECK_FALSE(map.IsPressed("Jump"));
+   CHECK(map.GetAxis("Jump") == 0.0f);
+
+   Step(state, map, {});
+   CHECK_FALSE(map.IsReleased("Jump"));
+   CHECK_FALSE(map.IsDown("Jump"));
+}
+
+
+TEST_CASE("A mouse button tapped within one frame presses its action for that frame", "[input]") {
+   pk::InputState state;
+   pk::InputMap map(GetActions());
+
+   pk::InputFrame frame;
+   frame.mouseButtonsPressed[static_cast<size_t>(pk::MouseButton::Right)] = true;
+   Step(state, map, frame);
+   CHECK(map.IsPressed("Jump"));
+   CHECK(map.IsDown("Jump"));
+
+   Step(state, map, {});
+   CHECK(map.IsReleased("Jump"));
+   CHECK_FALSE(map.IsDown("Jump"));
+}
+
+
+TEST_CASE("A key that goes down and stays down is pressed only once", "[input]") {
+   pk::InputState state;
+   pk::InputMap map(GetActions());
+
+   Step(state, map, PressFrame({pk::Key::Space}, {pk::Key::Space}));
+   CHECK(map.IsPressed("Jump"));
+   Step(state, map, Frame({pk::Key::Space}));
+   CHECK_FALSE(map.IsPressed("Jump"));
+   CHECK(map.IsDown("Jump"));
+   Step(state, map, {});
+   CHECK(map.IsReleased("Jump"));
+}
+
+
+TEST_CASE("Letting go of a held key and pressing it again within one frame presses its action again", "[input]") {
+   pk::InputState state;
+   pk::InputMap map(GetActions());
+   Step(state, map, PressFrame({pk::Key::Space, pk::Key::W}, {pk::Key::Space, pk::Key::W}));
+   Step(state, map, Frame({pk::Key::Space, pk::Key::W}));
+   REQUIRE_FALSE(map.IsPressed("Jump"));
+   REQUIRE_FALSE(map.IsPressed("Move"));
+
+   // Pressed again and held: as InputState has it, pressed but not released.
+   Step(state, map, PressFrame({pk::Key::Space, pk::Key::W}, {pk::Key::Space, pk::Key::W}));
+   CHECK(map.IsPressed("Jump"));
+   CHECK(map.IsDown("Jump"));
+   CHECK_FALSE(map.IsReleased("Jump"));
+   CHECK(map.IsPressed("Move"));
+   Step(state, map, Frame({pk::Key::Space, pk::Key::W}));
+   CHECK_FALSE(map.IsPressed("Jump"));
+   CHECK_FALSE(map.IsPressed("Move"));
+
+   // Pressed again and let go: released on the frame after, as any other tap.
+   Step(state, map, PressFrame({pk::Key::Space}));
+   CHECK(map.IsPressed("Jump"));
+   CHECK_FALSE(map.IsReleased("Jump"));
+   Step(state, map, {});
+   CHECK_FALSE(map.IsPressed("Jump"));
+   CHECK(map.IsReleased("Jump"));
+}
+
+
+TEST_CASE("Presses in consecutive frames are each a press", "[input]") {
+   pk::InputState state;
+   pk::InputMap map(GetActions());
+
+   Step(state, map, PressFrame({pk::Key::Space}));
+   CHECK(map.IsPressed("Jump"));
+   Step(state, map, PressFrame({pk::Key::Space}));
+   CHECK(map.IsPressed("Jump"));
+   // The third stays down.
+   Step(state, map, PressFrame({pk::Key::Space}, {pk::Key::Space}));
+   CHECK(map.IsPressed("Jump"));
+   Step(state, map, Frame({pk::Key::Space}));
+   CHECK_FALSE(map.IsPressed("Jump"));
+   CHECK(map.IsDown("Jump"));
+   Step(state, map, {});
+   CHECK(map.IsReleased("Jump"));
+}
+
+
+TEST_CASE("A tap of one binding does not press an action that another holds down", "[input]") {
+   pk::InputState state;
+   pk::InputMap map(GetActions());
+
+   SECTION("Held by a key") {
+      Step(state, map, PressFrame({pk::Key::Space}, {pk::Key::Space}));
+      pk::InputFrame frame = Frame({pk::Key::Space});
+      frame.mouseButtonsPressed[static_cast<size_t>(pk::MouseButton::Right)] = true;
+      Step(state, map, frame);
+      CHECK_FALSE(map.IsPressed("Jump"));
+      CHECK(map.IsDown("Jump"));
+
+      Step(state, map, Frame({pk::Key::Space}));
+      CHECK_FALSE(map.IsPressed("Jump"));
+      CHECK_FALSE(map.IsReleased("Jump"));
+      CHECK(map.IsDown("Jump"));
+   }
+
+   SECTION("Held by a gamepad button, while a held key is pressed again") {
+      pk::InputFrame frame = PressFrame({pk::Key::Space}, {pk::Key::Space});
+      frame.gamepads[0].buttons[static_cast<size_t>(pk::GamepadButton::South)] = true;
+      Step(state, map, frame);
+      REQUIRE(map.IsPressed("Jump"));
+      Step(state, map, frame);
+      CHECK_FALSE(map.IsPressed("Jump"));
+      CHECK(map.IsDown("Jump"));
+   }
+
+   SECTION("Taking over from a key let go in the same frame") {
+      Step(state, map, PressFrame({pk::Key::Space}, {pk::Key::Space}));
+      pk::InputFrame frame;
+      frame.mouseButtonsDown[static_cast<size_t>(pk::MouseButton::Right)] = true;
+      frame.mouseButtonsPressed[static_cast<size_t>(pk::MouseButton::Right)] = true;
+      Step(state, map, frame);
+      CHECK_FALSE(map.IsPressed("Jump"));
+      CHECK_FALSE(map.IsReleased("Jump"));
+      CHECK(map.IsDown("Jump"));
+   }
+}
+
+
+TEST_CASE("Two bindings tapped in the same frame are one press", "[input]") {
+   pk::InputState state;
+   pk::InputMap map(GetActions());
+
+   pk::InputFrame frame = PressFrame({pk::Key::Space});
+   frame.mouseButtonsPressed[static_cast<size_t>(pk::MouseButton::Right)] = true;
+   Step(state, map, frame);
+   CHECK(map.IsPressed("Jump"));
+   CHECK(map.GetAxis("Jump") == 1.0f);
+   Step(state, map, {});
+   CHECK(map.IsReleased("Jump"));
+}
+
+
+TEST_CASE("A key tapped within one frame pushes an axis for that frame", "[input]") {
+   pk::InputState state;
+   std::vector<pk::InputAction> actions = GetActions();
+   actions.push_back({.name = "Lean", .type = pk::InputActionType::Axis, .bindings = {{.source = pk::Key::E}, {.source = pk::Key::Q, .scale = -1.0f}}});
+   pk::InputMap map(std::move(actions));
+
+   Step(state, map, PressFrame({pk::Key::Q, pk::Key::W, pk::Key::D}));
+   CHECK(map.GetAxis("Lean") == -1.0f);
+   CHECK(map.IsPressed("Lean"));
+   // Limited as if the keys were held: diagonal, and no longer than 1.
+   const rtm::float2f move = map.GetAxis2D("Move");
+   CHECK_THAT(move.x, WithinAbs(std::sqrt(0.5), 1e-6));
+   CHECK_THAT(move.y, WithinAbs(std::sqrt(0.5), 1e-6));
+   CHECK(map.IsPressed("Move"));
+
+   Step(state, map, {});
+   CHECK(map.GetAxis("Lean") == 0.0f);
+   CHECK(map.IsReleased("Lean"));
+   CHECK(map.GetAxis2D("Move").x == 0.0f);
+   CHECK(map.GetAxis2D("Move").y == 0.0f);
+   CHECK(map.IsReleased("Move"));
+
+   // Opposite keys cancel out, as they do when held.
+   Step(state, map, PressFrame({pk::Key::E, pk::Key::Q}));
+   CHECK(map.GetAxis("Lean") == 0.0f);
+   CHECK_FALSE(map.IsPressed("Lean"));
+}
+
+
+TEST_CASE("Tapping the opposite key interrupts a held axis for one frame", "[input]") {
+   pk::InputState state;
+   pk::InputMap map(GetActions());
+   Step(state, map, PressFrame({pk::Key::W}, {pk::Key::W}));
+   REQUIRE(map.IsPressed("Move"));
+
+   Step(state, map, PressFrame({pk::Key::S}, {pk::Key::W}));
+   CHECK(map.GetAxis2D("Move").y == 0.0f);
+   CHECK(map.IsReleased("Move"));
+
+   // Every release is followed by a press before the action is down again.
+   Step(state, map, Frame({pk::Key::W}));
+   CHECK(map.GetAxis2D("Move").y == 1.0f);
+   CHECK(map.IsPressed("Move"));
+   Step(state, map, Frame({pk::Key::W}));
+   CHECK_FALSE(map.IsPressed("Move"));
+   CHECK(map.IsDown("Move"));
+}
+
+
+TEST_CASE("A key tapped within one frame drives a delta for that frame", "[input]") {
+   pk::InputState state;
+   pk::InputMap map({
+      {.name = "Turn", .type = pk::InputActionType::Delta, .bindings = {{.source = pk::Key::Right, .scale = 3.0f}}},
+      {.name = "Look", .type = pk::InputActionType::Delta2D, .bindings = {{.source = pk::Key::Up, .scale = 3.0f, .component = pk::InputAxisComponent::Y}}},
+   });
+
+   state.Update(PressFrame({pk::Key::Right, pk::Key::Up}));
+   map.Update(state, 0.1f);
+   CHECK_THAT(map.GetAxis("Turn"), WithinAbs(0.3, 1e-6));
+   CHECK_THAT(map.GetAxis2D("Look").y, WithinAbs(0.3, 1e-6));
+   CHECK(map.GetAxis2D("Look").x == 0.0f);
+
+   state.Update({});
+   map.Update(state, 0.1f);
+   CHECK(map.GetAxis("Turn") == 0.0f);
+   CHECK(map.GetAxis2D("Look").y == 0.0f);
+}
+
+
+TEST_CASE("A key tapped just before input resumes does not press its action", "[input]") {
+   pk::InputState state;
+   pk::InputMap map(GetActions());
+   Step(state, map, {});
+
+   // Tapped during the gap, or tapped and then held through its end.
+   state.Resume(PressFrame({pk::Key::Space, pk::Key::W}, {pk::Key::W}));
+   map.Resume(state, s_DeltaTime);
+   CHECK_FALSE(map.IsPressed("Jump"));
+   CHECK_FALSE(map.IsDown("Jump"));
+   CHECK_FALSE(map.IsPressed("Move"));
+   CHECK(map.IsDown("Move"));
+
+   Step(state, map, Frame({pk::Key::W}));
+   CHECK_FALSE(map.IsReleased("Jump"));
+   CHECK_FALSE(map.IsPressed("Move"));
+   CHECK(map.IsDown("Move"));
+
+   // The input is taken away, as when the window loses the focus: everything is let go of, once.
+   Step(state, map, {});
+   CHECK(map.IsReleased("Move"));
+   Step(state, map, {});
+   CHECK_FALSE(map.IsReleased("Move"));
 }
