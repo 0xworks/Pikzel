@@ -2,6 +2,7 @@
 #include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Id.h"
+#include "Pikzel/Core/JsonNumbers.h"
 #include "Pikzel/Core/Reflection.h"
 
 #include <rtm/quatf.h>
@@ -204,13 +205,7 @@ RequireObject(const Json& value, const std::string_view what) {
 
 Json
 WriteFloat(const float value, bool* isReplaced) {
-   if (std::isfinite(value)) {
-      return value;
-   }
-   if (isReplaced != nullptr) {
-      *isReplaced = true;
-   }
-   return std::isnan(value) ? 0.0f : std::copysign(std::numeric_limits<float>::max(), value);
+   return ToFinite(value, isReplaced);
 }
 
 
@@ -331,6 +326,17 @@ WriteField(const FieldDescription& field, const void* object, const std::filesys
             return Json::object();
          }
          Json json = Json::parse(text, nullptr, false);
+         if (json.is_discarded()) {
+            // Json holds floats, and refuses the whole text over one number too large for a float, as
+            // a script's double can be. Read with doubles, such numbers can be replaced.
+            nlohmann::ordered_json document = nlohmann::ordered_json::parse(text, nullptr, false);
+            if (!ReplaceNonFinite(document).empty()) {
+               json = Json(document);
+               if (isReplaced != nullptr) {
+                  *isReplaced = true;
+               }
+            }
+         }
          if (!json.is_object()) {
             throw std::runtime_error(std::format("'{}' holds text that is not a JSON object: {}", field.name, text));
          }

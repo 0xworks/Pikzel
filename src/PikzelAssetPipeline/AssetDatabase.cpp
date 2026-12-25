@@ -8,6 +8,7 @@
 #include "Pikzel/Audio/Mixer.h"
 #include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JsonNumbers.h"
 #include "Pikzel/Core/JobGroup.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
@@ -530,6 +531,7 @@ WriteMeta(const MetaFile& meta) {
          {"compression", s_TextureCompressionNames[static_cast<std::size_t>(meta.textureSettings.compression)]},
       };
    }
+   WarnReplacedNumbers(".meta file", ReplaceNonFinite(json));
    return json.dump(3) + "\n";
 }
 

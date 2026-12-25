@@ -527,3 +527,48 @@ TEST_CASE("A playing script's list fields can be read and set", "[Scripting][Fie
    fixture.Frame();
    CHECK(capture.GetMessages("ListReporter Cube OnUpdate") == std::vector<std::string>{"ListReporter Cube OnUpdate Counts=[1,2] Moods=[Sleepy] Targets=[] Names=null"});
 }
+
+
+TEST_CASE("Script field values of any size are saved with the scene and read back", "[Scripting][Fields]") {
+   constexpr double infinity = std::numeric_limits<double>::infinity();
+   constexpr double largest = std::numeric_limits<float>::max();
+   const auto makeDouble = [](const double value) {
+      return ScriptFieldValue{.type = ScriptFieldType::Double, .value = value};
+   };
+   std::string fields;
+   fields = SetScriptField(fields, "Large", makeDouble(1e300));
+   fields = SetScriptField(fields, "Ordinary", makeDouble(0.25));
+   fields = SetScriptField(fields, "Infinite", makeDouble(-infinity));
+   fields = SetScriptField(fields, "Undefined", makeDouble(std::nan("")));
+   fields = SetScriptField(fields, "Float", Float(infinity));
+   fields = SetScriptField(fields, "Vector", {.type = ScriptFieldType::Vector2, .value = std::array{std::numeric_limits<float>::infinity(), 1.0f, 0.0f, 0.0f}});
+   fields = SetScriptField(fields, "List", {.type = ScriptFieldType::Double, .isList = true, .items = {-1e300, 2.0, infinity}});
+   // Until it is saved, a value keeps its full precision.
+   CHECK(FindEntry(fields, "Large") == makeDouble(1e300));
+
+   Scene scene;
+   const Entity entity = scene.CreateEntity("Scripted");
+   scene.Add<Script>(entity, Script{.Fields = fields});
+   const Id id = scene.Get<const Id>(entity);
+   Scene loaded;
+   REQUIRE_NOTHROW(loaded = DeserializeScene(SerializeScene(scene, GetComponents(), {}), GetComponents(), {}));
+   const std::string& read = loaded.Get<Script>(loaded.FindEntity(id)).Fields;
+   // Scene files hold floats.
+   const auto getNumber = [&](const std::string_view name) {
+      const std::optional<ScriptFieldValue> value = FindEntry(read, name);
+      REQUIRE(value);
+      return std::get<double>(value->value);
+   };
+   CHECK(static_cast<float>(getNumber("Large")) == static_cast<float>(largest));
+   CHECK(getNumber("Ordinary") == 0.25);
+   CHECK(getNumber("Infinite") == -infinity);
+   CHECK(std::isnan(getNumber("Undefined")));
+   CHECK(getNumber("Float") == infinity);
+   CHECK(FindEntry(read, "Vector") == FindEntry(fields, "Vector"));
+   const std::optional<ScriptFieldValue> list = FindEntry(read, "List");
+   REQUIRE(list);
+   REQUIRE(list->items.size() == 3);
+   CHECK(static_cast<float>(std::get<double>(list->items[0])) == static_cast<float>(-largest));
+   CHECK(std::get<double>(list->items[1]) == 2.0);
+   CHECK(std::get<double>(list->items[2]) == infinity);
+}

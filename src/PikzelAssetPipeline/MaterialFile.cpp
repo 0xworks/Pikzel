@@ -1,5 +1,6 @@
 #include "PikzelAssetPipeline/MaterialFile.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JsonNumbers.h"
 
 #include <nlohmann/json.hpp>
 
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <exception>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <span>
@@ -182,12 +184,24 @@ private:
    const Json& m_Json;
 };
 
+
+// Whether a material file can hold value for the field key: whether it is in the field's range.
+bool
+IsReadable(const std::string& key, const Json& value) {
+   try {
+      ParseMaterialSource(Json{{"format", s_Format}, {"version", s_Version}, {key, value}}.dump());
+      return true;
+   } catch (const std::runtime_error&) {
+      return false;
+   }
+}
+
 }
 
 
 std::string
 WriteMaterialSource(const MaterialAsset& material) {
-   const Json json = {
+   Json json = {
       {"format", s_Format},
       {"version", s_Version},
       {"base_weight", ToJsonNumber(material.baseWeight)},
@@ -256,6 +270,13 @@ WriteMaterialSource(const MaterialAsset& material) {
       {"grid_wall_color", ToJsonNumbers(material.grid.wallColor)},
       {"grid_blend_sharpness", ToJsonNumber(material.grid.blendSharpness)},
    };
+   for (auto field = json.begin(); field != json.end();) {
+      const std::vector<std::string> replaced = ReplaceNonFinite(*field, field.key());
+      WarnReplacedNumbers("Material file", replaced);
+      // Most fields have a range, which the largest float, or 0, may be outside, and the file would
+      // then not load. Such a field is left out instead, and so reads back as its default.
+      field = replaced.empty() || IsReadable(field.key(), *field) ? std::next(field) : json.erase(field);
+   }
    return json.dump(3) + "\n";
 }
 

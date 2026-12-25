@@ -104,6 +104,8 @@ target_sources(
       Core/JobGroup.cpp
       Core/JobPool.h
       Core/JobPool.cpp
+      Core/JsonNumbers.h
+      Core/JsonNumbers.cpp
       Core/Log.h
       Core/Log.cpp
       Core/MappedFile.h

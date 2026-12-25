@@ -4,6 +4,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <array>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -222,4 +223,28 @@ TEST_CASE("Material files that are not, or hold bad values, are rejected", "[ass
 TEST_CASE("Version 1 material files are refused, saying why", "[asset][material]") {
    const std::string versionOne = R"({"format": "Pikzel Material", "version": 1, "baseColor": [0.8, 0.8, 0.8, 1.0], "metallic": 0.0, "roughness": 0.5})";
    CHECK_THROWS_WITH(pk::ParseMaterialSource(versionOne), ContainsSubstring("version 1") && ContainsSubstring("no longer reads") && ContainsSubstring("OpenPBR"));
+}
+
+
+TEST_CASE("A material holding numbers JSON cannot hold still saves a file that loads", "[asset][material]") {
+   constexpr float infinity = std::numeric_limits<float>::infinity();
+   constexpr float max = std::numeric_limits<float>::max();
+   // A number too large for a float, as a hand-written file may have, is read as an infinity.
+   pk::MaterialAsset material = pk::ParseMaterialSource(R"({"format": "Pikzel Material", "version": 2, "emission_luminance": 1e300})");
+   REQUIRE(material.emissionLuminance == infinity);
+   material.normalScale = -infinity;
+   material.emissionColor = {infinity, 0.5f, std::numeric_limits<float>::quiet_NaN()};
+   material.baseMetalness = std::numeric_limits<float>::quiet_NaN();
+   // The largest float is outside the range of a roughness, and 0 of an index of refraction and a
+   // cell size: they take their defaults.
+   material.specularRoughness = infinity;
+   material.specularIor = std::numeric_limits<float>::quiet_NaN();
+   material.grid.cellSize = -infinity;
+
+   pk::MaterialAsset expected;
+   expected.emissionLuminance = max;
+   expected.normalScale = -max;
+   expected.emissionColor = {max, 0.5f, 0.0f};
+   expected.baseMetalness = 0.0f;
+   CHECK(pk::ParseMaterialSource(pk::WriteMaterialSource(material)) == expected);
 }

@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <optional>
@@ -167,4 +168,29 @@ TEST_CASE("A quaternion that is no rotation is written as no rotation", "[Serial
    REQUIRE_NOTHROW(pk::ReadField(field, pk::WriteField(field, &numbers, {}, &isReplaced), &read, "rotation", {}));
    CheckRotation(read.Rotation, rtm::quat_identity());
    CHECK(isReplaced);
+}
+
+
+TEST_CASE("Numbers too large for a float in a JSON object are written as ones that read back", "[Serialization]") {
+   struct Holder {
+      std::string Object;
+   };
+   const pk::FieldDescription field = pk::MakeJsonObjectField<&Holder::Object>("object");
+   bool isReplaced = false;
+
+   const Holder large{.Object = R"({"z": 1e300, "a": {"list": [1, -1e39, "text", 0.5]}, "id": 18446744073709551615})"};
+   Holder read;
+   REQUIRE_NOTHROW(pk::ReadField(field, pk::WriteField(field, &large, {}, &isReplaced), &read, "object", {}));
+   CHECK(isReplaced);
+   // Everything else is as it was, the order of the keys included.
+   CHECK(pk::Json::parse(read.Object) == pk::Json{{"z", s_Max}, {"a", {{"list", {1, -s_Max, "text", 0.5f}}}}, {"id", std::numeric_limits<uint64_t>::max()}});
+   CHECK(read.Object.starts_with(R"({"z")"));
+
+   isReplaced = false;
+   const Holder ordinary{.Object = R"({"a":1.5})"};
+   CHECK(pk::WriteField(field, &ordinary, {}, &isReplaced).dump() == ordinary.Object);
+   CHECK_FALSE(isReplaced);
+
+   const Holder broken{.Object = R"({"a": 1e300)"};
+   CHECK_THROWS(pk::WriteField(field, &broken, {}));
 }

@@ -30,6 +30,7 @@
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <ranges>
 #include <regex>
@@ -1350,4 +1351,21 @@ TEST_CASE("Font files compile into font assets", "[asset][database][ui]") {
    const pk::FontAsset& font = handle.Wait();
    CHECK(font.font.GetGlyph(U'A').codepoint == U'A');
    CHECK(font.font.atlasMipCount > 1);
+}
+
+
+TEST_CASE("Import settings holding numbers JSON cannot hold are saved as ones that read back", "[asset][database]") {
+   const TestProject project("DatabaseNonFinite");
+   pk::AssetDatabase database(project.directory.GetPath());
+   database.Refresh();
+   pk::ModelImportSettings settings;
+   settings.scale = std::numeric_limits<float>::infinity();
+   settings.clips["Walk"].events = {{.name = "FootDown", .time = std::numeric_limits<float>::quiet_NaN()}, {.name = "FootUp", .time = 0.5f}};
+   database.SetImportSettings(database.GetSources()[0].id, settings);
+
+   pk::AssetDatabase reopened(project.directory.GetPath());
+   reopened.Refresh();
+   settings.scale = std::numeric_limits<float>::max();
+   settings.clips["Walk"].events[0].time = 0.0f;
+   CHECK(reopened.GetSources()[0].settings == settings);
 }
