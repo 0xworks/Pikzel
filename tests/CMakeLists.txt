@@ -54,6 +54,7 @@ target_sources(
       Audio/WavFile.h
       Core/AssertTests.cpp
       Core/FilesystemTests.cpp
+      Core/FieldSerializationTests.cpp
       Core/GuidTests.cpp
       Core/JobPoolTests.cpp
       Core/PackFileTests.cpp

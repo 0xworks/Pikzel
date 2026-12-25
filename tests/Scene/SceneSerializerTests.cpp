@@ -23,6 +23,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <stdexcept>
@@ -455,4 +456,27 @@ TEST_CASE("Path fields are saved relative to the scene file", "[Scene][Serializa
 
    const pk::Scene loaded = pk::DeserializeScene(text, registry, s_SceneDirectory);
    CHECK(loaded.Get<Document>(FindByName(loaded, "Notes")).File == s_ProjectDirectory / "Docs" / "Notes.txt");
+}
+
+
+// As gameplay code that divides by zero may leave them. Every field type is covered by
+// Core/FieldSerializationTests.cpp.
+TEST_CASE("A scene holding numbers JSON cannot hold still saves a file that loads", "[Scene][Serialization]") {
+   constexpr float infinity = std::numeric_limits<float>::infinity();
+   constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+   pk::Scene scene;
+   const pk::Entity entity = scene.CreateEntity("Lamp");
+   scene.Get<pk::Transform>(entity) = {.Translation = rtm::vector_set(1.0f, nan, 3.0f), .Rotation = rtm::quat_set(nan, nan, nan, nan)};
+   scene.Add<pk::Light>(entity, pk::Light{.Color = {1.0f, infinity, 0.5f}, .Intensity = infinity});
+   scene.Add<pk::Animator>(entity, pk::Animator{.Inputs = {{"speed", nan}}});
+
+   pk::Scene loaded;
+   REQUIRE_NOTHROW(loaded = pk::DeserializeScene(pk::SerializeScene(scene, GetComponents(), s_SceneDirectory), GetComponents(), s_SceneDirectory));
+   const pk::Entity lamp = FindByName(loaded, "Lamp");
+   const pk::Transform& transform = loaded.Get<pk::Transform>(lamp);
+   CHECK(rtm::vector_all_near_equal3(transform.Translation, rtm::vector_set(1.0f, 0.0f, 3.0f), 0.0f));
+   CHECK(rtm::quat_near_equal(transform.Rotation, rtm::quat_identity(), 0.0f));
+   CHECK(loaded.Get<pk::Light>(lamp).Intensity == std::numeric_limits<float>::max());
+   CHECK(loaded.Get<pk::Light>(lamp).Color == std::array{1.0f, std::numeric_limits<float>::max(), 0.5f});
+   CHECK(loaded.Get<pk::Animator>(lamp).Inputs.at("speed") == 0.0f);
 }

@@ -1,6 +1,7 @@
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Graph/GraphMigration.h"
 #include "Pikzel/Graph/NodeRegistry.h"
@@ -139,10 +140,17 @@ MigrateDocument(Json& document, const int64_t version) {
 
 // --- Writing ---
 
+void
+WarnReplacedNumber(const std::string_view owner, const std::string_view field) {
+   PKZL_CORE_LOG_WARN("Graph file: '{}' of {} holds a value that cannot be saved, such as an infinite number, and is saved as the nearest that can", field, owner);
+}
+
+
 // The saved fields of object, by name, as described. An optional value that is absent is left
-// out of the file, and reads back as absent, as in scene files.
+// out of the file, and reads back as absent, as in scene files. owner says whose fields they are,
+// for warnings.
 Json
-WriteFields(const std::span<const FieldDescription> fields, const void* object, const std::filesystem::path& baseDirectory) {
+WriteFields(const std::span<const FieldDescription> fields, const void* object, const std::string_view owner, const std::filesystem::path& baseDirectory) {
    Json json = Json::object();
    for (const FieldDescription& field : fields) {
       if (!field.settings.isSaved) {
@@ -151,7 +159,11 @@ WriteFields(const std::span<const FieldDescription> fields, const void* object, 
       if (IsFieldValueAbsent(field, object)) {
          continue;
       }
-      json[field.name] = WriteField(field, object, baseDirectory);
+      bool isReplaced = false;
+      json[field.name] = WriteField(field, object, baseDirectory, &isReplaced);
+      if (isReplaced) {
+         WarnReplacedNumber(owner, field.name);
+      }
    }
    return json;
 }
@@ -166,13 +178,17 @@ WritePinRef(const PinRef& pin) {
 Json
 WriteGraphInput(const GraphInput& input, const NodeRegistry& registry, const std::filesystem::path& baseDirectory) {
    Json json = {{"name", input.name}, {"type", input.type}};
+   bool isReplaced = false;
    if (const std::optional<FieldDescription> field = MakeGraphInputField(registry, input)) {
-      json["default"] = WriteField(*field, &input.defaultValue, baseDirectory);
+      json["default"] = WriteField(*field, &input.defaultValue, baseDirectory, &isReplaced);
    }
    // Hints are written only when set, as most graph inputs have none.
    if (input.min != 0.0f || input.max != 0.0f) {
-      json["min"] = input.min;
-      json["max"] = input.max;
+      json["min"] = WriteFloat(input.min, &isReplaced);
+      json["max"] = WriteFloat(input.max, &isReplaced);
+   }
+   if (isReplaced) {
+      WarnReplacedNumber("the graph's inputs", input.name);
    }
    if (!input.unit.empty()) {
       json["unit"] = input.unit;
@@ -200,7 +216,7 @@ WriteNode(const Node& node, const NodeRegistry& registry, const std::filesystem:
    }
    json["version"] = description->version;
    if (const void* properties = description->GetProperties(node.properties)) {
-      if (Json fields = WriteFields(description->fields, properties, baseDirectory); !fields.empty()) {
+      if (Json fields = WriteFields(description->fields, properties, std::format("node {} ({})", node.id, node.type), baseDirectory); !fields.empty()) {
          json["properties"] = std::move(fields);
       }
    }
@@ -224,7 +240,7 @@ WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::filesyst
 
    if (isRoot && kind != nullptr) {
       if (const void* properties = kind->GetGraphProperties(graph.GetProperties())) {
-         json["properties"] = WriteFields(kind->graphFields, properties, baseDirectory);
+         json["properties"] = WriteFields(kind->graphFields, properties, "the graph", baseDirectory);
       }
    }
 
@@ -247,7 +263,7 @@ WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::filesyst
       Json linkJson = {{"from", WritePinRef(link.from)}, {"to", WritePinRef(link.to)}};
       if (kind != nullptr) {
          if (const void* properties = kind->GetLinkProperties(link.properties)) {
-            linkJson["properties"] = WriteFields(kind->linkFields, properties, baseDirectory);
+            linkJson["properties"] = WriteFields(kind->linkFields, properties, std::format("the link from node {} to node {}", link.from.node, link.to.node), baseDirectory);
          }
       }
       links.push_back(std::move(linkJson));
@@ -258,7 +274,8 @@ WriteGraph(const Graph& graph, const NodeRegistry& registry, const std::filesyst
    Json layout = Json::object();
    for (const Node& node : graph.GetNodes()) {
       if (const auto position = graph.GetLayout().positions.find(node.id); position != graph.GetLayout().positions.end()) {
-         layout[std::format("{}", node.id)] = position->second;
+         const auto& [x, y] = position->second;
+         layout[std::format("{}", node.id)] = Json::array({WriteFloat(x), WriteFloat(y)});
       }
    }
    if (!layout.empty()) {

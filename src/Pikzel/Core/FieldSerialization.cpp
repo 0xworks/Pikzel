@@ -70,13 +70,28 @@ FromSavedPath(const std::string_view text, const std::filesystem::path& baseDire
 // RTM's getters return proxy objects that convert to float (so that the same call can also
 // give a SIMD scalar), hence the casts.
 Json
-WriteVector3(const rtm::vector4f& vector) {
-   return Json::array({static_cast<float>(rtm::vector_get_x(vector)), static_cast<float>(rtm::vector_get_y(vector)), static_cast<float>(rtm::vector_get_z(vector))});
+WriteVector3(const rtm::vector4f& vector, bool* isReplaced) {
+   return Json::array({WriteFloat(static_cast<float>(rtm::vector_get_x(vector)), isReplaced), WriteFloat(static_cast<float>(rtm::vector_get_y(vector)), isReplaced), WriteFloat(static_cast<float>(rtm::vector_get_z(vector)), isReplaced)});
+}
+
+
+// Whether the quaternion has a direction to normalise to: not for one that is zero, or whose length
+// is not finite.
+bool
+IsRotation(const rtm::quatf& quaternion) {
+   const float lengthSquared = rtm::quat_length_squared(quaternion);
+   return std::isfinite(lengthSquared) && lengthSquared >= 1e-12f;
 }
 
 
 Json
-WriteQuaternion(const rtm::quatf& quaternion) {
+WriteQuaternion(const rtm::quatf& quaternion, bool* isReplaced) {
+   if (!IsRotation(quaternion)) {
+      if (isReplaced != nullptr) {
+         *isReplaced = true;
+      }
+      return WriteQuaternion(rtm::quat_identity(), nullptr);
+   }
    return Json::array({static_cast<float>(rtm::quat_get_x(quaternion)), static_cast<float>(rtm::quat_get_y(quaternion)), static_cast<float>(rtm::quat_get_z(quaternion)), static_cast<float>(rtm::quat_get_w(quaternion))});
 }
 
@@ -188,29 +203,43 @@ RequireObject(const Json& value, const std::string_view what) {
 
 
 Json
-WriteField(const FieldDescription& field, const void* object, const std::filesystem::path& baseDirectory) {
+WriteFloat(const float value, bool* isReplaced) {
+   if (std::isfinite(value)) {
+      return value;
+   }
+   if (isReplaced != nullptr) {
+      *isReplaced = true;
+   }
+   return std::isnan(value) ? 0.0f : std::copysign(std::numeric_limits<float>::max(), value);
+}
+
+
+Json
+WriteField(const FieldDescription& field, const void* object, const std::filesystem::path& baseDirectory, bool* isReplaced) {
    switch (field.type) {
       case FieldType::Bool:
          return field.Get<bool>(object);
       case FieldType::Float:
-         return field.Get<float>(object);
+         return WriteFloat(field.Get<float>(object), isReplaced);
       case FieldType::Uint32:
          return field.Get<uint32_t>(object);
       case FieldType::String:
          return field.Get<std::string>(object);
       case FieldType::Path:
          return ToSavedPath(field.Get<std::filesystem::path>(object), baseDirectory);
-      case FieldType::Float3:
-         return field.Get<std::array<float, 3>>(object);
+      case FieldType::Float3: {
+         const auto& [x, y, z] = field.Get<std::array<float, 3>>(object);
+         return Json::array({WriteFloat(x, isReplaced), WriteFloat(y, isReplaced), WriteFloat(z, isReplaced)});
+      }
       case FieldType::OptionalFloat: {
          const std::optional<float>& value = field.Get<std::optional<float>>(object);
          PKZL_CORE_ASSERT(value, "WriteField with an absent OptionalFloat: leave it out of the file instead");
-         return *value;
+         return WriteFloat(*value, isReplaced);
       }
       case FieldType::Vector3:
-         return WriteVector3(field.Get<rtm::vector4f>(object));
+         return WriteVector3(field.Get<rtm::vector4f>(object), isReplaced);
       case FieldType::Quaternion:
-         return WriteQuaternion(field.Get<rtm::quatf>(object));
+         return WriteQuaternion(field.Get<rtm::quatf>(object), isReplaced);
       case FieldType::Enum: {
          // By name rather than by number, so that an enum's values can be reordered, or new
          // ones added anywhere, without changing what existing files mean.
@@ -241,7 +270,7 @@ WriteField(const FieldDescription& field, const void* object, const std::filesys
          // values are always written in the same order, and files diff cleanly.
          Json json = Json::object();
          for (const auto& [name, number] : field.Get<std::map<std::string, float>>(object)) {
-            json[name] = number;
+            json[name] = WriteFloat(number, isReplaced);
          }
          return json;
       }
@@ -265,14 +294,14 @@ WriteField(const FieldDescription& field, const void* object, const std::filesys
          // As a JSON object, name to vector, each written as a Vector3 field's is.
          Json json = Json::object();
          for (const auto& [name, vector] : field.Get<std::map<std::string, rtm::vector4f>>(object)) {
-            json[name] = WriteVector3(vector);
+            json[name] = WriteVector3(vector, isReplaced);
          }
          return json;
       }
       case FieldType::QuaternionMap: {
          Json json = Json::object();
          for (const auto& [name, rotation] : field.Get<std::map<std::string, rtm::quatf>>(object)) {
-            json[name] = WriteQuaternion(rotation);
+            json[name] = WriteQuaternion(rotation, isReplaced);
          }
          return json;
       }
@@ -287,7 +316,7 @@ WriteField(const FieldDescription& field, const void* object, const std::filesys
                if (!elementField.settings.isSaved || IsFieldValueAbsent(elementField, element)) {
                   continue;
                }
-               elementJson[elementField.name] = WriteField(elementField, element, baseDirectory);
+               elementJson[elementField.name] = WriteField(elementField, element, baseDirectory, isReplaced);
             }
             json.push_back(std::move(elementJson));
          }

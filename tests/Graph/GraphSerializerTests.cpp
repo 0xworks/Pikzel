@@ -14,6 +14,7 @@
 #include <any>
 #include <array>
 #include <format>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -372,4 +373,34 @@ TEST_CASE("Graph properties are skipped with a warning for kinds that have none"
    const pk::Graph loaded = pk::DeserializeGraph(text, registry, diagnostics);
    CHECK(HasDiagnostic(diagnostics, "graphs have none"));
    CHECK_FALSE(loaded.GetProperties().has_value());
+}
+
+
+// Every field type is covered by Core/FieldSerializationTests.cpp.
+TEST_CASE("A graph holding numbers JSON cannot hold still saves a file that loads", "[Graph]") {
+   constexpr float infinity = std::numeric_limits<float>::infinity();
+   constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+   constexpr float max = std::numeric_limits<float>::max();
+   NestedGraphFixture fixture;
+   pk::GraphInput& speed = *fixture.graph.FindInput("speed");
+   speed.defaultValue = infinity;
+   speed.min = -infinity;
+   speed.max = infinity;
+   pk::Graph& states = *fixture.graph.FindNode(fixture.machine)->FindChild("states");
+   std::any_cast<GraphTest::StateNode&>(states.FindNode(fixture.walk)->properties).Speed = infinity;
+   std::any_cast<GraphTest::Transition&>(states.FindLink({fixture.walk, "out"}, {fixture.idle, "in"})->properties).Duration = nan;
+   fixture.graph.GetLayout().positions[fixture.loop] = {infinity, nan};
+
+   std::vector<pk::Diagnostic> diagnostics;
+   pk::Graph loaded{""};
+   REQUIRE_NOTHROW(loaded = pk::DeserializeGraph(pk::SerializeGraph(fixture.graph, fixture.registry), fixture.registry, diagnostics));
+   CHECK(diagnostics.empty());
+   const pk::GraphInput& loadedSpeed = *loaded.FindInput("speed");
+   CHECK(std::any_cast<float>(loadedSpeed.defaultValue) == max);
+   CHECK(loadedSpeed.min == -max);
+   CHECK(loadedSpeed.max == max);
+   const pk::Graph& loadedStates = *loaded.FindNode(fixture.machine)->FindChild("states");
+   CHECK(std::any_cast<const GraphTest::StateNode&>(loadedStates.FindNode(fixture.walk)->properties).Speed == max);
+   CHECK(std::any_cast<const GraphTest::Transition&>(loadedStates.FindLink({fixture.walk, "out"}, {fixture.idle, "in"})->properties).Duration == 0.0f);
+   CHECK(loaded.GetLayout().positions.at(fixture.loop) == std::array{max, 0.0f});
 }

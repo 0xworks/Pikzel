@@ -10,7 +10,9 @@
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
+#include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <numbers>
 #include <optional>
 
@@ -65,6 +67,17 @@ GetSliderFlags(const Widgets::FloatSettings& settings) {
       flags |= ImGuiSliderFlags_Logarithmic;
    }
    return flags;
+}
+
+
+// The result of the number field just drawn, given a value that is not finite, as typing 1e999
+// does. No setting means such a value, and files cannot hold one, so the caller keeps the value it
+// had: nothing has changed, and there is no finished edit for an undo history to record.
+EditResult
+GetRejectedResult() {
+   EditResult result = Widgets::GetItemResult(false);
+   result.isFinished = false;
+   return result;
 }
 
 
@@ -221,7 +234,14 @@ Float(const char* label, float& value, const FloatSettings& settings) {
 
 EditResult
 FloatValue(const char* id, float& value, const FloatSettings& settings) {
-   const bool isChanged = ImGui::DragFloat(id, &value, GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
+   float edited = value;
+   const bool isChanged = ImGui::DragFloat(id, &edited, GetDragSpeed(settings), settings.min, settings.max, settings.format, GetSliderFlags(settings));
+   if (isChanged) {
+      if (!std::isfinite(edited)) {
+         return GetRejectedResult();
+      }
+      value = edited;
+   }
    return GetItemResult(isChanged);
 }
 
@@ -267,6 +287,9 @@ Angle(const char* label, float& radians, const float minDegrees, const float max
    const ImGuiSliderFlags flags = minDegrees < maxDegrees ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
    const bool isChanged = ImGui::DragFloat("##Value", &degrees, 0.5f, minDegrees, maxDegrees, "%.1f\xC2\xB0", flags);
    if (isChanged) {
+      if (!std::isfinite(degrees)) {
+         return GetRejectedResult();
+      }
       radians = degrees / s_DegreesPerRadian;
    }
    return GetItemResult(isChanged);
@@ -359,6 +382,11 @@ LinearColor(const char* label, std::array<float, 3>& value, const bool isHdr) {
    std::array<float, 3> srgb = {LinearToSrgb(value[0]), LinearToSrgb(value[1]), LinearToSrgb(value[2])};
    const bool isChanged = ImGui::ColorEdit3("##Value", srgb.data(), ImGuiColorEditFlags_Float | (isHdr ? ImGuiColorEditFlags_HDR : 0));
    if (isChanged) {
+      if (!std::ranges::all_of(srgb, [](const float component) {
+             return std::isfinite(component);
+          })) {
+         return GetRejectedResult();
+      }
       value = {SrgbToLinear(srgb[0]), SrgbToLinear(srgb[1]), SrgbToLinear(srgb[2])};
    }
    return GetItemResult(isChanged);

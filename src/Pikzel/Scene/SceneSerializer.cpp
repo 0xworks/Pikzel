@@ -80,7 +80,7 @@ WarnUnknownField(const std::string_view owner, const std::string_view key) {
 // FieldSerialization.h), so this file knows nothing about any particular component.
 
 Json
-WriteComponent(const ComponentDescription& description, const void* component, const std::filesystem::path& baseDirectory) {
+WriteComponent(const ComponentDescription& description, const void* component, const Id entity, const std::filesystem::path& baseDirectory) {
    Json json = Json::object();
    for (const FieldDescription& field : description.fields) {
       if (!field.settings.isSaved) {
@@ -91,7 +91,11 @@ WriteComponent(const ComponentDescription& description, const void* component, c
       if (IsFieldValueAbsent(field, component)) {
          continue;
       }
-      json[field.name] = WriteField(field, component, baseDirectory);
+      bool isReplaced = false;
+      json[field.name] = WriteField(field, component, baseDirectory, &isReplaced);
+      if (isReplaced) {
+         PKZL_CORE_LOG_WARN("Scene file: '{}.{}' of entity {} holds a value that cannot be saved, such as an infinite number, and is saved as the nearest that can", description.name, field.name, entity);
+      }
    }
    return json;
 }
@@ -133,7 +137,7 @@ WriteEntity(const Scene& scene, const ComponentRegistry& registry, const Entity 
    Json components = Json::object();
    for (const ComponentDescription& description : registry.GetComponents()) {
       if (const void* component = description.tryGetConst(scene, entity)) {
-         components[description.name] = WriteComponent(description, component, baseDirectory);
+         components[description.name] = WriteComponent(description, component, scene.Get<Id>(entity), baseDirectory);
       }
    }
    json["components"] = std::move(components);

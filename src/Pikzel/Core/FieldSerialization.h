@@ -48,7 +48,17 @@ void RequireObject(const Json& value, std::string_view what);
 // Paths are written relative to baseDirectory, the directory of the file being written, so that
 // a project can be moved; an empty baseDirectory writes them as they are. An OptionalFloat must
 // hold a value: callers leave absent ones out of the file (see IsFieldValueAbsent).
-Json WriteField(const FieldDescription& field, const void* object, const std::filesystem::path& baseDirectory);
+//
+// JSON has no way of writing infinities or NaN, and nlohmann would write null, which does not read
+// back as a number. Files hold instead the nearest number that does: the largest float for an
+// infinity, 0 for NaN, and no rotation for a quaternion that is not one. That loses the least:
+// failing would lose everything else being saved over one bad number, and leaving the field out
+// would lose a vector's or a list's good numbers with the bad one. If isReplaced is given, it is
+// set if any number was replaced (and otherwise left as it is), so that the caller can report it.
+Json WriteField(const FieldDescription& field, const void* object, const std::filesystem::path& baseDirectory, bool* isReplaced = nullptr);
+
+// A number as WriteField writes a Float, for numbers in files that are not fields.
+Json WriteFloat(float value, bool* isReplaced = nullptr);
 
 // Reads value into the field of object. Throws a std::runtime_error, naming the field by what,
 // if the value is not of the field's type.
