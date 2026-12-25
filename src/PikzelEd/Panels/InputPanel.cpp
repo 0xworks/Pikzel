@@ -82,7 +82,7 @@ InputPanel::InputPanel(const World& world)
 void
 InputPanel::OnImGui(EditorContext& context) {
    if (context.isInputCaptured) {
-      ImGui::TextColored(Theme::Accent, "The game has the mouse and keyboard. Press Esc to take them back.");
+      ImGui::TextColored(Theme::Accent, "The game has the mouse and keyboard. Press Alt+M to take them back.");
    } else if (context.isPlaying) {
       ImGui::TextColored(Theme::TextMuted, "The editor has the input. Click in the viewport to give it to the game.");
    } else {
