@@ -322,6 +322,63 @@ TEST_CASE("Nodes saved by an older version of their type are migrated", "[Graph]
 }
 
 
+TEST_CASE("Pin renames follow each migration in turn", "[Graph]") {
+   // A node saved at version 1, with a link from each of two values to its two inputs.
+   const auto registerNode = [](pk::NodeRegistry& registry, const uint32_t version, const std::string_view first, const std::string_view second) {
+      registry.RegisterNode<GainNode>("test.gain", {.graphKinds = {GraphTest::OuterKind}, .version = version}).Input(first, "Float").Input(second, "Float").Output("result", "Float");
+   };
+   pk::NodeRegistry oldRegistry = CreateRegistry();
+   registerNode(oldRegistry, 1, "a", "b");
+   pk::Graph graph{std::string(GraphTest::OuterKind)};
+   const pk::NodeId first = pk::CreateNode(graph, oldRegistry, "test.value");
+   const pk::NodeId second = pk::CreateNode(graph, oldRegistry, "test.value");
+   const pk::NodeId gain = pk::CreateNode(graph, oldRegistry, "test.gain");
+   REQUIRE(pk::CreateLink(graph, oldRegistry, {first, "result"}, {gain, "a"}));
+   REQUIRE(pk::CreateLink(graph, oldRegistry, {second, "result"}, {gain, "b"}));
+   const std::string text = pk::SerializeGraph(graph, oldRegistry);
+
+   // Loads the graph with a gain node whose inputs are now called these.
+   pk::GraphMigrations migrations;
+   const auto checkInputs = [&](const uint32_t version, const std::string_view newFirst, const std::string_view newSecond) {
+      pk::NodeRegistry registry = CreateRegistry();
+      registerNode(registry, version, newFirst, newSecond);
+      std::vector<pk::Diagnostic> diagnostics;
+      const pk::Graph loaded = pk::DeserializeGraph(text, registry, diagnostics, {}, &migrations);
+      CHECK(diagnostics.empty());
+      CHECK(loaded.FindLink({first, "result"}, {gain, std::string(newFirst)}) != nullptr);
+      CHECK(loaded.FindLink({second, "result"}, {gain, std::string(newSecond)}) != nullptr);
+   };
+
+   SECTION("A pin renamed by two migrations has the later name") {
+      migrations.Add("test.gain", 1, [](pk::NodeMigrationContext& context) {
+         context.RenamePin("a", "x");
+      });
+      migrations.Add("test.gain", 2, [](pk::NodeMigrationContext& context) {
+         context.RenamePin("x", "y");
+      });
+      checkInputs(3, "y", "b");
+   }
+
+   SECTION("One migration can swap two names") {
+      migrations.Add("test.gain", 1, [](pk::NodeMigrationContext& context) {
+         context.RenamePin("a", "b");
+         context.RenamePin("b", "a");
+      });
+      checkInputs(2, "b", "a");
+   }
+
+   SECTION("A name a later migration gives back is the first again") {
+      migrations.Add("test.gain", 1, [](pk::NodeMigrationContext& context) {
+         context.RenamePin("a", "x");
+      });
+      migrations.Add("test.gain", 2, [](pk::NodeMigrationContext& context) {
+         context.RenamePin("x", "a");
+      });
+      checkInputs(3, "a", "b");
+   }
+}
+
+
 TEST_CASE("Malformed graph files are rejected or loaded with warnings", "[Graph]") {
    const pk::NodeRegistry registry = CreateRegistry();
    std::vector<pk::Diagnostic> diagnostics;

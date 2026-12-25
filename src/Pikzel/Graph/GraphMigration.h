@@ -37,7 +37,7 @@ struct NodeMigrationContext {
    // The node's saved properties object, keyed by field name, to rewrite in place.
    Json& properties;
    // Pins the migration renamed, from old name to new. The loader updates the links to and from
-   // the node to match.
+   // the node to match. Every old name is one from before the migration, so two pins can swap names.
    std::vector<std::pair<std::string, std::string>> renamedPins;
 
    // Renames a saved property, if the node has it.

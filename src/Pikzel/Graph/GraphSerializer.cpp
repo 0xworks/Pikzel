@@ -41,7 +41,7 @@ constexpr std::string_view s_FormatName = "Pikzel Graph";
 //     to hold) became "conditionGroups", a list of groups of conditions, any of which may hold.
 constexpr int64_t s_FormatVersion = 3;
 
-using PinRenames = std::vector<std::pair<std::string, std::string>>;
+using PinRenames = std::vector<std::vector<std::pair<std::string, std::string>>>;
 
 
 // --- Migrating ---
@@ -502,7 +502,7 @@ private:
          }
          NodeMigrationContext context{.properties = properties};
          migration(context);
-         renames.insert(renames.end(), context.renamedPins.begin(), context.renamedPins.end());
+         renames.push_back(std::move(context.renamedPins));
       }
    }
 
@@ -583,15 +583,18 @@ private:
       }
    }
 
+   // Each migration renames the pin the one before it left, so a pin renamed A to B, then B to C, is
+   // now C. Within one migration, every rename is from the old version's names, so a pin is renamed
+   // at most once: that is what lets a migration swap two names.
    static void ApplyRenames(PinRef& pin, const std::unordered_map<NodeId, PinRenames>& renames) {
       const auto nodeRenames = renames.find(pin.node);
       if (nodeRenames == renames.end()) {
          return;
       }
-      for (const auto& [from, to] : nodeRenames->second) {
-         if (pin.pin == from) {
-            pin.pin = to;
-            return;
+      for (const auto& migrationRenames : nodeRenames->second) {
+         const auto rename = std::ranges::find(migrationRenames, pin.pin, &std::pair<std::string, std::string>::first);
+         if (rename != migrationRenames.end()) {
+            pin.pin = rename->second;
          }
       }
    }
