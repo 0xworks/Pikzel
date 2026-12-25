@@ -3,10 +3,8 @@
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Renderer/Texture.h"
-#include "Pikzel/Scene/Scene.h"
-#include "PikzelEd/EditorCamera.h"
 #include "PikzelEd/Panels/Panel.h"
-#include "PikzelEd/ViewportGrid.h"
+#include "PikzelEd/ScenePreview.h"
 #include "PikzelImGui/ImGuiRenderer.h"
 
 #include <imgui.h>
@@ -25,8 +23,6 @@ class AssetDatabase;
 class AssetManager;
 class CommandList;
 class GraphicsDevice;
-class SceneRenderer;
-struct SceneView;
 
 // Shows one of the assets a model or panorama compiles to, which have nothing to edit (they are
 // changed by changing their source, and its import settings in the asset browser) but are worth
@@ -42,12 +38,9 @@ struct SceneView;
 // A texture is shown flat, as it is, drawn by ImGui straight from a GPU copy of its compiled
 // file, which can be zoomed (the wheel, about the cursor) and panned (dragging).
 //
-// Everything else is shown in a scene of its own, as the material editor's preview is (see
-// MaterialEditorPanel): the asset placed in a Scene with a sun and a sky (see
-// AssetPreviewScene.h), drawn by a SceneRenderer of the panel's own into an image the panel
-// shows, with the viewport's camera controls and its grid. A mesh is shown as its model places it, a skeleton
-// as lines over its model in its rest pose, and an environment as the sky around a plain sphere
-// it lights. The renderer is made the first time something is opened that needs it.
+// Everything else is shown in a scene of its own (see ScenePreview): the asset, with a sun and a
+// sky (see AssetPreviewScene.h). A mesh is shown as its model places it, a skeleton as lines over
+// its model in its rest pose, and an environment as the sky around a plain sphere it lights.
 //
 // The asset is read again when it is recompiled (InvalidateAssets), so the viewer follows a
 // model being re-exported or reimported with other settings.
@@ -63,10 +56,10 @@ public:
    // Shows the asset, and opens the panel.
    void Open(AssetId id, AssetType type);
 
-   // Records rendering the scene into the panel's image, if the panel showed it this frame.
+   // Records rendering the scene, if the panel showed it this frame.
    void Render(CommandList& commandList, uint32_t inFlightIndex) override;
 
-   // Reads the asset again if it was recompiled, and forgets the renderer's copies of what was.
+   // Reads the asset again if it was recompiled, and forgets the preview's copies of what was.
    // Call AssetManager::Invalidate first.
    void InvalidateAssets(std::span<const AssetId> ids) override;
 
@@ -92,16 +85,12 @@ private:
    void DrawDetails();
    void DrawScene(const ImVec2& size);
    void DrawTexture(const ImVec2& size);
-   void ResizeScene(uint32_t width, uint32_t height);
-   SceneView GetSceneView() const;
    bool IsTexture() const;
    bool IsGridAvailable() const;
 
    GraphicsDevice& m_Device;
    const ImGuiRenderer& m_ImGuiRenderer;
-   AssetManager& m_Assets;
    const AssetDatabase& m_Database;
-   uint32_t m_FramesInFlight = 0;
 
    AssetId m_Id;
    AssetType m_Type = AssetType::Model;
@@ -113,20 +102,8 @@ private:
    bool m_IsReloadRequested = false;
 
    // The scene, for everything but a texture.
-   Scene m_Scene;
-   std::unique_ptr<SceneRenderer> m_Renderer;
-   Texture m_ColorTexture;
-   Texture m_DepthTexture;
-   ImGuiImage m_SceneImage;
-   bool m_AreSceneTexturesNew = true;
-   bool m_IsSceneImagePlaced = false;
-   bool m_IsFramingRequested = true;
-   EditorCamera m_Camera;
-   float m_NearDistance = 0.01f;
-   float m_Ev100 = 15.0f;
+   ScenePreview m_Preview;
    bool m_IsSkeletonShown = false;
-   ViewportGrid m_Grid;
-   bool m_IsGridVisible = true;
 
    // The texture, and the image ImGui draws it with, made the first time a texture is shown.
    // Zoom is screen pixels per texel; pan is the texel at the view's centre.

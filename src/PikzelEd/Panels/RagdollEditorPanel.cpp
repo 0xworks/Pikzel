@@ -219,7 +219,7 @@ RagdollEditorPanel::Load() {
 
 void
 RagdollEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
-   m_Preview.Render(commandList, inFlightIndex, m_PreviewLines);
+   m_Preview.Render(commandList, inFlightIndex, {.lines = m_PreviewLines});
 }
 
 

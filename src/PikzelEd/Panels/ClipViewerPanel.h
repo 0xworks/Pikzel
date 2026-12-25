@@ -3,17 +3,13 @@
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/ClipContacts.h"
 #include "Pikzel/Asset/AssetId.h"
-#include "Pikzel/Renderer/Texture.h"
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/Entity.h"
-#include "Pikzel/Scene/Scene.h"
-#include "PikzelEd/EditorCamera.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/SnapshotHistory.h"
 #include "PikzelEd/Panels/AssetEditorPanel.h"
-#include "PikzelEd/ViewportGrid.h"
-#include "PikzelImGui/ImGuiRenderer.h"
+#include "PikzelEd/ScenePreview.h"
 
 #include <imgui.h>
 #include <rtm/types.h>
@@ -21,7 +17,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -33,11 +28,10 @@ class AssetDatabase;
 class AssetManager;
 class CommandList;
 class GraphicsDevice;
+class ImGuiRenderer;
 class JobPool;
-class SceneRenderer;
 class Toasts;
 struct Animator;
-struct SceneView;
 
 // Plays one clip on its character, away from the scene being edited, with the controls for
 // looking at it closely: playing forwards and backwards, scrubbing, stepping a frame at a time,
@@ -46,19 +40,11 @@ struct SceneView;
 //
 // The preview is a scene of its own
 // ---------------------------------
-// The viewer builds a private Scene holding the model the clip was imported with (the only
-// model it can play on: a clip is made for its model's skeleton), a sun and a sky, and plays
-// the clip with an AnimationSystem of its own. Nothing here touches the scene being edited, so
-// the clip can be paused, scrubbed and stepped without disturbing the characters there, and
-// without anything to undo.
-//
-// It renders that scene with a SceneRenderer of its own, too. A SceneRenderer keeps per-frame
-// state (its frame constants, the frame's skinned vertices, its shadow maps), so it can render
-// only one view of one scene per frame. A second renderer is the simplest way to show a second
-// scene. It costs a second copy of the previewed model's GPU resources and of the shadow maps,
-// which an editor can afford. Teaching the renderer to draw several views a frame would avoid
-// that, and will be worth doing once something more than a preview needs it. The renderer is
-// made the first time a clip is opened, so a viewer never used costs nothing.
+// The clip plays in a private Scene (see ScenePreview) holding the model it was imported with (the
+// only model it can play on: a clip is made for its model's skeleton), a sun and a sky, posed by
+// an AnimationSystem of the viewer's own. Nothing here touches the scene being edited, so the
+// clip can be paused, scrubbed and stepped without disturbing the characters there, and without
+// anything to undo.
 //
 // Events and warp windows
 // -----------------------
@@ -128,7 +114,7 @@ public:
    // Advances the preview by deltaTime seconds. Call once a frame, before Render.
    void Update(float deltaTime);
 
-   // Records rendering the preview into the panel's image, if the panel was drawn this frame.
+   // Records rendering the preview, if the panel showed it this frame.
    void Render(CommandList& commandList, uint32_t inFlightIndex) override;
 
    // Forgets loaded copies of assets that were recompiled, and rebuilds the preview if its model
@@ -177,7 +163,6 @@ private:
    void ForgetMissingSelection();
    void PauseAtFrame(const Clip& clip, int64_t frame);
    void Play(float direction);
-   void Resize(uint32_t width, uint32_t height);
    // Adds motion, root motion in the space of the character's skeleton (as Animator::RootMotion),
    // to m_RootPlacement.
    void MoveRoot(const rtm::vqvf& motion);
@@ -188,18 +173,15 @@ private:
    // Ages the trail by deltaTime seconds, drops a breadcrumb when one is due, and lets go of the
    // ones that have faded away.
    void UpdateTrail(float deltaTime);
-   // Draws the trail over the preview's image, at position and of size, in screen pixels.
-   void DrawTrail(const ImVec2& position, const ImVec2& size) const;
+   // Draws the trail over the preview's image, seen through view.
+   void DrawTrail(const ScenePreview::View& view) const;
    // The point on the ground under the character's root, in world space as the preview shows it.
    rtm::vector4f GetRootPosition() const;
-   SceneView GetSceneView() const;
    // The Animator playing the clip in the preview, if the preview has been built.
    Animator* FindAnimator();
    const ClipAsset* FindClipAsset();
 
-   GraphicsDevice& m_Device;
    AssetManager& m_Assets;
-   uint32_t m_FramesInFlight = 0;
 
    AssetId m_Clip;
    // The clip's name, which keys its settings in the import settings of the model it came from,
@@ -210,24 +192,10 @@ private:
    // Why there is no preview, when there is not.
    std::string m_Problem;
 
-   Scene m_Scene;
+   ScenePreview m_Preview;
    AnimationSystem m_Animation;
-   std::unique_ptr<SceneRenderer> m_Renderer;
-   // The entity whose Animator plays the clip.
+   // The entity in the preview's scene whose Animator plays the clip.
    Entity m_Character;
-   // Whether the camera should be fitted to the preview once its meshes are on the GPU.
-   bool m_IsFramingRequested = false;
-
-   Texture m_ColorTexture;
-   Texture m_DepthTexture;
-   ImGuiImage m_Image;
-   ViewportGrid m_Grid;
-   bool m_AreTexturesNew = true;
-   bool m_IsImagePlaced = false;
-   EditorCamera m_Camera;
-   float m_NearDistance = 0.01f;
-   float m_Ev100 = 15.0f;
-   bool m_IsGridVisible = true;
    bool m_IsSkeletonViewEnabled = false;
    // Shows the clip as a mirrored Play Clip plays it, left for right (see Animation/Mirror.h):
    // only the preview, as the clip's warp windows, contacts and events stay as authored.

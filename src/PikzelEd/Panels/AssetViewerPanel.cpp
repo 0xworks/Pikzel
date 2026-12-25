@@ -3,16 +3,10 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/Image.h"
 #include "Pikzel/Core/Filesystem.h"
-#include "Pikzel/Core/Profiler.h"
-#include "Pikzel/Renderer/CommandList.h"
-#include "Pikzel/Renderer/Exposure.h"
 #include "Pikzel/Renderer/GpuAssets.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
-#include "Pikzel/Renderer/SceneRenderer.h"
-#include "Pikzel/Renderer/SceneView.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/AssetPreviewScene.h"
-#include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
@@ -31,8 +25,6 @@
 namespace Pikzel {
 
 namespace {
-
-constexpr uint32_t s_InitialSize = 256;
 
 // A panorama is rarely calibrated: its sky's brightness is set by the sky light's Intensity,
 // whose default suits a sunlit scene (see SkyLight). Without the sun, a camera metered for it
@@ -85,19 +77,14 @@ AssetViewerPanel::AssetViewerPanel(GraphicsDevice& device, const ImGuiRenderer& 
 : Panel("Asset Viewer", PKZL_ICON_EYE)
 , m_Device(device)
 , m_ImGuiRenderer(imGuiRenderer)
-, m_Assets(assets)
 , m_Database(database)
-, m_FramesInFlight(framesInFlight)
-, m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
-, m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
-, m_SceneImage(imGuiRenderer, m_ColorTexture)
-, m_Grid(device, ViewportPanel::ColorFormat, ViewportPanel::DepthFormat) {
+, m_Preview(device, imGuiRenderer, assets, framesInFlight) {
    // Opened by choosing something to view.
    SetOpenByDefault(false);
 }
 
 
-// The textures and the renderer's GPU resources may still be in use by frames in flight.
+// The texture may still be in use by frames in flight.
 AssetViewerPanel::~AssetViewerPanel() {
    m_Device.WaitIdle();
 }
@@ -129,12 +116,9 @@ AssetViewerPanel::Open(const AssetId id, const AssetType type) {
       m_Id = id;
       m_Type = type;
       m_IsSkeletonShown = type == AssetType::Skeleton;
-      m_Ev100 = type == AssetType::Environment ? s_EnvironmentEv100 : GetPreviewEv100();
+      m_Preview.SetExposure(type == AssetType::Environment ? s_EnvironmentEv100 : GetPreviewEv100());
+      m_Preview.SetGridAvailable(IsGridAvailable());
       m_IsFitRequested = true;
-      // Let go of the last asset's GPU copies, which would otherwise pile up as assets are viewed.
-      if (m_Renderer) {
-         m_Renderer->ReleaseAssets();
-      }
       Load();
    }
    SetOpen(true);
@@ -144,9 +128,7 @@ AssetViewerPanel::Open(const AssetId id, const AssetType type) {
 
 void
 AssetViewerPanel::InvalidateAssets(const std::span<const AssetId> ids) {
-   if (m_Renderer) {
-      m_Renderer->InvalidateAssets(ids);
-   }
+   m_Preview.InvalidateAssets(ids);
    // A model's meshes and skeletons are recompiled with it, so the shown asset's own id is
    // enough to tell.
    if (!m_Id.IsNull() && std::ranges::contains(ids, m_Id)) {
@@ -160,8 +142,8 @@ AssetViewerPanel::Load() {
    m_Error.clear();
    m_Facts.clear();
    m_Joints.clear();
-   m_Scene = Scene();
-   m_IsFramingRequested = true;
+   // Let go of the last asset's scene, even if this one is a texture or cannot be read.
+   m_Preview.SetScene(Scene());
    const AssetInfo* asset = m_Database.FindAsset(m_Id);
    m_Name = asset != nullptr ? asset->name : std::format("{}", m_Id);
    try {
@@ -179,11 +161,9 @@ AssetViewerPanel::Load() {
             m_TextureImage = std::make_unique<ImGuiImage>(m_ImGuiRenderer, *m_Texture);
          }
       } else {
-         AddPreviewLighting(m_Scene, m_Type == AssetType::Environment ? std::optional(m_Id) : std::nullopt, true);
-         PlaceAssetInScene(m_Scene, m_Database, m_Id, m_Type);
-         if (!m_Renderer) {
-            m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
-         }
+         Scene& scene = m_Preview.GetScene();
+         AddPreviewLighting(scene, m_Type == AssetType::Environment ? std::optional(m_Id) : std::nullopt, true);
+         PlaceAssetInScene(scene, m_Database, m_Id, m_Type);
       }
    } catch (const std::exception& e) {
       m_Error = std::format("Cannot show {}: {}", m_Name, e.what());
@@ -274,41 +254,7 @@ AssetViewerPanel::LoadFacts() {
 
 void
 AssetViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
-   PKZL_PROFILE_FUNCTION();
-   if (!m_IsSceneImagePlaced || !m_Renderer) {
-      return;
-   }
-   m_IsSceneImagePlaced = false;
-
-   // As the material editor's preview: the assets are asked for every frame, so that what was
-   // recompiled is loaded again.
-   m_Renderer->LoadAssets(m_Scene);
-   commandList.TransitionTexture(m_ColorTexture, m_AreSceneTexturesNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
-   commandList.TransitionTexture(m_DepthTexture, m_AreSceneTexturesNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
-   m_AreSceneTexturesNew = false;
-   m_Renderer->BeginFrame(m_Scene, commandList, inFlightIndex);
-   const SceneView view = GetSceneView();
-   m_Renderer->Render(m_Scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget());
-   if (IsGridAvailable() && m_IsGridVisible) {
-      // As in the clip viewer: a barrier between the scene writing depth and the grid testing it.
-      commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
-      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), ViewportGrid::GetThemeColors());
-   }
-   commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
-}
-
-
-SceneView
-AssetViewerPanel::GetSceneView() const {
-   return {
-      .viewMatrix = m_Camera.GetViewMatrix(),
-      .position = m_Camera.GetPosition(),
-      .forward = m_Camera.GetForward(),
-      .verticalFov = m_Camera.GetVerticalFov(),
-      .nearDistance = m_NearDistance,
-      .ev100 = m_Ev100,
-      .isSkeletonViewEnabled = m_IsSkeletonShown,
-   };
+   m_Preview.Render(commandList, inFlightIndex, {.areSkeletonsVisible = m_IsSkeletonShown});
 }
 
 
@@ -383,97 +329,14 @@ AssetViewerPanel::DrawDetails() {
 
 void
 AssetViewerPanel::DrawScene(const ImVec2& previewSize) {
-   const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-   if (!ImGui::BeginChild("Scene", previewSize, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-      ImGui::EndChild();
+   if (!m_Preview.BeginDraw(previewSize)) {
       return;
    }
-   const ImVec2 size = ImGui::GetContentRegionAvail();
-   if (size.x >= 1.0f && size.y >= 1.0f) {
-      // As in the viewport: one texel per pixel, the image placed for Render to fill.
-      const ImVec2 framebufferScale = ImGui::GetIO().DisplayFramebufferScale;
-      const auto width = static_cast<uint32_t>(std::lround(size.x * framebufferScale.x));
-      const auto height = static_cast<uint32_t>(std::lround(size.y * framebufferScale.y));
-      if (width != m_ColorTexture.GetWidth() || height != m_ColorTexture.GetHeight()) {
-         ResizeScene(width, height);
+   m_Preview.EndDraw(false, {}, [this] {
+      if (Widgets::IconButton("##Skeleton", DuotoneIcons::Bone, "Skeleton: draw the skeletons, in their rest poses: a line for each bone, and each joint's axes.", m_IsSkeletonShown)) {
+         m_IsSkeletonShown = !m_IsSkeletonShown;
       }
-      // The bounds are known once the meshes are on the GPU, which is after the first Render. A
-      // narrow preview is framed as if the asset were larger, as in the material editor.
-      if (m_IsFramingRequested && m_Renderer) {
-         if (const std::optional<BoundingBox> bounds = m_Renderer->ComputeBounds(m_Scene)) {
-            m_IsFramingRequested = false;
-            const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds->min, bounds->max), 0.5f);
-            const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds->max, bounds->min))), 1e-3f);
-            m_Camera.FrameSphere(center, radius / std::min(size.x / size.y, 1.0f));
-            m_NearDistance = radius * 1e-3f;
-         }
-      }
-
-      const ImVec2 position = ImGui::GetCursorScreenPos();
-      ImGui::GetWindowDrawList()->AddImage(m_SceneImage.GetId(), position, {position.x + size.x, position.y + size.y});
-      m_IsSceneImagePlaced = true;
-
-      // Left drag orbits, middle drag pans, and the wheel zooms, as in the viewport.
-      ImGui::InvisibleButton("##Scene", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
-      const bool isActive = ImGui::IsItemActive();
-      const ImGuiIO& io = ImGui::GetIO();
-      m_Camera.Update({
-         .deltaX = isActive ? io.MouseDelta.x : 0.0f,
-         .deltaY = isActive ? io.MouseDelta.y : 0.0f,
-         .scroll = ImGui::IsItemHovered() ? io.MouseWheel : 0.0f,
-         .isOrbiting = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Left),
-         .isPanning = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Middle),
-         .deltaTime = io.DeltaTime,
-         .viewportHeight = size.y,
-      });
-
-      // Settings, floating over the top-left corner, as the viewport's.
-      ImGui::SetCursorScreenPos({position.x + 8_lp, position.y + 8_lp});
-      const ScopedColor background(ImGuiCol_ChildBg, Theme::WithAlpha(Theme::Background0, 0.75f));
-      const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
-      const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
-      if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
-         // Laid out as the viewport's overlay: icon buttons in groups, each toggle filled while on.
-         const float buttonSpacing = 2_lp;
-         const float groupSpacing = 12_lp;
-         if (Widgets::IconButton("##Frame", DuotoneIcons::FrameCorners, "Frame: point the camera at the whole of what is shown.")) {
-            m_IsFramingRequested = true;
-         }
-
-         ImGui::SameLine(0.0f, groupSpacing);
-         ImGui::AlignTextToFramePadding();
-         ImGui::TextUnformatted(PKZL_ICON_APERTURE);
-         ImGui::SameLine(0.0f, buttonSpacing);
-         ImGui::SetNextItemWidth(70_lp);
-         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "EV %.1f"});
-         ImGui::SetItemTooltip("Exposure: the camera's exposure value at ISO 100. Higher lets in less light, so the image is darker.");
-
-         const auto toggleButton = [](const char* id, const DuotoneIcon& icon, bool& isEnabled, const char* tooltip) {
-            if (Widgets::IconButton(id, icon, tooltip, isEnabled)) {
-               isEnabled = !isEnabled;
-            }
-         };
-         ImGui::SameLine(0.0f, groupSpacing);
-         if (IsGridAvailable()) {
-            toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: draw the ground's grid, as in the viewport: one line a metre, the X and Z axes in their colors.");
-            ImGui::SameLine(0.0f, buttonSpacing);
-         }
-         toggleButton("##Skeleton", DuotoneIcons::Bone, m_IsSkeletonShown, "Skeleton: draw the skeletons, in their rest poses: a line for each bone, and each joint's axes.");
-      }
-      ImGui::EndChild();
-   }
-   ImGui::EndChild();
-}
-
-
-void
-AssetViewerPanel::ResizeScene(const uint32_t width, const uint32_t height) {
-   // As the viewport: the old textures may be in use by frames in flight.
-   m_Device.WaitIdle();
-   m_ColorTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
-   m_DepthTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment});
-   m_SceneImage.SetTexture(m_ColorTexture);
-   m_AreSceneTexturesNew = true;
+   });
 }
 
 

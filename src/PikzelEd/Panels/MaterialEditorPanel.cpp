@@ -1,19 +1,15 @@
 #include "PikzelEd/Panels/MaterialEditorPanel.h"
 #include "Pikzel/Asset/AssetFile.h"
+#include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
-#include "Pikzel/Core/Profiler.h"
-#include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/Exposure.h"
-#include "Pikzel/Renderer/GraphicsDevice.h"
-#include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelAssetPipeline/MaterialFile.h"
 #include "PikzelEd/HistoryControls.h"
-#include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/SunLight.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Icons.h"
@@ -31,7 +27,6 @@
 #include <array>
 #include <cctype>
 #include <cfloat>
-#include <cmath>
 #include <cstddef>
 #include <exception>
 #include <format>
@@ -42,10 +37,6 @@
 namespace Pikzel {
 
 namespace {
-
-// The textures start small; the first frame resizes them to the panel.
-constexpr uint32_t s_InitialSize = 64;
-
 
 // A sun from above, behind the camera's left shoulder, so that the side of the shape facing the
 // camera is lit, with its highlight and its shading towards the far edge in view, and a sky for
@@ -161,29 +152,25 @@ ContainsIgnoringCase(const std::string_view text, const std::string_view search)
 
 MaterialEditorPanel::MaterialEditorPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, AssetDatabase& database, const uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile)
 : AssetEditorPanel("Material Editor", PKZL_ICON_PALETTE, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, database, toasts, std::move(onCompile))
-, m_Device(device)
 , m_Assets(assets)
-, m_FramesInFlight(framesInFlight)
-, m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
-, m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
-, m_Image(imGuiRenderer, m_ColorTexture)
-, m_Ev100(ComputeMeteredEv100(SunIlluminance)) {
+, m_Preview(device, imGuiRenderer, assets, framesInFlight) {
    // Opened by choosing a material to edit.
    SetOpenByDefault(false);
-   AddLighting(m_Scene);
+   m_Preview.SetExposure(ComputeMeteredEv100(SunIlluminance));
+   // The shape floats at the origin, where the grid would cut through it.
+   m_Preview.SetGridAvailable(false);
+   Scene& scene = m_Preview.GetScene();
+   AddLighting(scene);
    m_PreviewMaterial = GenerateGuid();
-   m_Shape = m_Scene.CreateEntity("Shape");
-   m_Scene.Add<MeshInstance>(m_Shape, MeshInstance{.Mesh = GetPrimitiveMeshId(m_ShapeType), .Materials = {MaterialOverride{.Material = m_PreviewMaterial}}});
+   m_Shape = scene.CreateEntity("Shape");
+   scene.Add<MeshInstance>(m_Shape, MeshInstance{.Mesh = GetPrimitiveMeshId(m_ShapeType), .Materials = {MaterialOverride{.Material = m_PreviewMaterial}}});
    // The renderer reads world transforms, not Transforms. Nothing in the preview moves, so
    // they are worked out once; without this, the sun would shine down -Z, its unturned axis.
-   m_Scene.UpdateWorldTransforms();
+   scene.UpdateWorldTransforms();
 }
 
 
-// The renderer's GPU resources may still be in use by frames in flight.
-MaterialEditorPanel::~MaterialEditorPanel() {
-   m_Device.WaitIdle();
-}
+MaterialEditorPanel::~MaterialEditorPanel() = default;
 
 
 void
@@ -192,9 +179,6 @@ MaterialEditorPanel::Open(const AssetId source) {
       LeaveAsset([this, source] {
          Close();
          m_Source = source;
-         if (!m_Renderer) {
-            m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
-         }
          Load();
       });
    }
@@ -259,9 +243,7 @@ MaterialEditorPanel::Preview(const MaterialAsset& material) {
    MaterialAsset named = material;
    named.name = m_Name;
    m_Assets.Add(m_PreviewMaterial, named);
-   if (m_Renderer) {
-      m_Renderer->ReplaceMaterial(m_PreviewMaterial, named);
-   }
+   m_Preview.ReplaceMaterial(m_PreviewMaterial, named);
 }
 
 
@@ -307,9 +289,7 @@ MaterialEditorPanel::OnHistoryAction(const HistoryAction action) {
 
 void
 MaterialEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
-   if (m_Renderer) {
-      m_Renderer->InvalidateAssets(ids);
-   }
+   m_Preview.InvalidateAssets(ids);
    m_AreTextureChoicesStale = true;
    // The file may have been changed outside the editor. Edits not yet applied are kept.
    if (!m_Source.IsNull() && std::ranges::contains(ids, m_Source) && !HasUnappliedEdits() && HasFileChanged()) {
@@ -350,35 +330,7 @@ MaterialEditorPanel::StopEditingIfClosed() {
 
 void
 MaterialEditorPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
-   PKZL_PROFILE_FUNCTION();
-   if (!m_IsImagePlaced || !m_Renderer) {
-      return;
-   }
-   m_IsImagePlaced = false;
-
-   // As the viewport renders the scene (see ViewportPanel::RenderScene). The assets are asked for
-   // every frame, as the editor asks for its scene's, so that a material or texture that was
-   // recompiled or replaced is loaded again.
-   m_Renderer->LoadAssets(m_Scene);
-   commandList.TransitionTexture(m_ColorTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
-   commandList.TransitionTexture(m_DepthTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
-   m_AreTexturesNew = false;
-   m_Renderer->BeginFrame(m_Scene, commandList, inFlightIndex);
-   m_Renderer->Render(m_Scene, GetSceneView(), commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget());
-   commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
-}
-
-
-SceneView
-MaterialEditorPanel::GetSceneView() const {
-   return {
-      .viewMatrix = m_Camera.GetViewMatrix(),
-      .position = m_Camera.GetPosition(),
-      .forward = m_Camera.GetForward(),
-      .verticalFov = m_Camera.GetVerticalFov(),
-      .nearDistance = m_NearDistance,
-      .ev100 = m_Ev100,
-   };
+   m_Preview.Render(commandList, inFlightIndex, {});
 }
 
 
@@ -473,97 +425,23 @@ MaterialEditorPanel::OnImGui(EditorContext&) {
 
 void
 MaterialEditorPanel::DrawPreview(const ImVec2& previewSize) {
-   const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-   if (!ImGui::BeginChild("Preview", previewSize, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-      ImGui::EndChild();
+   if (!m_Preview.BeginDraw(previewSize)) {
       return;
    }
-   const ImVec2 size = ImGui::GetContentRegionAvail();
-   if (size.x >= 1.0f && size.y >= 1.0f) {
-      // As in the viewport: one texel per pixel, the image placed for Render to fill.
-      const ImVec2 framebufferScale = ImGui::GetIO().DisplayFramebufferScale;
-      const auto width = static_cast<uint32_t>(std::lround(size.x * framebufferScale.x));
-      const auto pixelHeight = static_cast<uint32_t>(std::lround(size.y * framebufferScale.y));
-      if (width != m_ColorTexture.GetWidth() || pixelHeight != m_ColorTexture.GetHeight()) {
-         Resize(width, pixelHeight);
-      }
-      // FrameSphere fits the shape to the view's height. In a preview narrower than it is tall,
-      // the width is the tighter fit, so the shape is framed as if it were larger by the
-      // difference. (The fit is through the tangents of the half angles; scaling the radius by
-      // the aspect ratio is close enough, given the margin FrameSphere leaves.)
-      if (m_IsFramingRequested && m_Renderer) {
-         if (const std::optional<BoundingBox> bounds = m_Renderer->ComputeBounds(m_Scene)) {
-            m_IsFramingRequested = false;
-            const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds->min, bounds->max), 0.5f);
-            const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds->max, bounds->min))), 1e-3f);
-            m_Camera.FrameSphere(center, radius / std::min(size.x / size.y, 1.0f));
-            m_NearDistance = radius * 1e-3f;
-         }
-      }
-
-      const ImVec2 position = ImGui::GetCursorScreenPos();
-      ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
-      m_IsImagePlaced = true;
-
-      // Left drag orbits, middle drag pans, and the wheel zooms, as in the viewport.
-      ImGui::InvisibleButton("##Preview", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
-      const bool isActive = ImGui::IsItemActive();
-      const ImGuiIO& io = ImGui::GetIO();
-      m_Camera.Update({
-         .deltaX = isActive ? io.MouseDelta.x : 0.0f,
-         .deltaY = isActive ? io.MouseDelta.y : 0.0f,
-         .scroll = ImGui::IsItemHovered() ? io.MouseWheel : 0.0f,
-         .isOrbiting = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Left),
-         .isPanning = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Middle),
-         .deltaTime = io.DeltaTime,
-         .viewportHeight = size.y,
-      });
-
-      // Preview settings, floating over the top-left corner, as the viewport's.
-      ImGui::SetCursorScreenPos({position.x + 8_lp, position.y + 8_lp});
-      const ScopedColor background(ImGuiCol_ChildBg, Theme::WithAlpha(Theme::Background0, 0.75f));
-      const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
-      const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
-      if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
-         ImGui::SetNextItemWidth(90_lp);
-         if (ImGui::BeginCombo("##Shape", GetPrimitiveName(m_ShapeType).data())) {
-            for (const PrimitiveShape shape : AllPrimitiveShapes) {
-               if (ImGui::Selectable(GetPrimitiveName(shape).data(), shape == m_ShapeType)) {
-                  m_ShapeType = shape;
-                  m_Scene.Get<MeshInstance>(m_Shape).Mesh = GetPrimitiveMeshId(shape);
-                  m_IsFramingRequested = true;
-               }
+   m_Preview.EndDraw(false, [this] {
+      ImGui::SetNextItemWidth(90_lp);
+      if (ImGui::BeginCombo("##Shape", GetPrimitiveName(m_ShapeType).data())) {
+         for (const PrimitiveShape shape : AllPrimitiveShapes) {
+            if (ImGui::Selectable(GetPrimitiveName(shape).data(), shape == m_ShapeType)) {
+               m_ShapeType = shape;
+               m_Preview.GetScene().Get<MeshInstance>(m_Shape).Mesh = GetPrimitiveMeshId(shape);
+               m_Preview.Frame();
             }
-            ImGui::EndCombo();
          }
-         ImGui::SetItemTooltip("The shape the material is shown on.");
-         ImGui::SameLine();
-         if (ImGui::Button(PKZL_ICON_FRAME_CORNERS " Frame")) {
-            m_IsFramingRequested = true;
-         }
-         ImGui::SetItemTooltip("Point the camera at the shape.");
-         ImGui::SameLine();
-         ImGui::AlignTextToFramePadding();
-         ImGui::TextUnformatted("EV100");
-         ImGui::SameLine();
-         ImGui::SetNextItemWidth(60_lp);
-         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "%.1f"});
-         ImGui::SetItemTooltip("The camera's exposure value at ISO 100. The preview is lit by sunlight, which about 15 suits. Higher lets in less light, so the image is darker.");
+         ImGui::EndCombo();
       }
-      ImGui::EndChild();
-   }
-   ImGui::EndChild();
-}
-
-
-void
-MaterialEditorPanel::Resize(const uint32_t width, const uint32_t height) {
-   // As the viewport: the old textures may be in use by frames in flight.
-   m_Device.WaitIdle();
-   m_ColorTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
-   m_DepthTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment});
-   m_Image.SetTexture(m_ColorTexture);
-   m_AreTexturesNew = true;
+      ImGui::SetItemTooltip("The shape the material is shown on.");
+   });
 }
 
 

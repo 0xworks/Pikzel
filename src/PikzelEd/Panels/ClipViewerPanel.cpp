@@ -4,19 +4,13 @@
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
-#include "Pikzel/Core/Profiler.h"
-#include "Pikzel/Renderer/Camera.h"
-#include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/Exposure.h"
-#include "Pikzel/Renderer/GraphicsDevice.h"
-#include "Pikzel/Renderer/SceneRenderer.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/ModelInstantiation.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/HistoryControls.h"
-#include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/SunLight.h"
 #include "PikzelImGui/DuotoneIcons.h"
 #include "PikzelImGui/Icons.h"
@@ -29,7 +23,6 @@
 #include <imgui_stdlib.h>
 
 #include <rtm/matrix3x4f.h>
-#include <rtm/matrix4x4f.h>
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
@@ -47,9 +40,6 @@
 namespace Pikzel {
 
 namespace {
-
-// The textures start small; the first frame resizes them to the panel.
-constexpr uint32_t s_InitialSize = 64;
 
 // Breadcrumbs are dropped this often, in seconds of the editor's time, while the character
 // moves, and fade away over s_BreadcrumbLifetime.
@@ -199,24 +189,16 @@ struct SelectedRowColors {
 
 ClipViewerPanel::ClipViewerPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, AssetManager& assets, JobPool& jobs, AssetDatabase& database, const uint32_t framesInFlight, Toasts& toasts, CompileCallback onCompile)
 : AssetEditorPanel("Clip Viewer", PKZL_ICON_FILM_STRIP, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse, database, toasts, std::move(onCompile))
-, m_Device(device)
 , m_Assets(assets)
-, m_FramesInFlight(framesInFlight)
-, m_Animation(assets, jobs)
-, m_ColorTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource})
-, m_DepthTexture(device, {.width = s_InitialSize, .height = s_InitialSize, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment})
-, m_Image(imGuiRenderer, m_ColorTexture)
-, m_Grid(device, ViewportPanel::ColorFormat, ViewportPanel::DepthFormat)
-, m_Ev100(ComputeMeteredEv100(SunIlluminance)) {
+, m_Preview(device, imGuiRenderer, assets, framesInFlight)
+, m_Animation(assets, jobs) {
    // Opened by choosing a clip to view.
    SetOpenByDefault(false);
+   m_Preview.SetExposure(ComputeMeteredEv100(SunIlluminance));
 }
 
 
-// The renderer's GPU resources may still be in use by frames in flight.
-ClipViewerPanel::~ClipViewerPanel() {
-   m_Device.WaitIdle();
-}
+ClipViewerPanel::~ClipViewerPanel() = default;
 
 
 void
@@ -245,11 +227,8 @@ ClipViewerPanel::Show(const AssetId clip) {
    m_SelectedContact.reset();
    // A different model may be shown: let go of the last one's assets.
    m_Animation.ReleaseAssets();
-   if (m_Renderer) {
-      m_Renderer->ReleaseAssets();
-   }
+   m_Preview.SetScene(Scene());
    BuildPreview();
-   m_IsFramingRequested = true;
    if (const AssetSource* source = m_Database.FindSource(m_Source)) {
       m_Saved = GetSavedMarkers(*source, m_ClipName);
       m_Edited = m_Saved;
@@ -261,7 +240,9 @@ ClipViewerPanel::Show(const AssetId clip) {
 
 void
 ClipViewerPanel::BuildPreview() {
-   m_Scene = Scene();
+   // In place, so that a clip that was only recompiled is seen from where it was.
+   Scene& scene = m_Preview.GetScene();
+   scene = Scene();
    m_Character = {};
    m_Problem.clear();
    ResetRootMotion();
@@ -295,13 +276,13 @@ ClipViewerPanel::BuildPreview() {
       const ModelAsset& modelAsset = modelHandle.Wait();
       const ClipAsset& clipAsset = clipHandle.Wait();
 
-      AddLighting(m_Scene);
-      InstantiateModel(m_Scene, modelAsset);
+      AddLighting(scene);
+      InstantiateModel(scene, modelAsset);
       // A model with several skeletons has an Animator for each. Only the one for the clip's
       // skeleton plays it; the others stand in their rest poses.
-      m_Scene.Each<Animator>([&](const Entity entity, Animator& animator) {
-         const Entity skeleton = FindAnimatedSkeleton(m_Scene, entity);
-         if (m_Character.IsNull() && !skeleton.IsNull() && m_Scene.Get<SkeletonPose>(skeleton).Skeleton == clipAsset.skeleton) {
+      scene.Each<Animator>([&](const Entity entity, Animator& animator) {
+         const Entity skeleton = FindAnimatedSkeleton(scene, entity);
+         if (m_Character.IsNull() && !skeleton.IsNull() && scene.Get<SkeletonPose>(skeleton).Skeleton == clipAsset.skeleton) {
             animator.Clip = m_Clip;
             m_Character = entity;
          } else {
@@ -317,22 +298,16 @@ ClipViewerPanel::BuildPreview() {
       return;
    }
 
-   if (!m_Renderer) {
-      m_Renderer = std::make_unique<SceneRenderer>(m_Device, m_Assets, SceneRendererSettings{.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_FramesInFlight});
-   }
-   m_Animation.LoadAssets(m_Scene);
-   m_Animation.Update(m_Scene, 0.0f, false);
-   m_Scene.UpdateWorldTransforms();
-   m_Renderer->LoadAssets(m_Scene);
+   m_Animation.LoadAssets(scene);
+   m_Animation.Update(scene, 0.0f, false);
+   scene.UpdateWorldTransforms();
 }
 
 
 void
 ClipViewerPanel::InvalidateAssets(const std::span<const AssetId> ids) {
    m_Animation.InvalidateAssets(ids);
-   if (m_Renderer) {
-      m_Renderer->InvalidateAssets(ids);
-   }
+   m_Preview.InvalidateAssets(ids);
    if (m_Clip.IsNull() || !(std::ranges::contains(ids, m_Clip) || std::ranges::contains(ids, m_Model))) {
       return;
    }
@@ -371,7 +346,7 @@ ClipViewerPanel::Update(const float deltaTime) {
    if (const Animator* animator = FindAnimator(); animator && hasRootMotion && animator->Time != m_LastTime) {
       moveRoot(GetScrubMotion(clipAsset->clip, m_LastTime, animator->Time, animator->IsLooping));
    }
-   m_Animation.Update(m_Scene, deltaTime, false);
+   m_Animation.Update(m_Preview.GetScene(), deltaTime, false);
    if (m_IsMirrored) {
       MirrorPreview();
    }
@@ -384,63 +359,24 @@ ClipViewerPanel::Update(const float deltaTime) {
       }
       m_LastTime = animator->Time;
    }
-   m_Scene.UpdateWorldTransforms();
+   m_Preview.GetScene().UpdateWorldTransforms();
    if (hasRootMotion && m_IsRootMotionVisible) {
       UpdateTrail(deltaTime);
    } else {
       m_Trail.clear();
-   }
-
-   if (m_IsFramingRequested && m_Renderer) {
-      if (const std::optional<BoundingBox> bounds = m_Renderer->ComputeBounds(m_Scene)) {
-         m_IsFramingRequested = false;
-         const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds->min, bounds->max), 0.5f);
-         const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds->max, bounds->min))), 1e-3f);
-         m_Camera.FrameSphere(center, radius);
-         m_NearDistance = radius * 1e-3f;
-      }
    }
 }
 
 
 void
 ClipViewerPanel::Render(CommandList& commandList, const uint32_t inFlightIndex) {
-   PKZL_PROFILE_FUNCTION();
-   if (!m_IsImagePlaced || !m_Renderer) {
-      return;
-   }
-   m_IsImagePlaced = false;
-
-   // As the viewport renders the scene (see ViewportPanel::RenderScene).
-   commandList.TransitionTexture(m_ColorTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::ShaderResource, TextureState::ColorAttachment);
-   commandList.TransitionTexture(m_DepthTexture, m_AreTexturesNew ? TextureState::Undefined : TextureState::DepthAttachment, TextureState::DepthAttachment);
-   m_AreTexturesNew = false;
-
-   const SceneView view = GetSceneView();
-   m_Renderer->BeginFrame(m_Scene, commandList, inFlightIndex);
-   m_Renderer->Render(m_Scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget());
-   if (m_IsGridVisible) {
-      commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
+   ScenePreview::Overlays overlays{.areSkeletonsVisible = m_IsSkeletonViewEnabled};
+   if (m_IsRootMotionVisible) {
       // The ground, and the grid on it, is placed by the inverse of how far the character has
       // walked: the grid moves back as the character would move forwards.
-      const rtm::matrix3x4f placement = m_IsRootMotionVisible ? MatrixFromTransform(Inverse(m_RootPlacement)) : rtm::matrix3x4f(rtm::matrix_identity());
-      m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), ViewportGrid::GetThemeColors(), placement);
+      overlays.gridPlacement = MatrixFromTransform(Inverse(m_RootPlacement));
    }
-   commandList.TransitionTexture(m_ColorTexture, TextureState::ColorAttachment, TextureState::ShaderResource);
-}
-
-
-SceneView
-ClipViewerPanel::GetSceneView() const {
-   return {
-      .viewMatrix = m_Camera.GetViewMatrix(),
-      .position = m_Camera.GetPosition(),
-      .forward = m_Camera.GetForward(),
-      .verticalFov = m_Camera.GetVerticalFov(),
-      .nearDistance = m_NearDistance,
-      .ev100 = m_Ev100,
-      .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
-   };
+   m_Preview.Render(commandList, inFlightIndex, overlays);
 }
 
 
@@ -456,14 +392,15 @@ ClipViewerPanel::GetSceneView() const {
 // is applied before its Transform.
 void
 ClipViewerPanel::MoveRoot(const rtm::vqvf& motion) {
-   if (IsIdentity(motion) || !m_Scene.IsValid(m_Character)) {
+   const Scene& scene = m_Preview.GetScene();
+   if (IsIdentity(motion) || !scene.IsValid(m_Character)) {
       return;
    }
-   const Entity skeleton = FindAnimatedSkeleton(m_Scene, m_Character);
+   const Entity skeleton = FindAnimatedSkeleton(scene, m_Character);
    if (skeleton.IsNull()) {
       return;
    }
-   const Transform skeletonWorld = m_Scene.ComputeWorldTransform(skeleton);
+   const Transform skeletonWorld = scene.ComputeWorldTransform(skeleton);
    const Transform worldMotion = CombineTransforms(CombineTransforms(Inverse(skeletonWorld), Transform{.Translation = motion.translation, .Rotation = motion.rotation}), skeletonWorld);
    m_RootPlacement = CombineTransforms(worldMotion, m_RootPlacement);
    // Many small rotations multiplied together drift from unit length, and the scales, which
@@ -478,11 +415,12 @@ ClipViewerPanel::MoveRoot(const rtm::vqvf& motion) {
 // mirrored playback: the toggle is for looking at a clip, and nothing outside the viewer needs it.
 void
 ClipViewerPanel::MirrorPreview() {
-   const Entity skeleton = m_Scene.IsValid(m_Character) ? FindAnimatedSkeleton(m_Scene, m_Character) : Entity{};
+   Scene& scene = m_Preview.GetScene();
+   const Entity skeleton = scene.IsValid(m_Character) ? FindAnimatedSkeleton(scene, m_Character) : Entity{};
    if (skeleton.IsNull()) {
       return;
    }
-   SkeletonPose& pose = m_Scene.Get<SkeletonPose>(skeleton);
+   SkeletonPose& pose = scene.Get<SkeletonPose>(skeleton);
    const SkeletonAsset* skeletonAsset = m_Animation.FindSkeleton(pose.PoseSkeleton);
    if (skeletonAsset == nullptr || pose.ModelPose.size() != skeletonAsset->skeleton.GetJointCount()) {
       return;
@@ -524,8 +462,9 @@ ClipViewerPanel::ResetRootMotion() {
 
 rtm::vector4f
 ClipViewerPanel::GetRootPosition() const {
-   const Entity skeleton = m_Scene.IsValid(m_Character) ? FindAnimatedSkeleton(m_Scene, m_Character) : Entity{};
-   return skeleton.IsNull() ? rtm::vector_zero() : m_Scene.ComputeWorldTransform(skeleton).Translation;
+   const Scene& scene = m_Preview.GetScene();
+   const Entity skeleton = scene.IsValid(m_Character) ? FindAnimatedSkeleton(scene, m_Character) : Entity{};
+   return skeleton.IsNull() ? rtm::vector_zero() : scene.ComputeWorldTransform(skeleton).Translation;
 }
 
 
@@ -559,34 +498,21 @@ ClipViewerPanel::UpdateTrail(const float deltaTime) {
 // The breadcrumbs are drawn over the image with ImGui rather than rendered into the scene: they
 // are an editor overlay, not part of what is previewed, and a few dots need no pipeline of their
 // own. The cost is that the character never hides them, which for marks on the ground behind it
-// hardly matters. Each is projected as the renderer projects the scene (see Camera.h).
+// hardly matters.
 void
-ClipViewerPanel::DrawTrail(const ImVec2& position, const ImVec2& size) const {
+ClipViewerPanel::DrawTrail(const ScenePreview::View& view) const {
    if (m_Trail.empty()) {
       return;
    }
-   const SceneView view = GetSceneView();
-   const rtm::matrix4x4f viewProjection = rtm::matrix_mul(view.viewMatrix, CreatePerspectiveMatrix(view.verticalFov, size.x / size.y, view.nearDistance));
    // From the ground, which has slid under the character, to the world the preview shows.
    const rtm::matrix3x4f groundToWorld = MatrixFromTransform(Inverse(m_RootPlacement));
-   const auto toScreen = [&](const rtm::vector4f ground) -> std::optional<ImVec2> {
-      const rtm::vector4f world = rtm::matrix_mul_point3(ground, groundToWorld);
-      const rtm::vector4f clip = rtm::matrix_mul_vector(rtm::vector_set(rtm::vector_get_x(world), rtm::vector_get_y(world), rtm::vector_get_z(world), 1.0f), viewProjection);
-      // w is the distance in front of the camera. Points behind it, or nearer than the near
-      // plane, are not drawn.
-      const float w = rtm::vector_get_w(clip);
-      if (!(w > view.nearDistance)) {
-         return std::nullopt;
-      }
-      return ImVec2(position.x + (0.5f + 0.5f * rtm::vector_get_x(clip) / w) * size.x, position.y + (0.5f - 0.5f * rtm::vector_get_y(clip) / w) * size.y);
-   };
 
    ImDrawList& drawList = *ImGui::GetWindowDrawList();
-   drawList.PushClipRect(position, {position.x + size.x, position.y + size.y}, true);
+   drawList.PushClipRect(view.position, {view.position.x + view.size.x, view.position.y + view.size.y}, true);
    const float radius = 3_lp;
    std::optional<ImVec2> previous;
    for (const Breadcrumb& breadcrumb : m_Trail) {
-      const std::optional<ImVec2> point = toScreen(breadcrumb.Position);
+      const std::optional<ImVec2> point = view.Project(rtm::matrix_mul_point3(breadcrumb.Position, groundToWorld));
       // In the selection outline's color, which stands out against the grid and the sky, fading
       // out over the breadcrumb's lifetime, faster towards the end.
       const float life = 1.0f - breadcrumb.Age / s_BreadcrumbLifetime;
@@ -605,7 +531,8 @@ ClipViewerPanel::DrawTrail(const ImVec2& position, const ImVec2& size) const {
 
 Animator*
 ClipViewerPanel::FindAnimator() {
-   return m_Scene.IsValid(m_Character) ? m_Scene.TryGet<Animator>(m_Character) : nullptr;
+   Scene& scene = m_Preview.GetScene();
+   return scene.IsValid(m_Character) ? scene.TryGet<Animator>(m_Character) : nullptr;
 }
 
 
@@ -837,113 +764,49 @@ ClipViewerPanel::DrawToolbar(const Clip& clip) {
 
 void
 ClipViewerPanel::DrawPreview(const Clip& clip, const float height) {
-   const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-   if (!ImGui::BeginChild("Preview", {0.0f, height}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-      ImGui::EndChild();
+   const std::optional<ScenePreview::View> view = m_Preview.BeginDraw({0.0f, height});
+   if (!view) {
       return;
    }
-   const ImVec2 size = ImGui::GetContentRegionAvail();
-   if (size.x >= 1.0f && size.y >= 1.0f) {
-      // As in the viewport: one texel per pixel, the image placed for Render to fill.
-      const ImVec2 framebufferScale = ImGui::GetIO().DisplayFramebufferScale;
-      const auto width = static_cast<uint32_t>(std::lround(size.x * framebufferScale.x));
-      const auto pixelHeight = static_cast<uint32_t>(std::lround(size.y * framebufferScale.y));
-      if (width != m_ColorTexture.GetWidth() || pixelHeight != m_ColorTexture.GetHeight()) {
-         Resize(width, pixelHeight);
-      }
-      const ImVec2 position = ImGui::GetCursorScreenPos();
-      ImGui::GetWindowDrawList()->AddImage(m_Image.GetId(), position, {position.x + size.x, position.y + size.y});
-      m_IsImagePlaced = true;
-      if (m_IsRootMotionVisible) {
-         DrawTrail(position, size);
-      }
-
-      // Left drag orbits, middle drag pans, and the wheel zooms, as in the viewport. There is
-      // nothing to fly around in a preview of one character.
-      ImGui::InvisibleButton("##Preview", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
-      const bool isActive = ImGui::IsItemActive();
-      const ImGuiIO& io = ImGui::GetIO();
-      m_Camera.Update({
-         .deltaX = isActive ? io.MouseDelta.x : 0.0f,
-         .deltaY = isActive ? io.MouseDelta.y : 0.0f,
-         .scroll = ImGui::IsItemHovered() ? io.MouseWheel : 0.0f,
-         .isOrbiting = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Left),
-         .isPanning = isActive && ImGui::IsMouseDown(ImGuiMouseButton_Middle),
-         .deltaTime = io.DeltaTime,
-         .viewportHeight = size.y,
-      });
-
-      // Preview settings, floating over the top-left corner, as the viewport's.
-      ImGui::SetCursorScreenPos({position.x + 8_lp, position.y + 8_lp});
-      const ScopedColor background(ImGuiCol_ChildBg, Theme::WithAlpha(Theme::Background0, 0.75f));
-      const ScopedStyle overlayPadding(ImGuiStyleVar_WindowPadding, ImVec2(6_lp, 4_lp));
-      const ScopedStyle rounding(ImGuiStyleVar_ChildRounding, 4_lp);
-      if (ImGui::BeginChild("##Overlay", {0.0f, 0.0f}, ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar)) {
-         // Laid out as the viewport's overlay: icon buttons in groups, each toggle filled while on.
-         const float buttonSpacing = 2_lp;
-         const float groupSpacing = 12_lp;
-         if (Widgets::IconButton("##Frame", DuotoneIcons::FrameCorners, "Frame: point the camera at the character.")) {
-            m_IsFramingRequested = true;
+   if (m_IsRootMotionVisible) {
+      DrawTrail(*view);
+   }
+   m_Preview.EndDraw(false, {}, [&] {
+      const float buttonSpacing = 2_lp;
+      const float groupSpacing = 12_lp;
+      const auto toggleButton = [](const char* id, const DuotoneIcon& icon, bool& isEnabled, const char* tooltip) {
+         if (Widgets::IconButton(id, icon, tooltip, isEnabled)) {
+            isEnabled = !isEnabled;
          }
-
-         ImGui::SameLine(0.0f, groupSpacing);
-         ImGui::AlignTextToFramePadding();
-         ImGui::TextUnformatted(PKZL_ICON_APERTURE);
-         ImGui::SameLine(0.0f, buttonSpacing);
-         ImGui::SetNextItemWidth(70_lp);
-         Widgets::FloatValue("##Ev100", m_Ev100, {.speed = 0.05f, .min = -6.0f, .max = 24.0f, .format = "EV %.1f"});
-         ImGui::SetItemTooltip("Exposure: the camera's exposure value at ISO 100. Match it to the scene: about 15 in sunlight, 12 overcast, 7 indoors. For a given scene, higher lets in less light, so the image is darker.");
-
-         const auto toggleButton = [](const char* id, const DuotoneIcon& icon, bool& isEnabled, const char* tooltip) {
-            if (Widgets::IconButton(id, icon, tooltip, isEnabled)) {
-               isEnabled = !isEnabled;
+      };
+      toggleButton("##Skeleton", DuotoneIcons::Bone, m_IsSkeletonViewEnabled, "Skeleton: draw the skeleton's bones, and each joint's axes (x red, y green, z blue).");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      if (Widgets::IconButton("##Mirror", DuotoneIcons::FlipHorizontal, "Mirror: show the clip left for right, pose and root motion, as a mirrored Play Clip plays it. A quick check that the rig mirrors well: its left and right joints are paired by name, and its rest pose should be symmetric.\n\nOnly the view is mirrored: warp windows, contacts and events stay as authored.", m_IsMirrored)) {
+         m_IsMirrored = !m_IsMirrored;
+         m_RootPlacement = {};
+         m_Trail.clear();
+      }
+      if (m_IsMirrored) {
+         if (const std::string& unpaired = FindUnpairedJoints(); !unpaired.empty()) {
+            ImGui::SameLine(0.0f, buttonSpacing);
+            ImGui::AlignTextToFramePadding();
+            {
+               const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+               ImGui::TextUnformatted(PKZL_ICON_WARNING);
             }
-         };
+            ImGui::SetItemTooltip("These joints are named for one side, but no joint is named for the other, so mirrored they stay on their own side: %s.\n\nUsually a naming mismatch. Partners are found by _l/_r, .L/.R and Left/Right in the name.", unpaired.c_str());
+         }
+      }
+      if (clip.HasRootMotion()) {
          ImGui::SameLine(0.0f, groupSpacing);
-         toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: show a grid on the ground plane, with the X and Z axes.");
+         toggleButton("##RootMotion", DuotoneIcons::Footprints, m_IsRootMotionVisible, "Root motion: keep the character in place and move the grid under it by the clip's root motion, leaving a trail where the root has been.");
          ImGui::SameLine(0.0f, buttonSpacing);
-         toggleButton("##Skeleton", DuotoneIcons::Bone, m_IsSkeletonViewEnabled, "Skeleton: draw the skeleton's bones, and each joint's axes (x red, y green, z blue).");
-         ImGui::SameLine(0.0f, buttonSpacing);
-         if (Widgets::IconButton("##Mirror", DuotoneIcons::FlipHorizontal, "Mirror: show the clip left for right, pose and root motion, as a mirrored Play Clip plays it. A quick check that the rig mirrors well: its left and right joints are paired by name, and its rest pose should be symmetric.\n\nOnly the view is mirrored: warp windows, contacts and events stay as authored.", m_IsMirrored)) {
-            m_IsMirrored = !m_IsMirrored;
+         if (Widgets::IconButton("##ResetRoot", DuotoneIcons::ArrowCounterClockwise, "Reset: put the grid back where it started.")) {
             m_RootPlacement = {};
             m_Trail.clear();
          }
-         if (m_IsMirrored) {
-            if (const std::string& unpaired = FindUnpairedJoints(); !unpaired.empty()) {
-               ImGui::SameLine(0.0f, buttonSpacing);
-               ImGui::AlignTextToFramePadding();
-               {
-                  const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-                  ImGui::TextUnformatted(PKZL_ICON_WARNING);
-               }
-               ImGui::SetItemTooltip("These joints are named for one side, but no joint is named for the other, so mirrored they stay on their own side: %s.\n\nUsually a naming mismatch. Partners are found by _l/_r, .L/.R and Left/Right in the name.", unpaired.c_str());
-            }
-         }
-         if (clip.HasRootMotion()) {
-            ImGui::SameLine(0.0f, groupSpacing);
-            toggleButton("##RootMotion", DuotoneIcons::Footprints, m_IsRootMotionVisible, "Root motion: keep the character in place and move the grid under it by the clip's root motion, leaving a trail where the root has been.");
-            ImGui::SameLine(0.0f, buttonSpacing);
-            if (Widgets::IconButton("##ResetRoot", DuotoneIcons::ArrowCounterClockwise, "Reset: put the grid back where it started.")) {
-               m_RootPlacement = {};
-               m_Trail.clear();
-            }
-         }
       }
-      ImGui::EndChild();
-   }
-   ImGui::EndChild();
-}
-
-
-void
-ClipViewerPanel::Resize(const uint32_t width, const uint32_t height) {
-   // As the viewport: the old textures may be in use by frames in flight.
-   m_Device.WaitIdle();
-   m_ColorTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
-   m_DepthTexture = Texture(m_Device, {.width = width, .height = height, .format = ViewportPanel::DepthFormat, .usage = TextureUsage::DepthAttachment});
-   m_Image.SetTexture(m_ColorTexture);
-   m_AreTexturesNew = true;
+   });
 }
 
 
