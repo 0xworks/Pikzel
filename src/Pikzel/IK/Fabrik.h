@@ -21,6 +21,16 @@
 // iterations. A target further than the chain's whole length is detected before iterating, and
 // gives a straight chain pointing at it, as two-bone IK does.
 //
+// Straight chains
+// ---------------
+// Both passes move joints along lines through other joints, so a straight chain whose target is on
+// its own line, nearer than its reach, would stay on that line for ever: at best folding flat, and
+// usually not reaching. Such a chain (or one already folded flat along the line) is bent into an
+// arch before iterating. Nothing says which way, so it bends towards the first joint's own X axis,
+// or its Y axis if the chain lies along X. That turns with the joint, so the chain does not flip
+// from frame to frame as the character turns. A pose with a slight bend of its own, or a target a
+// little to one side, chooses the way instead.
+//
 // From positions back to rotations
 // --------------------------------
 // A pose needs rotations, and a bone's new direction says nothing about how the bone is twisted
