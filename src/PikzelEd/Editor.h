@@ -397,6 +397,9 @@ private:
    void ReloadCompiledAssets(const CompileResult& result);
 
    // Prefabs (see "Prefabs" above).
+   // Brings the prefab instances of a scene just read from text, and not yet the scene document's,
+   // up to date with their prefabs as compiled now, which may have changed since it was written.
+   void UpdateLoadedPrefabInstances(Scene& scene);
    // Brings the scene's instances of the given prefabs, which were compiled again, up to date as
    // one undoable step, keeping their overrides.
    void UpdateChangedPrefabs(std::span<const AssetId> prefabs);

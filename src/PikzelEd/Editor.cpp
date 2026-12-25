@@ -854,13 +854,7 @@ Editor::RecoverAutosave() {
          return;
       }
       Scene recovered = DeserializeScene(*text, m_Components, GetSceneBaseDirectory());
-      // Instances follow their prefabs as compiled now, as in a scene opened (see SetScene).
-      const auto findPrefab = [&](const AssetId id) {
-         return m_SceneDocument.prefabs.Find(id);
-      };
-      if (UpdatePrefabInstances(recovered, m_Components, findPrefab) > 0) {
-         recovered.UpdateWorldTransforms();
-      }
+      UpdateLoadedPrefabInstances(recovered);
       ReplaceSceneContents(recovered, "Recover Unsaved Changes");
       m_SceneAutosave.Adopt(sceneId, std::move(*text));
       m_Toasts.Show(std::format("Recovered unsaved changes to '{}'. Undo (Ctrl+Z) goes back to {}.", name, m_SceneDocument.path.empty() ? "a new scene" : "the scene as it was saved"));
@@ -886,12 +880,7 @@ Editor::RevertScene() {
       return;
    }
    Scene saved = LoadScene(m_SceneDocument.path, m_Components);
-   const auto findPrefab = [&](const AssetId id) {
-      return m_SceneDocument.prefabs.Find(id);
-   };
-   if (UpdatePrefabInstances(saved, m_Components, findPrefab) > 0) {
-      saved.UpdateWorldTransforms();
-   }
+   UpdateLoadedPrefabInstances(saved);
    ReplaceSceneContents(saved, "Revert Scene");
    m_SceneDocument.history.MarkSaved();
    RemoveAutosave();
@@ -998,17 +987,10 @@ Editor::SetScene(Scene scene, std::filesystem::path path) {
    // can be framed by the bounds of its meshes. The world does the same for its animation
    // assets, and poses the new scene.
    m_SceneRenderer.ReleaseAssets();
-   // The scene's prefab instances are brought up to date with their prefabs as compiled now,
-   // which may have changed since the scene was saved. The prefabs they follow are loaded afresh
-   // for the new scene.
+   // The prefabs the scene's instances follow are loaded afresh for the new scene.
    m_SceneDocument.prefabs.Clear();
    m_PendingPrefabUpdates.clear();
-   const auto findPrefab = [&](const AssetId id) {
-      return m_SceneDocument.prefabs.Find(id);
-   };
-   if (UpdatePrefabInstances(scene, m_Components, findPrefab) > 0) {
-      scene.UpdateWorldTransforms();
-   }
+   UpdateLoadedPrefabInstances(scene);
    m_SceneDocument.Replace(std::move(scene), std::move(path));
    m_SceneRenderer.LoadAssets(m_SceneDocument.world.GetScene());
    if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_SceneDocument.world.GetScene())) {
@@ -1612,6 +1594,17 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
 }
 
 
+void
+Editor::UpdateLoadedPrefabInstances(Scene& scene) {
+   const auto findPrefab = [&](const AssetId id) {
+      return m_SceneDocument.prefabs.Find(id);
+   };
+   if (UpdatePrefabInstances(scene, m_Components, findPrefab) > 0) {
+      scene.UpdateWorldTransforms();
+   }
+}
+
+
 // The "Prefabs" section of the editor's description (see Editor.h) explains the overall flow; the
 // work itself is in Scene/Prefab.h.
 //
@@ -1930,13 +1923,7 @@ Editor::LoadRequestedPlayScene() {
          throw std::runtime_error(std::format("There is no scene with id {} in the project: it may have been deleted, or moved without its .meta file.", id));
       }
       Scene scene = LoadScene(m_AssetDatabase.GetAssetsDirectory() / source->path, m_Components);
-      // Its prefab instances follow their prefabs, as when a scene is opened (see SetScene).
-      const auto findPrefab = [&](const AssetId prefab) {
-         return m_SceneDocument.prefabs.Find(prefab);
-      };
-      if (UpdatePrefabInstances(scene, m_Components, findPrefab) > 0) {
-         scene.UpdateWorldTransforms();
-      }
+      UpdateLoadedPrefabInstances(scene);
       world.SetScene(std::move(scene));
       m_SceneRenderer.RequestMaterials(ListScriptMaterials(world.GetScene()));
       m_SceneRenderer.LoadAssets(world.GetScene());
