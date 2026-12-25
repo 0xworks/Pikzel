@@ -307,7 +307,7 @@ NodeRegistry::NodeRegistry() {
    // The graph input node's output has no type of its own (an empty type): it has the type of the
    // graph input it reads, found through the root graph.
    RegisterNode<GraphInputNode>(GraphInputNodeType, {.label = "Graph Input", .description = "Reads one of the graph's inputs, which are set from outside it."})
-      .Field<&GraphInputNode::Input>("input")
+      .Field<&GraphInputNode::Input>("input", {.hint = FieldHint::GraphInput})
       .Output(GraphInputNodePin, {});
 }
 

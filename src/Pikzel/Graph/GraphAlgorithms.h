@@ -5,6 +5,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -73,5 +74,11 @@ struct GraphVisit {
 // Calls visit for root, then for every graph nested in it, depth first, parents before children
 // and children in the order of their owners' nodes and slots.
 void ForEachGraph(const Graph& root, const NodeRegistry& registry, const std::function<void(const GraphVisit&)>& visit);
+
+// Has whatever names the graph input "from", in root and the graphs nested in it, name "to"
+// instead, for when that input is renamed: every described field with the hint
+// FieldHint::GraphInput, whether a node's, a link's or the graph's own, and however deep in lists.
+// The graph input itself is the caller's to rename.
+void RenameInputReferences(Graph& root, const NodeRegistry& registry, std::string_view from, const std::string& to);
 
 }

@@ -520,23 +520,6 @@ MakeStructureEdit(std::string description) {
 }
 
 
-// Renames the graph input that graph input nodes read, in graph and every graph nested in it.
-void
-RenameInputReferences(Graph& graph, const std::string_view from, const std::string& to) {
-   for (const Node& constNode : graph.GetNodes()) {
-      Node& node = *graph.FindNode(constNode.id);
-      if (node.type == GraphInputNodeType && !node.unknownData) {
-         if (auto* properties = std::any_cast<GraphInputNode>(&node.properties); properties != nullptr && properties->Input == from) {
-            properties->Input = to;
-         }
-      }
-      for (ChildGraph& child : node.children) {
-         RenameInputReferences(child.graph, from, to);
-      }
-   }
-}
-
-
 // The pin types the graph's inputs may have: those that have a value to give a graph input, and
 // that the graph's kind can use, and any others the kind names as input types, whose values
 // only the host gives (an animation graph's IK targets, entities in the scene) and which so have
@@ -2240,9 +2223,9 @@ GraphEditor::DrawInputs(Graph& root, const NodeRegistry& registry) {
 
 
 // The selected graph input's name, type, default value and, for numbers, the hints for editing
-// its values. Renaming a graph input renames it in the graph input nodes that read it. Changing
-// its type resets its default value to the new type's, and leaves the links from the nodes that
-// read it, which validation reports where they no longer fit.
+// its values. Renaming a graph input renames it wherever the graph names it, such as in the graph
+// input nodes that read it. Changing its type resets its default value to the new type's, and
+// leaves the links from the nodes that read it, which validation reports where they no longer fit.
 GraphEditResult
 GraphEditor::DrawInputProperties(Graph& root, GraphInput& input, const NodeRegistry& registry, const AssetDatabase* assets) {
    GraphEditResult result;
@@ -2256,7 +2239,7 @@ GraphEditor::DrawInputProperties(Graph& root, GraphInput& input, const NodeRegis
    std::string name = input.name;
    const EditResult nameEdit = Widgets::InputText("Name", name);
    if (nameEdit && !name.empty() && root.FindInput(name) == nullptr) {
-      RenameInputReferences(root, input.name, name);
+      RenameInputReferences(root, registry, input.name, name);
       input.name = name;
       m_SelectedInput = name;
       result |= {.change = GraphChange::Structure};

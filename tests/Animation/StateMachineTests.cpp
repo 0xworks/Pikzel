@@ -8,6 +8,7 @@
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Graph/Graph.h"
+#include "Pikzel/Graph/GraphAlgorithms.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/NodeRegistry.h"
 
@@ -1156,4 +1157,35 @@ TEST_CASE("A compiled state machine's Any State and interruptible transitions su
    const pk::AssetId id{.High = 9, .Low = 9};
    const pk::AnimationGraphAsset read = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(id, asset), id);
    CHECK(read.graph == asset.graph);
+}
+
+
+TEST_CASE("Renaming a graph input renames it wherever the graph names it", "[animation][graph][states]") {
+   StateMachineFixture fixture;
+   fixture.AddBoolInput("moving");
+   fixture.AddBoolInput("armed");
+   const pk::NodeId idle = fixture.AddClipState("Idle", s_WalkId);
+   const pk::NodeId walk = fixture.AddClipState("Walk", s_StrafeId);
+   fixture.SetEntry(idle);
+   // In the second condition of the second group, beside another input.
+   const pk::AnimationTransition& toWalk = fixture.AddTransition(idle, walk, WhenAny({{.Conditions = {{.Input = "armed"}}}, {.Conditions = {{.Input = "armed"}, {.Input = "moving"}}}}));
+   // In a machine nested in a state, and in a graph input node.
+   const StateMachineFixture::Nested nested = fixture.AddNestedMachine("Aim");
+   const pk::NodeId low = fixture.AddClipState(*nested.states, "Low", s_WalkId);
+   const pk::NodeId high = fixture.AddClipState(*nested.states, "High", s_StrafeId);
+   REQUIRE(pk::CreateLink(*nested.states, fixture.registry, {nested.entry, "start"}, {low, "in"}));
+   const pk::AnimationTransition& toHigh = fixture.AddLink(*nested.states, {low, "out"}, {high, "in"}, WhenOn("moving"));
+   const pk::NodeId reader = pk::CreateNode(fixture.graph, fixture.registry, pk::GraphInputNodeType);
+   const auto& read = std::any_cast<const pk::GraphInputNode&>(fixture.graph.FindNode(reader)->properties);
+   std::any_cast<pk::GraphInputNode&>(fixture.graph.FindNode(reader)->properties).Input = "moving";
+
+   pk::RenameInputReferences(fixture.graph, fixture.registry, "moving", "isMoving");
+   fixture.graph.FindInput("moving")->name = "isMoving";
+
+   CHECK(toWalk.ConditionGroups[0].Conditions[0].Input == "armed");
+   CHECK(toWalk.ConditionGroups[1].Conditions[0].Input == "armed");
+   CHECK(toWalk.ConditionGroups[1].Conditions[1].Input == "isMoving");
+   CHECK(toHigh.ConditionGroups[0].Conditions[0].Input == "isMoving");
+   CHECK(read.Input == "isMoving");
+   fixture.CompileOrFail();
 }
