@@ -3,6 +3,7 @@
 #include "PikzelAssetPipeline/RagdollFile.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 
 #include <array>
 #include <cstddef>
@@ -369,4 +370,15 @@ TEST_CASE("Ragdoll assets round-trip through compiled asset files, and damaged o
    pk::RagdollAsset bad = asset;
    bad.ragdoll.bones[4].constraint.upperAngle = s_NaN;
    CHECK_THROWS_AS(pk::DeserializeAsset<pk::RagdollAsset>(pk::SerializeAsset(s_Id, bad), s_Id), std::runtime_error);
+}
+
+
+TEST_CASE("Errors in a ragdoll bone's constraint name the bone and the field", "[asset][ragdoll]") {
+   const auto parse = [](const std::string& constraint) {
+      return pk::ParseRagdollSource(std::format(R"({{"format": "Pikzel Ragdoll", "version": 1, "bones": [{{"name": "Hips"}}, {{"name": "Spine", "parent": "Hips", "constraint": {}}}]}})", constraint));
+   };
+   CHECK_THROWS_WITH(parse(R"({"coneAngle": "wide"})"), "'coneAngle' of the constraint of bone 'Spine' must be a number");
+   CHECK_THROWS_WITH(parse(R"({"axis": [0, 1]})"), "'axis' of the constraint of bone 'Spine' must be an array of 3 numbers");
+   CHECK_THROWS_WITH(parse(R"({"kind": "slider"})"), "'kind' of the constraint of bone 'Spine' is 'slider', which is not one this engine knows");
+   CHECK_THROWS_WITH(parse("[1]"), "the constraint of bone 'Spine' must be an object");
 }

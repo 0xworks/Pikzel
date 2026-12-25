@@ -14,6 +14,8 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Pikzel {
@@ -104,9 +106,9 @@ WriteJoint(const RagdollJoint& joint) {
 // is read.
 class FieldReader {
 public:
-   FieldReader(const Json& json, const std::string_view where)
+   FieldReader(const Json& json, std::string where)
    : m_Json(json)
-   , m_Where(where) {
+   , m_Where(std::move(where)) {
       if (!m_Json.is_object()) {
          throw std::runtime_error(std::format("{} must be an object", m_Where));
       }
@@ -183,7 +185,8 @@ public:
 
 private:
    const Json& m_Json;
-   std::string_view m_Where;
+   // Owned, as callers make it on the spot.
+   std::string m_Where;
 };
 
 
