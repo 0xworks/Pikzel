@@ -61,6 +61,8 @@ public:
    const std::string& GetTitle() const;
    bool IsOpen() const;
    void SetOpen(bool isOpen);
+   // Whether the panel's window, or anything in it, had the keyboard focus when it was last drawn.
+   bool IsFocused() const;
    // Whether the panel is open in the default layout: when the editor first runs, and after
    // View > Reset Layout. Panels are, unless they call SetOpenByDefault(false).
    bool IsOpenByDefault() const;
@@ -80,6 +82,7 @@ private:
    ImGuiWindowFlags m_WindowFlags = ImGuiWindowFlags_None;
    bool m_IsPadded = true;
    bool m_IsOpen = true;
+   bool m_IsFocused = false;
    bool m_IsOpenByDefault = true;
 };
 

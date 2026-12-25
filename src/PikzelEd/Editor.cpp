@@ -215,6 +215,9 @@ Editor::Editor(const EditorSettings& settings)
    m_Panels.push_back(std::make_unique<PropertiesPanel>(m_SceneDocument.world.GetAnimation(), [this](const std::string& className) {
       OpenScriptClass(className);
    }));
+   for (const std::unique_ptr<Panel>& panel : m_Panels) {
+      m_ScenePanels.push_back(panel.get());
+   }
    // Before compiling and loading, so the console shows what they log.
    m_Panels.push_back(std::make_unique<ConsolePanel>([this](const SourceLocation& location) {
       OpenInCodeEditor(location);
@@ -2328,8 +2331,11 @@ Editor::DrawMenuBar() {
    const ImGuiInputFlags repeatFlags = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
    bool isUndoRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, repeatFlags);
    bool isRedoRequested = areShortcutsEnabled && (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, repeatFlags) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, repeatFlags));
-   // These work wherever the focus is, the viewport included.
-   EntityCommand entityCommand = areShortcutsEnabled ? ReadEntityShortcuts(ImGuiInputFlags_RouteGlobal) : EntityCommand::None;
+   // Unlike the others, these are the scene's only while one of its panels has the focus. Someone
+   // pressing Delete in the asset browser or the console does not mean the selected entities, which
+   // may not even be in view.
+   const bool isSceneFocused = std::ranges::any_of(m_ScenePanels, &Panel::IsFocused);
+   EntityCommand entityCommand = areShortcutsEnabled && isSceneFocused ? ReadEntityShortcuts(ImGuiInputFlags_RouteGlobal) : EntityCommand::None;
    if (const EntityCommand panelCommand = std::exchange(m_SceneDocument.context.entityCommand, EntityCommand::None); entityCommand == EntityCommand::None) {
       entityCommand = panelCommand;
    }

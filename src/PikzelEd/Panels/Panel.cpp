@@ -16,6 +16,7 @@ Panel::Panel(std::string name, const char* icon, const ImGuiWindowFlags windowFl
 
 void
 Panel::Draw(EditorContext& context) {
+   m_IsFocused = false;
    if (!m_IsOpen) {
       return;
    }
@@ -35,6 +36,7 @@ Panel::Draw(EditorContext& context) {
    }
    if (isVisible) {
       OnImGui(context);
+      m_IsFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
    }
    ImGui::End();
 }
@@ -75,6 +77,12 @@ Panel::IsOpen() const {
 void
 Panel::SetOpen(const bool isOpen) {
    m_IsOpen = isOpen;
+}
+
+
+bool
+Panel::IsFocused() const {
+   return m_IsFocused;
 }
 
 

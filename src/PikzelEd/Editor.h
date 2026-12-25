@@ -570,6 +570,10 @@ private:
    std::vector<AssetId> m_PendingPrefabUpdates;
 
    std::vector<std::unique_ptr<Panel>> m_Panels;
+   // Also in m_Panels. Those that show the scene and what is selected in it: the viewport, the
+   // hierarchy and the properties. The shortcuts that act on the selected entities work only while
+   // one of them has the focus.
+   std::vector<const Panel*> m_ScenePanels;
    // Also in m_Panels. The editor renders its scene each frame.
    ViewportPanel* m_Viewport = nullptr;
    // Also in m_Panels. Asked about import settings not applied before the editor closes.

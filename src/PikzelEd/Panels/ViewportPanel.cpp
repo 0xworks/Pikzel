@@ -704,6 +704,9 @@ ViewportPanel::OnImGui(EditorContext& context) {
          } else {
             InstantiateModelAsset(context, *asset, GetTopLevelParent(context));
          }
+         // The focus is still where the drag began. It follows what was dropped, now selected, so
+         // that the entity shortcuts act on it.
+         ImGui::SetWindowFocus();
       }
       ImGui::EndDragDropTarget();
    }

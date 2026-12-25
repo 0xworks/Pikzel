@@ -395,9 +395,13 @@ HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
          break;
       case PendingEdit::Kind::AddModel:
          InstantiateModelAsset(context, edit.model, edit.parent);
+         // The focus is still in the asset browser, where the drag began. As in the viewport, it
+         // follows what was dropped, so that the entity shortcuts act on it.
+         ImGui::SetWindowFocus();
          break;
       case PendingEdit::Kind::AddPrefab:
          InstantiatePrefabAsset(context, edit.model, edit.parent);
+         ImGui::SetWindowFocus();
          break;
    }
 }
