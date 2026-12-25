@@ -105,6 +105,11 @@ ctest --preset windows-x64-debug
 ```
 
 
+#### Continuous integration
+
+Pushes to `dev` that change more than Markdown files start a clean Debug build and test run on GitHub Actions (see [`.github/workflows/windows.yml`](.github/workflows/windows.yml)). It can also be started by hand from the repository's Actions page. The runner has no GPU, so the rendering tests skip there: run the tests locally after changing the renderer. Release, D3D12 and Linux builds are not covered.
+
+
 ### Repository Layout
 
 | Path | Contents |

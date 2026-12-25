@@ -1,0 +1,51 @@
+# Builds the engine from a clean checkout and runs the tests (see "Continuous integration" in
+# README.md). The runner has no GPU, so the tests that need one skip.
+name: Windows
+
+on:
+   push:
+      branches: [dev]
+      paths-ignore: ["**.md"]
+   workflow_dispatch: # the "Run workflow" button on the Actions page
+
+permissions:
+   contents: read
+
+# A newer push makes the run before it pointless, so stop that one rather than pay for both.
+concurrency:
+   group: ${{ github.workflow }}-${{ github.ref }}
+   cancel-in-progress: true
+
+jobs:
+   debug:
+      name: Debug build and tests
+      runs-on: windows-2025 # has Visual Studio 2026, CMake, Ninja and the .NET SDK
+      timeout-minutes: 45 # a run that hangs would otherwise use up the month's allowance
+      steps:
+         - uses: actions/checkout@v7
+
+         # The Ninja generator needs the environment of a Visual Studio x64 developer prompt.
+         # Variables written to GITHUB_ENV are set for the steps that follow.
+         - name: Set up the Visual Studio environment
+           shell: pwsh
+           run: |
+              $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+              $visualStudio = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+              if (-not $visualStudio) { throw "Visual Studio with the C++ tools was not found" }
+              $variables = cmd /c "`"$visualStudio\VC\Auxiliary\Build\vcvars64.bat`" >nul && set"
+              if ($LASTEXITCODE -ne 0) { throw "vcvars64.bat failed" }
+              foreach ($variable in $variables) {
+                 $name, $value = $variable -split "=", 2
+                 if ($name -and [Environment]::GetEnvironmentVariable($name) -cne $value) {
+                    "$name=$value" >> $env:GITHUB_ENV
+                 }
+              }
+
+         - name: Configure
+           run: cmake --preset windows-x64-debug
+
+         - name: Build
+           run: cmake --build --preset windows-x64-debug
+
+         - name: Test
+           run: ctest --preset windows-x64-debug --parallel 2

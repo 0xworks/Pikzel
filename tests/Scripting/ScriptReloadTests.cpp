@@ -389,6 +389,7 @@ TEST_CASE("The script builder builds in the background, into a copy, and notices
    CHECK(builder.IsBuilding());
    const ScriptBuildResult built = builder.WaitForResult();
    CHECK_FALSE(builder.IsBuilding());
+   INFO("dotnet build: " << built.output);
    REQUIRE(built.isSuccess);
    CHECK(built.errors.empty());
    CHECK_FALSE(builder.IsBuildNeeded());

@@ -109,6 +109,9 @@ RunBuild(const BuildJob& job) {
       "-consoleLoggerParameters:NoSummary",
       "--configuration",
       job.configuration,
+      // MSBuild takes properties from environment variables, and a Visual Studio developer prompt sets
+      // Platform to x64, which would put the build in bin/x64 rather than in job.outputDirectory.
+      "-property:Platform=AnyCPU",
    };
    try {
       const ProcessResult process = RunProcess("dotnet", arguments, job.projectFile.parent_path());
