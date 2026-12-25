@@ -9,18 +9,22 @@
 namespace Pikzel {
 
 // Shows the scene's entities as a tree that follows their parent-child hierarchy, and selects
-// the entity clicked on.
+// the entity clicked on. Ctrl+click adds an entity to the selection or takes it out, and
+// Shift+click selects every row from the last entity clicked without Shift to this one, as in
+// lists generally. The active entity (see EntitySelection) is highlighted more strongly than the
+// others.
 //
 // When the selection is changed by something else (picking in the viewport, importing a
-// model), the panel reveals the selected entity: it opens the entity's ancestors and scrolls
+// model), the panel reveals the active entity: it opens the entity's ancestors and scrolls
 // the tree so the entity can be seen. A selection made by clicking in the panel is already in
 // view, so it is left alone, and the panel does not jump while it is being used.
 //
 // The tree also edits the hierarchy (see EntityEdits.h):
-//  - right-clicking an entity offers to create a child of it (empty, or a primitive shape) or
-//    delete it, and right-clicking empty space offers to create a root entity or primitive;
+//  - right-clicking an entity offers to create a child of it (empty, or a primitive shape), and
+//    the commands that act on the whole selection (see EntityCommands.h); right-clicking empty
+//    space offers to create a root entity or primitive, or to paste at the top;
 //  - dragging an entity onto another makes it that entity's last child, and dragging it onto
-//    empty space makes it a root;
+//    empty space makes it a root. Dragging one of several selected entities moves them all;
 //  - an entity's menu makes a prefab of it, and an instance's entities are drawn in another
 //    color, with their menus offering to open the prefab (see Scene/Prefab.h).
 // Siblings cannot be reordered by dragging, because the scene keeps no sibling order of its
@@ -41,14 +45,12 @@ private:
          None,
          Create,
          CreatePrimitive,
-         Duplicate,
-         Delete,
          Reparent,
          AddModel,
          AddPrefab,
       };
       Kind kind = Kind::None;
-      // The entity to duplicate, delete or move. Unused for Create.
+      // The entity to move, for Reparent, with the rest of the selection if it is selected.
       Entity entity;
       // The parent to create under or move to. Null for a root.
       Entity parent;
@@ -62,17 +64,31 @@ private:
    void DrawCreatePrimitiveMenu(const char* label, Entity parent);
 
    void DrawEntity(EditorContext& context, Entity entity);
+   // Selects the entity whose row was just drawn, if it was clicked.
+   void HandleEntityClick(EditorContext& context, Entity entity);
    void DrawEntityContextMenu(EditorContext& context, Entity entity);
    void DrawEntityDragAndDrop(const EditorContext& context, Entity entity);
    void ApplyPendingEdit(EditorContext& context);
 
    PendingEdit m_PendingEdit;
 
-   // The selection as of the end of the last frame the panel was drawn, to notice when
+   // The active entity as of the end of the last frame the panel was drawn, to notice when
    // something else changes it. Checked when the panel is next drawn, so a selection made
    // while the panel was closed is revealed when it reopens.
-   Entity m_KnownSelection;
-   // While revealing the selection this frame: its ancestors, to be opened, and whether the
+   Entity m_KnownActive;
+   // The entities whose rows have been drawn this frame, from the top: all but those under a closed
+   // node. A Shift+click selects from these.
+   std::vector<Entity> m_Rows;
+   // Where a Shift+click selects from: the last entity clicked without Shift, or made active by
+   // something else.
+   Entity m_RangeAnchor;
+   // The entity Shift+clicked this frame. The range is selected once every row has been drawn, since
+   // it may reach below the one clicked.
+   Entity m_RangeTarget;
+   // An entity pressed that was one of several selected. Releasing it without dragging selects it
+   // alone; doing so at once would leave no way to drag them all.
+   Entity m_PressedEntity;
+   // While revealing the active entity this frame: its ancestors, to be opened, and whether the
    // tree still needs scrolling to it.
    std::vector<Entity> m_AncestorsToOpen;
    bool m_IsScrollToSelectionPending = false;

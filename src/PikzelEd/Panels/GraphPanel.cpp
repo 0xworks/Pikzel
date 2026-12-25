@@ -359,7 +359,7 @@ GraphPanel::DrawDebugTarget(Document& document, const EditorContext& context) {
       }
    }
    if (document.debugMode != Document::DebugMode::Off && watched.IsNull() && !characters.empty()) {
-      watched = std::ranges::contains(characters, context.selection) ? context.selection : characters.front();
+      watched = std::ranges::contains(characters, context.selection.GetActive()) ? context.selection.GetActive() : characters.front();
    }
 
    ImGui::AlignTextToFramePadding();

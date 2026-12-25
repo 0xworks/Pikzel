@@ -37,7 +37,8 @@ struct Script;
 struct Socket;
 struct Transform;
 
-// Shows the selected entity's components and lets them be edited, added and removed.
+// Shows the active entity's components and lets them be edited, added and removed. When several
+// entities are selected, a note says so, as edits still change only the active one.
 //
 // The panel lists components from the ComponentRegistry rather than naming their types, so
 // it shows any registered component, including ones the editor has never heard of. Each

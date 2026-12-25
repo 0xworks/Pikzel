@@ -9,6 +9,7 @@
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/UI/UiContext.h"
 #include "PikzelEd/EditorCamera.h"
+#include "PikzelEd/EntitySelection.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/SelectionOutline.h"
 #include "PikzelEd/TransformGizmo.h"
@@ -61,7 +62,7 @@ struct ViewportExposure {
 // Each frame has two steps, because ImGui decides layout while the UI is being built, but GPU
 // work is recorded only once a frame has begun:
 //  1. OnImGui, while the UI is built: works out the panel's size (recreating the textures if
-//     it changed), places the image, draws the transform gizmo over the selected entity, and
+//     it changed), places the image, draws the transform gizmo over the active entity, and
 //     handles camera input;
 //  2. Render, in the frame: renders the scene into the texture, draws the ground grid (see
 //     ViewportGrid), outlines the selection (see SelectionOutline), and leaves the texture
@@ -75,7 +76,8 @@ struct ViewportExposure {
 //
 // Picking
 // -------
-// Clicking the viewport selects the entity under the mouse. The scene renderer draws entity
+// Clicking the viewport selects the entity under the mouse; Ctrl+click adds it to the selection, or
+// takes it out. The scene renderer draws entity
 // ids into an integer texture (SceneRenderer::RenderEntityIds), only at the clicked pixel,
 // and that pixel is copied into a buffer the CPU can read. The CPU cannot read it at once: the
 // GPU runs a frame or two behind. Each frame in flight has its own buffer, and a frame's
@@ -85,7 +87,7 @@ struct ViewportExposure {
 //
 // Camera preview
 // --------------
-// While a Camera entity is selected (and the scene is not being seen through the game camera),
+// While a Camera entity is the active one (and the scene is not being seen through the game camera),
 // the panel renders the scene a second time, through that camera, into a texture a quarter of
 // the panel's size, and draws it in the bottom-right corner. It has the panel's aspect ratio,
 // which is what the camera would show in a game window of the panel's shape. The second view
@@ -100,7 +102,7 @@ struct ViewportExposure {
 //
 // Jiggle colliders
 // ----------------
-// With the IK view on, the selected character's jiggle colliders (see JiggleBones) each have a
+// With the IK view on, the active character's jiggle colliders (see JiggleBones) each have a
 // dot at their middle. Clicking one hands the gizmo to that collider, in place of the entity's
 // Transform, until the dot is clicked again, Esc is pressed, or something else is picked (see
 // TransformGizmo::DrawCollider). Colliders are placed on joints, which the scene does not hold as
@@ -192,9 +194,9 @@ private:
    void Resize(uint32_t width, uint32_t height);
    // Whether the scene is seen through its active Camera rather than the editor camera.
    bool IsViewingGameCamera(const Scene& scene) const;
-   // Adds the frustum of every Camera in the scene to m_DebugLines, the selected one brighter.
+   // Adds the frustum of every Camera in the scene to m_DebugLines, those selected brighter.
    void AddCameraFrustums(const Scene& scene);
-   // The camera the preview inset shows: the selected entity, if it is a camera and the scene
+   // The camera the preview inset shows: the active entity, if it is a camera and the scene
    // is seen through the editor camera. Null for no preview.
    Entity GetPreviewCamera(const Scene& scene) const;
    // Makes the preview's textures width by height, if they are not already.
@@ -209,9 +211,9 @@ private:
    // Reads the entity a pick made with this in-flight slot found, if there was one.
    void CollectPick(const Scene& scene, uint32_t inFlightIndex);
    void HandleGizmoShortcuts();
-   // Draws a dot at the middle of each of the selection's jiggle colliders, over the image at
+   // Draws a dot at the middle of each of entity's jiggle colliders, over the image at
    // position and size, and returns the one under the mouse, if any. Empty unless the IK view is
-   // on and the selection has colliders on joints the last jiggle update found.
+   // on and entity has colliders on joints the last jiggle update found.
    std::optional<size_t> DrawColliderHandles(const Scene& scene, Entity entity, const rtm::matrix4x4f& viewProjection, ImVec2 position, ImVec2 size);
    void DrawOverlay(const Scene& scene);
 
@@ -241,7 +243,7 @@ private:
    ImVec2 m_ImageDisplaySize = {0.0f, 0.0f};
    // Whether the scene is playing, and the selection, as of OnImGui.
    bool m_IsPlaying = false;
-   Entity m_Selection;
+   EntitySelection m_Selection;
    // Whether a playing scene is seen through its game camera (when it has one).
    bool m_IsGameCameraEnabled = true;
    // The lines Render draws: the editor's, and the camera frustums. Kept between frames only
@@ -275,11 +277,11 @@ private:
    bool m_IsCameraMoving = false;
    TransformGizmo m_Gizmo;
    EntityEditRecorder m_GizmoEditRecorder;
-   // The jiggle collider the gizmo is on instead of the selection's Transform: an index into the
-   // selection's JiggleBones colliders. Cleared when the selection changes.
+   // The jiggle collider the gizmo is on instead of the selection's Transforms: an index into the
+   // active entity's JiggleBones colliders. Cleared when another entity becomes active.
    std::optional<size_t> m_SelectedCollider;
    Entity m_SelectedColliderEntity;
-   // Each of the selection's colliders' joints, as of the last jiggle update (see
+   // Each of the active entity's colliders' joints, as of the last jiggle update (see
    // JiggleDebug::colliderJoints). Kept between frames only to reuse their memory.
    std::vector<Transform> m_ColliderJoints;
 
@@ -288,21 +290,30 @@ private:
    struct PickRequest {
       uint32_t x = 0;
       uint32_t y = 0;
+      // Whether Ctrl was held, to add what is found to the selection or take it out, rather than
+      // selecting it alone. Kept with the pick, as the key may be up by the time it is read back.
+      bool isToggle = false;
    };
    std::optional<PickRequest> m_PickRequest;
-   // Per frame in flight: a buffer the clicked pixel's id is copied into, and whether a pick
-   // was recorded in that frame and awaits reading.
+   // Per frame in flight: a buffer the clicked pixel's id is copied into, and the pick recorded in
+   // that frame that awaits reading, if there is one.
    std::vector<Buffer> m_PickBuffers;
-   std::vector<bool> m_IsPickPending;
+   std::vector<std::optional<PickRequest>> m_PendingPicks;
    // The bytes between rows in the pick buffers. One row is copied, but the copy still needs
    // an aligned row pitch.
    uint32_t m_PickRowPitch = 0;
    // A finished pick's result, for OnImGui to make the selection: the entity clicked, or null
    // for empty space.
-   std::optional<Entity> m_PickedEntity;
-   // The selected entity and its descendants, as of OnImGui, for Render to outline. Selecting
-   // a model's root outlines the whole model.
+   struct PickResult {
+      Entity entity;
+      bool isToggle = false;
+   };
+   std::optional<PickResult> m_PickResult;
+   // The active entity and its descendants, as of OnImGui, for Render to outline, and the other
+   // selected entities and theirs, which are outlined more faintly. Selecting a model's root
+   // outlines the whole model.
    std::vector<Entity> m_OutlinedEntities;
+   std::vector<Entity> m_FaintlyOutlinedEntities;
    // The outline's width in pixels of the texture, from the UI and display scales.
    float m_OutlineWidth = 2.0f;
    float m_NearDistance = 0.01f;

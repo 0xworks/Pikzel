@@ -161,7 +161,10 @@ if(TARGET Pikzel::PikzelEdCore)
       PRIVATE
          Editor/AutosaveTests.cpp
          Editor/EditorTestUtils.h
+         Editor/EntityClipboardTests.cpp
          Editor/EntityEditsTests.cpp
+         Editor/EntitySelectionTests.cpp
+         Editor/GroupTransformTests.cpp
          Editor/SnapshotHistoryTests.cpp
          Editor/UndoHistoryTests.cpp
    )

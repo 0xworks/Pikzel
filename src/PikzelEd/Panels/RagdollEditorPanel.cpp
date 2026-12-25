@@ -239,7 +239,7 @@ RagdollEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
 void
 RagdollEditorPanel::OnImGui(EditorContext& context) {
    DrawUnappliedEditsPopup();
-   m_SelectedCharacter = context.scene.IsValid(context.selection) ? context.selection : Entity{};
+   m_SelectedCharacter = context.scene.IsValid(context.selection.GetActive()) ? context.selection.GetActive() : Entity{};
    m_PreviewLines.clear();
    if (m_Source.IsNull()) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);

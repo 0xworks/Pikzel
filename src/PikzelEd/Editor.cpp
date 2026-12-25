@@ -19,6 +19,7 @@
 #include "Pikzel/Scripting/ScriptSystem.h"
 #include "Pikzel/UI/DefaultFont.h"
 #include "PikzelAssetPipeline/SceneDependencies.h"
+#include "PikzelEd/EntityCommandControls.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/Panels/AssetBrowserPanel.h"
 #include "PikzelEd/Panels/BoneMaskEditorPanel.h"
@@ -174,7 +175,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_UiRenderer(m_Device, m_AssetManager, ViewportPanel::ColorFormat, m_SwapChain.GetFramesInFlight())
 , m_ThumbnailCapture(m_Device, m_SceneRenderer, m_Toasts, m_AssetDatabase.GetProjectDirectory())
 , m_ScriptProject(m_AssetDatabase.GetProjectDirectory())
-, m_Services{.assetManager = m_AssetManager, .frameJobs = m_FrameJobs, .components = m_Components, .assetDatabase = m_AssetDatabase, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
+, m_Services{.assetManager = m_AssetManager, .frameJobs = m_FrameJobs, .components = m_Components, .clipboard = m_Clipboard, .assetDatabase = m_AssetDatabase, .collisionLayers = m_ProjectSettings.collisionLayers, .scriptClasses = m_ScriptClasses, .scriptClassDescriptions = m_ScriptClassDescriptions}
 , m_SceneDocument(m_Services, m_ProjectSettings.inputActions)
 , m_Autosave(m_AssetDatabase.GetProjectDirectory())
 , m_SceneAutosave(m_Autosave, SceneFileExtension)
@@ -1666,9 +1667,7 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
    }
    // An undoable step, so that undoing earlier edits does not skip over the update.
    RecordEntitiesEdit(m_SceneDocument.context, "Update Prefab Instances", std::move(before), std::move(after));
-   if (!scene.IsValid(m_SceneDocument.context.selection)) {
-      m_SceneDocument.context.selection = {};
-   }
+   m_SceneDocument.context.selection.RemoveInvalid(scene);
    if (failedCount > 0) {
       m_Toasts.Show(std::format("Updated {} prefab instance{} to follow the prefab. {} could not be updated: see the console.", updatedCount, updatedCount == 1 ? "" : "s", failedCount), ToastKind::Warning);
    } else if (updatedCount > 0) {
@@ -1870,14 +1869,15 @@ Editor::Stop() {
       edited.UpdateWorldTransforms();
       m_SceneDocument.world.SetScene(std::move(edited));
       m_SceneRenderer.LoadAssets(m_SceneDocument.world.GetScene());
+      // What was selected belonged to the scene the game had changed to. Its handles mean nothing
+      // in this one, though they may happen to match some of its entities.
+      m_SceneDocument.context.selection.Clear();
    } else {
       RestoreScene(m_SceneDocument.world.GetScene(), m_Components, snapshot);
    }
-   // An entity created while playing is gone again. One that survived keeps its handle, and
-   // stays selected.
-   if (!m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection)) {
-      m_SceneDocument.context.selection = {};
-   }
+   // Entities created while playing are gone again. Those that survived keep their handles, and
+   // stay selected.
+   m_SceneDocument.context.selection.RemoveInvalid(m_SceneDocument.world.GetScene());
    PKZL_LOG_INFO("Stopped playing");
    if (std::vector<AssetId> prefabs = std::exchange(m_PendingPrefabUpdates, {}); !prefabs.empty()) {
       std::ranges::sort(prefabs);
@@ -1929,7 +1929,7 @@ Editor::LoadRequestedPlayScene() {
       m_SceneRenderer.LoadAssets(world.GetScene());
       // Edits made while playing the old scene name its entities, not this one's.
       m_SceneDocument.history = UndoHistory();
-      m_SceneDocument.context.selection = {};
+      m_SceneDocument.context.selection.Clear();
       m_IsPlaySceneChanged = true;
       PKZL_LOG_INFO("The game changed scene to '{}'. Stopping play goes back to the scene being edited.", Filesystem::ToUtf8(source->path.generic_u8string()));
    } catch (const std::exception& e) {
@@ -2257,6 +2257,9 @@ Editor::DrawUi() {
    PKZL_PROFILE_FUNCTION();
    // ImGuizmo keeps per-frame state of its own, reset here before any panel draws a gizmo.
    TransformGizmo::BeginFrame();
+   // The game may have destroyed selected entities since the last frame. Edits deselect what they
+   // destroy themselves.
+   m_SceneDocument.context.selection.RemoveInvalid(m_SceneDocument.world.GetScene());
 
    // The menu bar comes first: it takes its height off the top of the main viewport's work
    // area, which the dock space then fills.
@@ -2325,10 +2328,11 @@ Editor::DrawMenuBar() {
    const ImGuiInputFlags repeatFlags = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
    bool isUndoRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, repeatFlags);
    bool isRedoRequested = areShortcutsEnabled && (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, repeatFlags) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, repeatFlags));
-   // Delete works wherever the focus is, the viewport included. A text field being typed in
-   // owns the Delete key while it is active, so deleting characters never deletes the entity.
-   bool isDeleteRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiKey_Delete, ImGuiInputFlags_RouteGlobal);
-   bool isDuplicateRequested = areShortcutsEnabled && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal);
+   // These work wherever the focus is, the viewport included.
+   EntityCommand entityCommand = areShortcutsEnabled ? ReadEntityShortcuts(ImGuiInputFlags_RouteGlobal) : EntityCommand::None;
+   if (const EntityCommand panelCommand = std::exchange(m_SceneDocument.context.entityCommand, EntityCommand::None); entityCommand == EntityCommand::None) {
+      entityCommand = panelCommand;
+   }
    // As in other engines' editors: Ctrl+P plays and stops, Ctrl+Shift+P pauses and resumes.
    bool isPlayToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
    bool isPauseToggleRequested = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal);
@@ -2437,11 +2441,9 @@ Editor::DrawMenuBar() {
          }
          ImGui::EndMenu();
       }
-      if (ImGui::MenuItem(PKZL_ICON_COPY " Duplicate", "Ctrl+D", false, m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection))) {
-         isDuplicateRequested = true;
-      }
-      if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del", false, m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection))) {
-         isDeleteRequested = true;
+      ImGui::Separator();
+      if (const EntityCommand chosen = DrawEntityCommandItems(m_SceneDocument.context); chosen != EntityCommand::None) {
+         entityCommand = chosen;
       }
       ImGui::EndMenu();
    }
@@ -2450,10 +2452,10 @@ Editor::DrawMenuBar() {
       m_SceneDocument.Undo();
    } else if (isRedoRequested) {
       m_SceneDocument.Redo();
-   } else if (isDuplicateRequested && m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection) && !IsEditUnderWay()) {
-      DuplicateEntity(m_SceneDocument.context, m_SceneDocument.context.selection);
-   } else if (isDeleteRequested && m_SceneDocument.world.GetScene().IsValid(m_SceneDocument.context.selection) && !IsEditUnderWay()) {
-      DeleteEntity(m_SceneDocument.context, m_SceneDocument.context.selection);
+   } else if (!IsEditUnderWay()) {
+      if (std::string message = RunEntityCommand(m_SceneDocument.context, entityCommand); !message.empty()) {
+         m_Toasts.Show(std::move(message), ToastKind::Warning);
+      }
    }
 
    if (BeginMenuBarMenu("View")) {

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <deque>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,7 +31,16 @@ struct SceneEdit {
    // Parents before their children (see CaptureSubtree), unless some swapped places, when no order
    // has them first both before and after.
    std::vector<EntityChange> changes;
+   // The entities the user acted on, for undoing and redoing to select those that then exist, the
+   // last of them active: a deletion of three entities selects all three when undone, but not their
+   // descendants, which are in changes too. Empty for a step about one entity, or none in
+   // particular: the first of changes that exists is selected.
+   std::vector<Id> subjects;
 };
+
+// The Ids of entities, for SceneEdit::subjects, with the active one last if it is among them, so that
+// undoing and redoing a step leaves the same entity active.
+std::vector<Id> GetSubjects(const EditorContext& context, std::span<const Entity> entities);
 
 // The editor's undo and redo history.
 //
@@ -73,10 +83,10 @@ public:
    void MarkSaved();
    bool IsSaved() const;
 
-   // Reverse or reapply a step, returning the entity it changed for the editor to select: the
-   // first entity in the step that exists afterwards, or null if none does.
-   Entity Undo(Scene& scene, const ComponentRegistry& registry);
-   Entity Redo(Scene& scene, const ComponentRegistry& registry);
+   // Reverse or reapply a step, returning the entities for the editor to select (see
+   // SceneEdit::subjects). Empty if none of them exists afterwards.
+   std::vector<Entity> Undo(Scene& scene, const ComponentRegistry& registry);
+   std::vector<Entity> Redo(Scene& scene, const ComponentRegistry& registry);
 
 private:
    static constexpr std::size_t s_MaxEdits = 256;
@@ -90,13 +100,14 @@ private:
    std::optional<std::size_t> m_Saved = 0;
 };
 
-// Turns edits made in place on one entity, by widgets or the gizmo, into undo steps.
+// Turns edits made in place, by widgets to one entity or by the gizmo to one or several, into undo
+// steps.
 //
 // ImGui widgets and ImGuizmo write straight into the values they are given, so by the time a
 // panel learns that something changed, the old value is gone. The recorder therefore captures
-// the entity's state before the widgets are drawn, each frame, for as long as no edit is under
-// way. That is a copy of a few components per frame, for one entity, which costs nothing
-// worth measuring. When an edit finishes, the state captured before it and the state now
+// the entities' state before the widgets are drawn, each frame, for as long as no edit is under
+// way. That is a copy of a few components per entity per frame, which for one entity costs
+// nothing worth measuring. When an edit finishes, the state captured before it and the state now
 // become one undo step.
 //
 // An edit is under way while a widget is held (a drag, a text field being typed in), so a
@@ -104,9 +115,10 @@ private:
 // checkbox, finish in the frame they happen.
 class EntityEditRecorder {
 public:
-   // Call before drawing anything that may edit entity. Captures its state, unless an edit is
-   // under way.
+   // Call before drawing anything that may edit entity, or entities. Captures their state, unless
+   // an edit is under way.
    void Begin(const Scene& scene, const ComponentRegistry& registry, Entity entity);
+   void Begin(const Scene& scene, const ComponentRegistry& registry, std::span<const Entity> entities);
 
    // Call after. isChanged says whether anything was changed this frame, and isUnderWay
    // whether an edit is still in progress. Once there have been changes and the edit is no
@@ -115,7 +127,7 @@ public:
    void End(EditorContext& context, bool isChanged, bool isUnderWay, std::string_view description);
 
 private:
-   std::optional<EntitySnapshot> m_Before;
+   std::vector<EntitySnapshot> m_Before;
    std::string m_Description;
    bool m_IsChanged = false;
 };

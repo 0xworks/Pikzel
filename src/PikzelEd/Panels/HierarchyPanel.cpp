@@ -2,6 +2,7 @@
 #include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
+#include "PikzelEd/EntityCommandControls.h"
 #include "PikzelEd/EntityEdits.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/Icons.h"
@@ -17,7 +18,9 @@
 #include <array>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -25,14 +28,27 @@ namespace Pikzel {
 
 namespace {
 
+// The entities that dragging entity moves: the whole selection if it is one of it, else it alone. The
+// drag itself carries only entity, which is all that other targets, such as a field that refers to
+// an entity, have a use for.
+std::vector<Entity>
+GetDraggedEntities(const EditorContext& context, const Entity entity) {
+   if (!context.selection.Contains(entity)) {
+      return {entity};
+   }
+   const std::span<const Entity> selected = context.selection.GetEntities();
+   return {selected.begin(), selected.end()};
+}
+
+
 // Call between BeginDragDropTarget and EndDragDropTarget. Returns the entity dropped on
 // newParent (null for the empty space that stands for "no parent") once the mouse is
-// released, if it may be moved there.
+// released, if it, and any entities dragged with it, may be moved there.
 //
 // A target that rejects the entity still claims the drop, without highlighting itself, and
-// shows a "not allowed" cursor. Otherwise the drop would fall through to the larger target
-// behind it, the whole window, and dropping an entity onto one of its own descendants would
-// make it a root.
+// shows a "not allowed" cursor, with the reason in a tooltip. Otherwise the drop would
+// fall through to the larger target behind it, the whole window, and dropping an entity onto one
+// of its own descendants would make it a root.
 Entity
 AcceptEntityDrop(const EditorContext& context, const Entity newParent) {
    const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
@@ -42,9 +58,15 @@ AcceptEntityDrop(const EditorContext& context, const Entity newParent) {
    Id id;
    std::memcpy(&id, peek->Data, sizeof(id));
    const Entity entity = context.scene.FindEntity(id);
-   if (entity.IsNull() || !CanReparent(context, entity, newParent)) {
+   const std::string_view refusal = entity.IsNull() ? "The entity no longer exists" : GetReparentRefusal(context, GetDraggedEntities(context, entity), newParent);
+   if (!refusal.empty()) {
       ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
       ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
+      // Within a drop target, this takes the place of the tooltip that the drag's source draws.
+      if (ImGui::BeginTooltip()) {
+         ImGui::TextColored(Theme::Warning, "%s", std::string(refusal).c_str());
+         ImGui::EndTooltip();
+      }
       return {};
    }
    const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(EntityPayloadType);
@@ -78,11 +100,15 @@ HierarchyPanel::OnImGui(EditorContext& context) {
    // and the tree is scrolled to it once it has been drawn (see DrawEntity).
    m_AncestorsToOpen.clear();
    m_IsScrollToSelectionPending = false;
-   if (context.selection != m_KnownSelection && scene.IsValid(context.selection)) {
-      for (Entity ancestor = scene.GetParent(context.selection); !ancestor.IsNull(); ancestor = scene.GetParent(ancestor)) {
-         m_AncestorsToOpen.push_back(ancestor);
+   const Entity active = context.selection.GetActive();
+   if (active != m_KnownActive) {
+      m_RangeAnchor = active;
+      if (scene.IsValid(active)) {
+         for (Entity ancestor = scene.GetParent(active); !ancestor.IsNull(); ancestor = scene.GetParent(ancestor)) {
+            m_AncestorsToOpen.push_back(ancestor);
+         }
+         m_IsScrollToSelectionPending = true;
       }
-      m_IsScrollToSelectionPending = true;
    }
 
    // The roots are the entities without a parent; each draws its children beneath it. They
@@ -99,22 +125,40 @@ HierarchyPanel::OnImGui(EditorContext& context) {
       }
    });
 
+   m_Rows.clear();
+   m_RangeTarget = {};
    for (const Entity root : roots) {
       DrawEntity(context, root);
    }
+   if (!m_RangeTarget.IsNull()) {
+      context.selection.SetRange(m_Rows, m_RangeAnchor, m_RangeTarget);
+   }
+   if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      m_PressedEntity = {};
+   }
 
-   // Clicking empty space clears the selection.
-   if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
-      context.selection = {};
+   // Clicking empty space clears the selection, unless it is being added to: a Ctrl+click that
+   // just misses a row should not undo the ones before it.
+   const ImGuiIO& io = ImGui::GetIO();
+   if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered() && !io.KeyCtrl && !io.KeyShift) {
+      context.selection.Clear();
    }
 
    // Right-clicking empty space offers to create a root entity, except in a prefab, which keeps
-   // its one root (see IsPrefabRoot).
-   if (!context.isPrefab && ImGui::BeginPopupContextWindow("HierarchyContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
-      if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Entity")) {
-         m_PendingEdit = {.kind = PendingEdit::Kind::Create};
+   // its one root (see IsPrefabRoot), and to paste. Pasting goes beside the active entity, so with
+   // nothing selected it goes to the top, which is what empty space stands for.
+   if (ImGui::BeginPopupContextWindow("HierarchyContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+      if (!context.isPrefab) {
+         if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Entity")) {
+            m_PendingEdit = {.kind = PendingEdit::Kind::Create};
+         }
+         DrawCreatePrimitiveMenu("Create Primitive", {});
+         ImGui::Separator();
       }
-      DrawCreatePrimitiveMenu("Create Primitive", {});
+      if (DrawEntityCommandItem(context, EntityCommand::Paste)) {
+         context.selection.Clear();
+         context.entityCommand = EntityCommand::Paste;
+      }
       ImGui::EndPopup();
    }
 
@@ -137,7 +181,7 @@ HierarchyPanel::OnImGui(EditorContext& context) {
    // Includes selections made by clicking in the panel this frame, so they are not revealed.
    // An edit made below changes the selection afterwards, so the entity it creates or moves
    // is revealed next frame, which opens its new parent.
-   m_KnownSelection = context.selection;
+   m_KnownActive = context.selection.GetActive();
 
    ApplyPendingEdit(context);
 }
@@ -152,9 +196,12 @@ HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
    if (!hasChildren) {
       flags |= ImGuiTreeNodeFlags_Leaf;
    }
-   if (entity == context.selection) {
+   const bool isActive = entity == context.selection.GetActive();
+   const bool isSelected = context.selection.Contains(entity);
+   if (isSelected) {
       flags |= ImGuiTreeNodeFlags_Selected;
    }
+   m_Rows.push_back(entity);
    // ImGui remembers each node's open state, so an ancestor opened here stays open.
    if (std::ranges::contains(m_AncestorsToOpen, entity)) {
       ImGui::SetNextItemOpen(true);
@@ -179,17 +226,19 @@ HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
       // to an instance are not: they are the instance's own.
       const ImVec4 textColor = !isNamed ? Theme::TextDisabled : (scene.Has<PrefabSource>(entity) ? Theme::BrandIndigoLight : Theme::Text);
       const ScopedColor color(ImGuiCol_Text, textColor);
+      ImVec4 highlight = ImGui::GetStyleColorVec4(ImGuiCol_Header);
+      if (isSelected && !isActive) {
+         highlight.w *= 0.5f;
+      }
+      const ScopedColor header(ImGuiCol_Header, highlight);
       isOpen = ImGui::TreeNodeEx("##Entity", flags, "%s", isNamed ? name->Value.c_str() : UnnamedEntityLabel);
    }
-   // Right-clicking selects too, so the context menu acts on what is selected.
-   if ((ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-      context.selection = entity;
-   }
+   HandleEntityClick(context, entity);
    DrawEntityContextMenu(context, entity);
    DrawEntityDragAndDrop(context, entity);
    // Scrolls only if the node is out of view, and then centres it, so there is context
    // around it. The scroll takes effect next frame, when the window is laid out again.
-   if (m_IsScrollToSelectionPending && entity == context.selection) {
+   if (m_IsScrollToSelectionPending && entity == context.selection.GetActive()) {
       ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleCenterY);
       m_IsScrollToSelectionPending = false;
    }
@@ -204,6 +253,45 @@ HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
 
 
 void
+HierarchyPanel::HandleEntityClick(EditorContext& context, const Entity entity) {
+   EntitySelection& selection = context.selection;
+   // Right-clicking selects too, so the context menu acts on what is selected: the whole selection
+   // if the entity is part of it, with the entity as the active one, else the entity alone.
+   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+      if (selection.Contains(entity)) {
+         selection.SetActive(entity);
+      } else {
+         selection.Set(entity);
+      }
+      m_RangeAnchor = entity;
+      return;
+   }
+
+   const ImGuiIO& io = ImGui::GetIO();
+   if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
+      if (io.KeyShift) {
+         m_RangeTarget = entity;
+         return;
+      }
+      m_RangeAnchor = entity;
+      if (io.KeyCtrl) {
+         selection.Toggle(entity);
+      } else if (selection.Contains(entity) && selection.GetEntities().size() > 1) {
+         m_PressedEntity = entity;
+      } else {
+         selection.Set(entity);
+      }
+      return;
+   }
+
+   const bool isDrag = io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] >= io.MouseDragThreshold * io.MouseDragThreshold;
+   if (m_PressedEntity == entity && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::IsItemHovered() && !isDrag) {
+      selection.Set(entity);
+   }
+}
+
+
+void
 HierarchyPanel::DrawEntityContextMenu(EditorContext& context, const Entity entity) {
    if (!ImGui::BeginPopupContextItem()) {
       return;
@@ -211,32 +299,27 @@ HierarchyPanel::DrawEntityContextMenu(EditorContext& context, const Entity entit
    // Prefab actions first: on an instance's entity, its prefab; on any entity, making one.
    if (const Entity instanceRoot = FindPrefabInstanceRoot(context.scene, entity); !instanceRoot.IsNull()) {
       if (instanceRoot != entity && ImGui::MenuItem(PKZL_ICON_CUBE " Select Prefab Instance")) {
-         context.selection = instanceRoot;
+         context.selection.Set(instanceRoot);
       }
       if (ImGui::MenuItem(PKZL_ICON_PENCIL_SIMPLE " Open Prefab")) {
          context.prefabRequest = {.kind = PrefabRequest::Kind::Open, .entity = instanceRoot};
       }
    }
    if (!context.isPrefab) {
-      if (ImGui::MenuItem(PKZL_ICON_PACKAGE " Create Prefab")) {
+      const bool isOnlySelected = context.selection.GetEntities().size() <= 1;
+      if (ImGui::MenuItem(PKZL_ICON_PACKAGE " Create Prefab", nullptr, false, isOnlySelected)) {
          context.prefabRequest = {.kind = PrefabRequest::Kind::Create, .entity = entity};
       }
-      ImGui::SetItemTooltip("Saves the entity and its descendants as a prefab in Assets/Prefabs, and makes them an instance of it");
+      ImGui::SetItemTooltip("%s", isOnlySelected ? "Saves the entity and its descendants as a prefab in Assets/Prefabs, and makes them an instance of it" : "A prefab has exactly one root entity. To make one from several, put them under one entity first.");
    }
    ImGui::Separator();
    if (ImGui::MenuItem(PKZL_ICON_PLUS_SQUARE " Create Child Entity")) {
       m_PendingEdit = {.kind = PendingEdit::Kind::Create, .parent = entity};
    }
    DrawCreatePrimitiveMenu("Create Child Primitive", entity);
-   const bool isPrefabRoot = IsPrefabRoot(context, entity);
-   if (ImGui::MenuItem(PKZL_ICON_COPY " Duplicate", "Ctrl+D", false, !isPrefabRoot)) {
-      m_PendingEdit = {.kind = PendingEdit::Kind::Duplicate, .entity = entity};
-   }
-   if (ImGui::MenuItem(PKZL_ICON_TRASH " Delete", "Del", false, !isPrefabRoot)) {
-      m_PendingEdit = {.kind = PendingEdit::Kind::Delete, .entity = entity};
-   }
-   if (isPrefabRoot) {
-      ImGui::SetItemTooltip("A prefab has exactly one root entity, which cannot be deleted or duplicated");
+   ImGui::Separator();
+   if (const EntityCommand command = DrawEntityCommandItems(context); command != EntityCommand::None) {
+      context.entityCommand = command;
    }
    ImGui::EndPopup();
 }
@@ -264,7 +347,7 @@ HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity
    if (ImGui::BeginDragDropSource()) {
       const Id id = scene.Get<Id>(entity);
       ImGui::SetDragDropPayload(EntityPayloadType, &id, sizeof(id));
-      ImGui::TextUnformatted(GetEntityLabel(scene, entity).c_str());
+      ImGui::TextUnformatted(GetEntitiesLabel(scene, GetDraggedEntities(context, entity)).c_str());
       ImGui::EndDragDropSource();
    }
    if (ImGui::BeginDragDropTarget()) {
@@ -304,15 +387,11 @@ HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
       case PendingEdit::Kind::CreatePrimitive:
          CreatePrimitive(context, edit.shape, edit.parent);
          break;
-      case PendingEdit::Kind::Duplicate:
-         DuplicateEntity(context, edit.entity);
-         break;
-      case PendingEdit::Kind::Delete:
-         DeleteEntity(context, edit.entity);
-         break;
       case PendingEdit::Kind::Reparent:
-         ReparentEntity(context, edit.entity, edit.parent);
-         context.selection = edit.entity;
+         ReparentEntities(context, GetDraggedEntities(context, edit.entity), edit.parent);
+         if (!context.selection.Contains(edit.entity)) {
+            context.selection.Set(edit.entity);
+         }
          break;
       case PendingEdit::Kind::AddModel:
          InstantiateModelAsset(context, edit.model, edit.parent);

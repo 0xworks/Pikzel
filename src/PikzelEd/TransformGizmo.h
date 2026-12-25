@@ -1,22 +1,23 @@
 #pragma once
 
 #include "Pikzel/Scene/Entity.h"
+#include "PikzelEd/GroupTransform.h"
 
 #include <imgui.h>
 
 #include <rtm/types.h>
 
 #include <optional>
+#include <span>
 
 namespace Pikzel {
 
 class Scene;
 struct JiggleBonesCollider;
 struct RagdollShape;
-struct Transform;
 
-// The viewport's transform gizmo: handles drawn over the selected entity that move, turn or
-// scale it when dragged.
+// The viewport's transform gizmo: handles drawn over the active entity that move, turn or
+// scale the selection when dragged.
 //
 // ImGuizmo does the hard parts: drawing the handles at a constant size on screen, finding
 // the one under the mouse, and turning a drag into a new matrix. It works on a world matrix,
@@ -68,12 +69,16 @@ public:
    // style.
    static void BeginFrame();
 
-   // Draws the gizmo for entity into the current window, over the viewport rectangle at
+   // Draws the gizmo on active into the current window, over the viewport rectangle at
    // position (top-left, in screen coordinates) and size, and applies any drag to the
-   // entity's Transform, returning whether it changed. view and projection are those the
+   // Transforms of entities, returning whether they changed. view and projection are those the
    // viewport renders with. When isEnabled is false the gizmo is drawn but ignores the mouse,
    // as while the camera is being moved.
-   bool Draw(Scene& scene, Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
+   //
+   // entities are the topmost of the selected ones (see GetTopmostEntities). Usually that is active
+   // alone. Several are moved together, around active, keeping their places relative to each other
+   // (see GroupTransform); active is then either one of them, or a descendant that is carried along.
+   bool Draw(Scene& scene, Entity active, std::span<const Entity> entities, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, ImVec2 position, ImVec2 size, bool isEnabled);
 
    // Draws the gizmo for a jiggle collider (see JiggleBones) on joint, the joint's world
    // transform without scale, and applies any drag to the collider's Start, End and Radius,
@@ -130,6 +135,11 @@ private:
    float m_ScaleStep = 0.1f;
    // Colliders are small, so they move in finer steps.
    float m_ColliderTranslationStep = 0.01f;
+
+   // While several entities are dragged: where they were when the drag began, and where it has taken
+   // the gizmo since.
+   GroupTransform m_Group;
+   Transform m_GroupPivot;
 
    // A capsule in its joint's space: its middle, the unit direction of its segment, half the
    // segment's length, and its radius.

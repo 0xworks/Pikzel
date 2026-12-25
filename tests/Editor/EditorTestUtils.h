@@ -11,6 +11,7 @@
 #include "Pikzel/Scripting/ScriptFields.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/EditorContext.h"
+#include "PikzelEd/EntityClipboard.h"
 #include "PikzelEd/UndoHistory.h"
 #include "TemporaryDirectory.h"
 
@@ -28,12 +29,13 @@ struct EditorFixture {
    Pikzel::AssetManager assets{{}, jobs};
    Pikzel::AssetDatabase database{MakeProject(directory)};
    Pikzel::PrefabLibrary prefabs{assets, components};
+   Pikzel::EntityClipboard clipboard;
    Pikzel::CollisionLayers collisionLayers;
    std::vector<std::string> scriptClasses;
    std::vector<Pikzel::ScriptClassDescription> scriptClassDescriptions;
    Pikzel::Scene scene{1};
    Pikzel::UndoHistory history;
-   Pikzel::EditorContext context{.scene = scene, .components = components, .history = history, .assetDatabase = database, .assetManager = assets, .prefabs = prefabs, .collisionLayers = collisionLayers, .scriptClasses = scriptClasses, .scriptClassDescriptions = scriptClassDescriptions};
+   Pikzel::EditorContext context{.scene = scene, .components = components, .history = history, .assetDatabase = database, .assetManager = assets, .prefabs = prefabs, .clipboard = clipboard, .collisionLayers = collisionLayers, .scriptClasses = scriptClasses, .scriptClassDescriptions = scriptClassDescriptions};
 
    // The scene's contents as text: every entity with its Id, parent, place among its siblings and
    // saved components. Equal text means equal scenes, as far as a saved file could tell.
@@ -43,11 +45,11 @@ struct EditorFixture {
 
    // Undo and redo as EditorDocument does them, selecting what changed.
    void Undo() {
-      context.selection = history.Undo(scene, components);
+      context.selection.Set(history.Undo(scene, components));
    }
 
    void Redo() {
-      context.selection = history.Redo(scene, components);
+      context.selection.Set(history.Redo(scene, components));
    }
 
    Pikzel::Id GetId(const Pikzel::Entity entity) const {

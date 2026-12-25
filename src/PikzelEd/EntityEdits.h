@@ -5,6 +5,7 @@
 #include "Pikzel/Scene/Entity.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +21,12 @@
 // None of these may be called while the scene is being iterated (inside Scene::Each or
 // Scene::ForEachChild), since they create, destroy or move entities. Panels that draw from
 // inside such a loop note what was asked for and call these afterwards.
+//
+// Those that take a set of entities act on the topmost of them (see GetTopmostEntities), each with
+// its descendants, as one undo step. They do all of what was asked or none of it: where a rule
+// forbids it for any of the entities, a function beside the edit says why, for the panels to show,
+// and the edit must not be made. Doing the part that is allowed would leave the user to work out
+// which of the entities it was.
 namespace Pikzel {
 
 class Scene;
@@ -63,17 +70,50 @@ void RevertPrefabChanges(EditorContext& context, Entity instanceRoot);
 // both) count once.
 void RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<EntitySnapshot> before, std::vector<EntitySnapshot> after);
 
-// Copies entity and all of its descendants (see InstantiateCopies), as the last child of
-// entity's parent, selects the copy and records the step. References within the copied subtree
-// point at the copies; references to anything else still point where they did.
-Entity DuplicateEntity(EditorContext& context, Entity entity);
+// Copies entities and all of their descendants (see InstantiateCopies), each as the last child of its
+// original's parent, selects the copies, the active entity's copy active, and records the step.
+// References within the copied set point at the copies, including from one of entities to another;
+// references to anything else still point where they did. Returns the copies of the topmost
+// entities. GetRootRefusal must be empty.
+std::vector<Entity> DuplicateEntities(EditorContext& context, std::span<const Entity> entities);
 
-// Destroys entity and all of its descendants, as one step. The selection is cleared if it was
-// any of them.
-void DeleteEntity(EditorContext& context, Entity entity);
+// Destroys entities and all of their descendants, removing them from the selection, and records the
+// step. GetRootRefusal must be empty.
+void DeleteEntities(EditorContext& context, std::span<const Entity> entities);
+
+// Puts copies of entities and all of their descendants on the context's clipboard, in place of what
+// was there. Changes nothing in the scene, so it records no step.
+void CopyEntities(EditorContext& context, std::span<const Entity> entities);
+
+// CopyEntities, then DeleteEntities, as one step. Pasting makes new entities, with new Ids, so
+// references to the ones cut from entities left behind are not to the ones pasted: to move entities
+// within a scene, ReparentEntities keeps them. GetRootRefusal must be empty.
+void CutEntities(EditorContext& context, std::span<const Entity> entities);
+
+// Creates copies of what is on the clipboard, selects them and records the step. Returns the
+// topmost of them. GetPasteRefusal must be empty.
+//
+// They go beside the active entity, as the last children of its parent, so that copying and pasting
+// at once does what DuplicateEntities does; at the top if nothing is selected; and under the root of
+// a prefab being edited rather than beside it. Each keeps the place in the world it was copied from,
+// as when reparenting, whatever the parents are, except that one attached to a joint (see Socket)
+// keeps its place on the joint.
+//
+// References within what was copied point at the copies. The others still name the entities they
+// did, which is right in the same scene, where they are found; in another they find nothing, until
+// they are set again. They are kept, rather than cleared, as nothing is lost by it, and pasting back
+// where the entities came from makes them good again.
+//
+// A pasted prefab instance follows its prefab as it is now, keeping what it had changed when it was
+// copied.
+std::vector<Entity> PasteEntities(EditorContext& context);
+
+// Why the clipboard cannot be pasted, for telling the user: a prefab cannot hold prefab instances
+// yet, and must have a root to paste under. Empty if it can be.
+std::string_view GetPasteRefusal(const EditorContext& context);
 
 // A prefab has exactly one root entity (see GetPrefabRoot), so while one is being edited
-// (EditorContext::isPrefab) its root cannot be deleted or duplicated (the copy would be a second
+// (EditorContext::isPrefab) its root cannot be cut, deleted or duplicated (the copy would be a second
 // root), and nothing else can become a root. These say what the panels may offer.
 
 // Whether entity is the root of the prefab being edited. False in a scene.
@@ -84,17 +124,23 @@ bool IsPrefabRoot(const EditorContext& context, Entity entity);
 // a prefab without exactly one root, which nothing can then be added to this way.
 Entity GetTopLevelParent(const EditorContext& context);
 
-// Whether entity can be moved under newParent (null meaning "make it a root"): not under
-// itself or one of its own descendants, which would make the hierarchy a cycle, not where it
-// already is, not to the top of a prefab (see IsPrefabRoot), and not an entity made from a
-// prefab entity, other than an instance's root, since reparenting within instances is not
-// supported yet (see Scene/Prefab.h).
-bool CanReparent(const EditorContext& context, Entity entity, Entity newParent);
+// Why entities cannot be cut, deleted or duplicated, for telling the user: one of them is the root of the
+// prefab being edited. Empty if they can be.
+std::string_view GetRootRefusal(const EditorContext& context, std::span<const Entity> entities);
 
-// Moves entity, with its descendants, to be the last child of newParent, or a root if
-// newParent is null, and records the step. CanReparent must be true.
+// Why entities cannot be moved under newParent (null meaning "make them roots"), for telling the
+// user: not under themselves or their own descendants, which would make the hierarchy a cycle, not
+// to the top of a prefab (see IsPrefabRoot), and not an entity made from a prefab entity, other
+// than an instance's root, since reparenting within instances is not supported yet (see
+// Scene/Prefab.h). Entities already under newParent are no obstacle to moving the others, but if
+// that is all of them there is nothing to do, which is refused too. Empty if they can be moved.
+std::string_view GetReparentRefusal(const EditorContext& context, std::span<const Entity> entities, Entity newParent);
+
+// Moves entities, with their descendants, to be the last children of newParent, or roots if
+// newParent is null, and records the step. Those already there stay where they are.
+// GetReparentRefusal must be empty.
 //
-// The entity keeps its place in the world, as it does in most editors: its Transform is
+// Each entity keeps its place in the world, as it does in most editors: its Transform is
 // recomputed relative to the new parent. Scene::SetParent on its own keeps the Transform
 // instead, which would make the entity jump when the parents' placements differ. The new
 // Transform is exact, whatever the new parent's scale, because the hierarchy never shears (see
@@ -106,6 +152,6 @@ bool CanReparent(const EditorContext& context, Entity entity, Entity newParent);
 // (RetargetAttachment): a sword moves from "mixamorig:RightHand" to "hand_r", still in the
 // hand. Moving between characters of one skeleton, or of skeletons too unlike to map, it keeps
 // its joint name and Transform.
-void ReparentEntity(EditorContext& context, Entity entity, Entity newParent);
+void ReparentEntities(EditorContext& context, std::span<const Entity> entities, Entity newParent);
 
 }

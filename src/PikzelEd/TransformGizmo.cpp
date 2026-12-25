@@ -169,9 +169,15 @@ TransformGizmo::BeginFrame() {
 
 
 bool
-TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
-   const Transform parentWorld = scene.ComputeParentWorldTransform(entity);
-   Transform world = scene.ComputeWorldTransform(entity);
+TransformGizmo::Draw(Scene& scene, const Entity active, const std::span<const Entity> entities, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
+   // A group's handles are where the drag has taken them, rather than where active is, which can
+   // differ when active is carried along by a scaled ancestor.
+   const bool isGroup = entities.size() != 1 || entities.front() != active;
+   if (isGroup && !IsUsing()) {
+      m_Group.Begin(scene, entities, active);
+      m_GroupPivot = m_Group.GetPivotStart();
+   }
+   Transform world = isGroup ? m_GroupPivot : scene.ComputeWorldTransform(active);
 
    const FloatMatrix viewFloats = ToFloats(view);
    const FloatMatrix projectionFloats = ToFloats(projection);
@@ -204,13 +210,19 @@ TransformGizmo::Draw(Scene& scene, const Entity entity, const rtm::matrix4x4f& v
       return false;
    }
 
+   if (isGroup) {
+      ApplyToTransform(m_Operation, ToAffineMatrix(worldFloats), m_GroupPivot);
+      m_Group.Apply(scene, m_GroupPivot);
+      return true;
+   }
+
    // The change is applied to the world transform, which is then expressed relative to the
    // parent. Only the part the operation changes is copied into the entity's Transform: the
    // others come back from RelativeTransform equal up to rounding, and writing them would
    // nudge them a little on every frame of a drag.
    ApplyToTransform(m_Operation, ToAffineMatrix(worldFloats), world);
-   Transform& local = scene.Get<Transform>(entity);
-   const Transform newLocal = RelativeTransform(world, parentWorld, local);
+   Transform& local = scene.Get<Transform>(active);
+   const Transform newLocal = RelativeTransform(world, scene.ComputeParentWorldTransform(active), local);
    switch (m_Operation) {
       case Operation::Translate:
          local.Translation = newLocal.Translation;

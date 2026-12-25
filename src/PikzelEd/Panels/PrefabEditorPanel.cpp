@@ -7,7 +7,7 @@
 #include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
-#include "PikzelEd/EntityEdits.h"
+#include "PikzelEd/EntityCommandControls.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/Toasts.h"
 #include "PikzelEd/ViewportDebugLines.h"
@@ -327,15 +327,15 @@ PrefabEditorPanel::HandleShortcuts() {
       case HistoryAction::None:
          break;
    }
-   // The prefab's root is kept (see IsPrefabRoot), so the shortcuts leave it alone.
-   const bool hasSelection = context.scene.IsValid(context.selection) && !IsPrefabRoot(context, context.selection);
    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S)) {
       Save();
    }
-   if (ImGui::Shortcut(ImGuiKey_Delete) && hasSelection && !IsEditUnderWay()) {
-      DeleteEntity(context, context.selection);
-   } else if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D) && hasSelection && !IsEditUnderWay()) {
-      DuplicateEntity(context, context.selection);
+   const EntityCommand menuCommand = std::exchange(context.entityCommand, EntityCommand::None);
+   const EntityCommand shortcutCommand = ReadEntityShortcuts();
+   if (const EntityCommand command = shortcutCommand != EntityCommand::None ? shortcutCommand : menuCommand; !IsEditUnderWay()) {
+      if (std::string message = RunEntityCommand(context, command); !message.empty()) {
+         m_Toasts.Show(std::move(message), ToastKind::Warning);
+      }
    }
 }
 

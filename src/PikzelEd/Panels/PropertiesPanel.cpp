@@ -76,7 +76,7 @@ AssetId
 FindCollisionMesh(const EditorContext& context, const BoundingBox& meshBounds) {
    const Scene& scene = context.scene;
    const AssetDatabase& assets = context.assetDatabase;
-   if (const MeshInstance* instance = scene.TryGet<MeshInstance>(context.selection)) {
+   if (const MeshInstance* instance = scene.TryGet<MeshInstance>(context.selection.GetActive())) {
       const AssetId id = GetCollisionMeshId(instance->Mesh);
       return assets.FindAsset(id) != nullptr ? id : AssetId{};
    }
@@ -92,7 +92,7 @@ FindCollisionMesh(const EditorContext& context, const BoundingBox& meshBounds) {
       }
       scene.ForEachChild(entity, self);
    };
-   visit(context.selection);
+   visit(context.selection.GetActive());
    const AssetId id = GetCollisionMeshId(model);
    if (!isOneModel || model.IsNull() || assets.FindAsset(id) == nullptr) {
       return {};
@@ -119,7 +119,7 @@ FindCollisionMesh(const EditorContext& context, const BoundingBox& meshBounds) {
 // made from them. Returns whether there were any to fit it to.
 bool
 FitColliderToMeshes(const EditorContext& context, Collider& collider) {
-   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection, context.assetManager);
+   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection.GetActive(), context.assetManager);
    if (!bounds) {
       return false;
    }
@@ -131,7 +131,7 @@ FitColliderToMeshes(const EditorContext& context, Collider& collider) {
       collider.Mesh = mesh;
       return true;
    }
-   FitCollider(collider, bounds->min, bounds->max, context.scene.ComputeWorldTransform(context.selection).Scale);
+   FitCollider(collider, bounds->min, bounds->max, context.scene.ComputeWorldTransform(context.selection.GetActive()).Scale);
    return true;
 }
 
@@ -301,7 +301,7 @@ PropertiesPanel::PropertiesPanel(AnimationSystem& animation, EditScriptCallback 
 void
 PropertiesPanel::OnImGui(EditorContext& context) {
    Scene& scene = context.scene;
-   const Entity entity = context.selection;
+   const Entity entity = context.selection.GetActive();
    if (entity.IsNull() || !scene.IsValid(entity)) {
       // Finishes recording an edit to an entity that was just deselected.
       m_EditRecorder.End(context, false, false, {});
@@ -314,6 +314,11 @@ PropertiesPanel::OnImGui(EditorContext& context) {
    // description of whatever changed first.
    m_EditRecorder.Begin(scene, context.components, entity);
    bool isChanged = false;
+   if (const std::size_t count = context.selection.GetEntities().size(); count > 1) {
+      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+      ImGui::TextWrapped("%s", std::format("{} entities are selected. These are the properties of {}, the last one clicked, and editing them changes only it.", count, GetEntityLabel(scene, entity)).c_str());
+      ImGui::Spacing();
+   }
    std::string editDescription = std::format("Edit {}", GetEntityLabel(scene, entity));
 
    // Identity first: who this entity is. The name is the panel's heading, rather than a
@@ -471,7 +476,7 @@ PropertiesPanel::DrawPrefabBar(EditorContext& context, const Entity entity) {
    }
    if (entity != m_InstanceRoot) {
       if (ImGui::SmallButton("Select Instance")) {
-         context.selection = m_InstanceRoot;
+         context.selection.Set(m_InstanceRoot);
       }
       ImGui::SameLine();
    }
@@ -821,7 +826,7 @@ PropertiesPanel::DrawFieldOrJoint(const FieldDescription& field, void* object, c
    if (field.type != FieldType::String || field.settings.hint != FieldHint::Joint || !field.settings.isEditable) {
       return DrawField(field, object, m_RotationEditor, &context.assetDatabase);
    }
-   const Entity skeletonEntity = FindAnimatedSkeleton(context.scene, context.selection);
+   const Entity skeletonEntity = FindAnimatedSkeleton(context.scene, context.selection.GetActive());
    const SkeletonAsset* skeleton = skeletonEntity.IsNull() ? nullptr : m_Animation.FindSkeleton(context.scene.Get<SkeletonPose>(skeletonEntity).Skeleton);
    const AssetId skeletonId = skeleton == nullptr ? AssetId{} : context.scene.Get<SkeletonPose>(skeletonEntity).Skeleton;
    if (skeletonId != m_FieldJointsSkeleton) {
@@ -936,7 +941,7 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
    std::vector<ScriptFieldEntry> live;
    const bool isLive = context.isPlaying && context.scriptSystem != nullptr;
    if (isLive) {
-      if (const std::optional<std::string> values = context.scriptSystem->GetScriptFields(context.selection)) {
+      if (const std::optional<std::string> values = context.scriptSystem->GetScriptFields(context.selection.GetActive())) {
          live = ReadScriptFields(*values).value_or(std::vector<ScriptFieldEntry>{});
       }
    }
@@ -1002,13 +1007,13 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
          if (isReset) {
             script.Fields = RemoveScriptField(script.Fields, field.name);
             if (isLive) {
-               context.scriptSystem->SetScriptField(context.selection, field.name, field.defaultValue);
+               context.scriptSystem->SetScriptField(context.selection.GetActive(), field.name, field.defaultValue);
             }
             result |= Widgets::GetInstantResult(true);
          } else if (edit) {
             script.Fields = SetScriptField(script.Fields, field.name, value);
             if (isLive) {
-               context.scriptSystem->SetScriptField(context.selection, field.name, value);
+               context.scriptSystem->SetScriptField(context.selection.GetActive(), field.name, value);
             }
             result |= edit;
          }
@@ -1205,7 +1210,7 @@ PropertiesPanel::DrawCollider(const ComponentDescription& description, Collider&
    }
    ImGui::SetItemTooltip("Sizes and centres the shape around the meshes of this entity and the entities below it, in their bind pose. For a convex hull or mesh, chooses the collision mesh made from them.");
    if (collider.Shape == ColliderShape::ConvexHull || collider.Shape == ColliderShape::Mesh) {
-      const RigidBody* body = context.scene.TryGet<RigidBody>(context.selection);
+      const RigidBody* body = context.scene.TryGet<RigidBody>(context.selection.GetActive());
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       if (collider.Mesh.IsNull()) {
          ImGui::TextWrapped("Nothing collides with this until it has a collision mesh. Every imported model has one for each of its meshes that is not skinned, and one for the whole model, unless Cook Collision is off in its import settings.");
@@ -1232,7 +1237,7 @@ PropertiesPanel::DrawCharacterController(const ComponentDescription& description
    // A couple of centimetres is lost in the ground, or in the gap the eye allows between feet and
    // the floor.
    constexpr float tolerance = 0.02f;
-   if (m_FootOffset && m_FootOffset->entity == context.selection && std::abs(m_FootOffset->offset) > tolerance) {
+   if (m_FootOffset && m_FootOffset->entity == context.selection.GetActive() && std::abs(m_FootOffset->offset) > tolerance) {
       const float offset = m_FootOffset->offset;
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::TextWrapped("The model's feet are %.0f cm %s this entity's origin, which is where the character stands, so it will %s. Move its meshes (the entities below this one) to put its feet at the origin, then fit it again.", 100.0f * std::abs(offset), offset > 0.0f ? "above" : "below", offset > 0.0f ? "float above the ground" : "sink into the ground");
@@ -1247,14 +1252,14 @@ PropertiesPanel::DrawCharacterController(const ComponentDescription& description
 // to fit it to.
 bool
 PropertiesPanel::FitCharacter(const EditorContext& context, CharacterController& controller) {
-   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection, context.assetManager);
+   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection.GetActive(), context.assetManager);
    if (!bounds) {
       m_FootOffset.reset();
       return false;
    }
-   const rtm::vector4f scale = context.scene.ComputeWorldTransform(context.selection).Scale;
+   const rtm::vector4f scale = context.scene.ComputeWorldTransform(context.selection.GetActive()).Scale;
    FitCharacterController(controller, bounds->min, bounds->max, scale);
-   m_FootOffset = FootOffset{.entity = context.selection, .offset = GetCharacterFootOffset(bounds->min, scale)};
+   m_FootOffset = FootOffset{.entity = context.selection.GetActive(), .offset = GetCharacterFootOffset(bounds->min, scale)};
    return true;
 }
 
@@ -1445,7 +1450,7 @@ PropertiesPanel::DrawSocket(Socket& socket, const EditorContext& context) {
    }
 
    const Scene& scene = context.scene;
-   const Entity parent = scene.GetParent(context.selection);
+   const Entity parent = scene.GetParent(context.selection.GetActive());
    const SkeletonPose* pose = parent.IsNull() ? nullptr : scene.TryGet<SkeletonPose>(parent);
    const SkeletonAsset* skeleton = pose == nullptr ? nullptr : m_Animation.FindSkeleton(pose->Skeleton);
    const AssetId skeletonId = skeleton == nullptr ? AssetId{} : pose->Skeleton;
@@ -1594,14 +1599,14 @@ PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) 
       return DescribeAsset(assets, id, none);
    };
    const Scene& scene = context.scene;
-   const Entity skeletonEntity = FindAnimatedSkeleton(scene, context.selection);
+   const Entity skeletonEntity = FindAnimatedSkeleton(scene, context.selection.GetActive());
    const AssetId skeletonId = skeletonEntity.IsNull() ? AssetId{} : scene.Get<SkeletonPose>(skeletonEntity).Skeleton;
    const AssetInfo* skeleton = assets.FindAsset(skeletonId);
    if (skeletonEntity.IsNull()) {
       const ScopedColor warning(ImGuiCol_Text, Theme::Warning);
       Widgets::Text("Skeleton", "None below this entity");
    } else {
-      Widgets::Text("Skeleton", skeletonEntity == context.selection ? describe(skeletonId, "None") : std::format("{} (on {})", describe(skeletonId, "None"), GetEntityLabel(scene, skeletonEntity)));
+      Widgets::Text("Skeleton", skeletonEntity == context.selection.GetActive() ? describe(skeletonId, "None") : std::format("{} (on {})", describe(skeletonId, "None"), GetEntityLabel(scene, skeletonEntity)));
    }
    ImGui::SetItemTooltip("The skeleton this Animator plays: the SkeletonPose on this entity, or the first one below it.");
 
@@ -1683,7 +1688,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
    if (animator.Graph.IsNull()) {
       return result;
    }
-   const AnimationGraphInstance* instance = m_Animation.FindGraphInstance(context.scene, context.selection);
+   const AnimationGraphInstance* instance = m_Animation.FindGraphInstance(context.scene, context.selection.GetActive());
    const CompiledAnimationGraph* graph = instance != nullptr ? &instance->GetGraph() : nullptr;
    const std::span<const AnimationGraphInput> inputs = graph != nullptr ? graph->GetInputs() : std::span<const AnimationGraphInput>();
    const std::span<const std::string> clipInputs = graph != nullptr ? graph->GetClipInputs() : std::span<const std::string>();
@@ -1770,7 +1775,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
 
    // Draws one clip, chosen from those made for the skeleton the Animator plays, and reports the
    // edit.
-   const AssetInfo* skeleton = FindAnimatedSkeletonAsset(context.scene, context.assetDatabase, context.selection);
+   const AssetInfo* skeleton = FindAnimatedSkeletonAsset(context.scene, context.assetDatabase, context.selection.GetActive());
    const auto drawClipRow = [&](const std::string& name, AssetId& clip, const bool /*isMuted*/, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
       rows.BeginRow(name.c_str());
@@ -1989,19 +1994,19 @@ PropertiesPanel::DrawAddComponent(const EditorContext& context) {
    const ComponentDescription* added = nullptr;
    bool isAnyListed = false;
    for (const ComponentDescription& description : context.components.GetComponents()) {
-      if (description.isCore || description.type == typeid(Name) || description.type == typeid(PrefabInstance) || description.type == typeid(PrefabSource) || description.has(context.scene, context.selection)) {
+      if (description.isCore || description.type == typeid(Name) || description.type == typeid(PrefabInstance) || description.type == typeid(PrefabSource) || description.has(context.scene, context.selection.GetActive())) {
          continue;
       }
       isAnyListed = true;
       if (ImGui::MenuItem(description.label.c_str())) {
-         description.add(context.scene, context.selection);
+         description.add(context.scene, context.selection.GetActive());
          added = &description;
          // A collider or character starts out sized to the entity's meshes, rather than as a 1 m
          // box or a 1.8 m capsule, which would rarely fit a model.
          if (description.type == typeid(Collider)) {
-            FitColliderToMeshes(context, context.scene.Get<Collider>(context.selection));
+            FitColliderToMeshes(context, context.scene.Get<Collider>(context.selection.GetActive()));
          } else if (description.type == typeid(CharacterController)) {
-            FitCharacter(context, context.scene.Get<CharacterController>(context.selection));
+            FitCharacter(context, context.scene.Get<CharacterController>(context.selection.GetActive()));
          }
       }
    }

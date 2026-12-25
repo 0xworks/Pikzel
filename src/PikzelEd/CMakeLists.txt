@@ -18,8 +18,15 @@ target_sources(
       Autosave.cpp
       EditorContext.h
       EditorContext.cpp
+      EntityClipboard.h
+      EntityCommands.h
+      EntityCommands.cpp
       EntityEdits.h
       EntityEdits.cpp
+      EntitySelection.h
+      EntitySelection.cpp
+      GroupTransform.h
+      GroupTransform.cpp
       SnapshotHistory.h
       UndoHistory.h
       UndoHistory.cpp
@@ -48,6 +55,8 @@ target_sources(
       EditorDocument.cpp
       EditorCamera.h
       EditorCamera.cpp
+      EntityCommandControls.h
+      EntityCommandControls.cpp
       FileDialogs.h
       FileDialogs.cpp
       PhysicsDebugLines.h

@@ -1,7 +1,10 @@
 #pragma once
 
 #include "Pikzel/Scene/Entity.h"
+#include "PikzelEd/EntityCommands.h"
+#include "PikzelEd/EntitySelection.h"
 
+#include <span>
 #include <string>
 #include <vector>
 
@@ -15,6 +18,7 @@ class Scene;
 class ScriptSystem;
 class UndoHistory;
 struct CollisionLayers;
+struct EntityClipboard;
 struct ScriptClassDescription;
 
 // A prefab action that writes files or compiles (see Editor), which a panel asks for and the
@@ -48,6 +52,8 @@ struct EditorContext {
    AssetManager& assetManager;
    // The prefabs the scene's instances were last updated from (see PrefabLibrary.h).
    PrefabLibrary& prefabs;
+   // What was last cut or copied, in this document or another.
+   EntityClipboard& clipboard;
    // The project's collision layers (see Physics/CollisionLayers.h), for showing a layer by name.
    const CollisionLayers& collisionLayers;
    // The full names of the script classes in the project's scripts, sorted, for choosing a Script
@@ -58,9 +64,9 @@ struct EditorContext {
    // The system running the scripts, for their live values while playing; null if .NET could not
    // be started.
    ScriptSystem* scriptSystem = nullptr;
-   // Null when nothing is selected. Whoever destroys an entity clears the selection if it was
-   // the one selected.
-   Entity selection;
+   // Whoever destroys entities removes them from the selection (EntitySelection::RemoveInvalid).
+   // What the game destroys as it plays is removed by the editor before the panels are drawn.
+   EntitySelection selection;
    // Whether the scene is being played rather than edited (see Editor). Panels may still edit
    // it, but what they change is thrown away when play stops.
    bool isPlaying = false;
@@ -73,6 +79,10 @@ struct EditorContext {
    bool isInputCaptured = false;
    // Set by a panel, carried out and cleared by the editor.
    PrefabRequest prefabRequest;
+   // Set by a panel whose menu was used, and carried out as the shortcuts are, on the next frame, by
+   // the editor or the prefab editor, whichever the context belongs to: they can show a toast if
+   // there is something to tell the user.
+   EntityCommand entityCommand = EntityCommand::None;
 };
 
 // What the panels show in place of the name of an entity with no name.
@@ -80,5 +90,7 @@ inline constexpr const char* UnnamedEntityLabel = "<unnamed entity>";
 
 // The entity's name, or UnnamedEntityLabel, for showing in the UI.
 std::string GetEntityLabel(const Scene& scene, Entity entity);
+// What to call a set of entities: the entity's label for one, else how many there are ("3 Entities").
+std::string GetEntitiesLabel(const Scene& scene, std::span<const Entity> entities);
 
 }

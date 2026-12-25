@@ -39,9 +39,9 @@ struct CollisionLayers;
 // A prefab has no lights of its own, as a rule, so the viewport shows it in the renderer's
 // default sky (see SkyLight), exposed for that sky.
 //
-// Shortcuts that edit (Ctrl+Z, Ctrl+Y, Delete, Ctrl+D, Ctrl+S) are claimed for the panel's window
-// while it or anything in it has the focus, which wins over the editor's global shortcuts for the
-// scene (see "Documents" in Editor.h). W, E and R work in its viewport as in the scene's.
+// Shortcuts that edit (undo, redo, save and those of EntityCommands.h) are claimed for the panel's
+// window while it or anything in it has the focus, which wins over the editor's global shortcuts for
+// the scene (see "Documents" in Editor.h). W, E and R work in its viewport as in the scene's.
 //
 // Saving writes the prefab's file and reports it to onSaved, for the editor to compile it: the
 // scene's instances then follow the new version (see "Prefabs" in Editor.h). Unapplied edits are

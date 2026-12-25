@@ -8,6 +8,7 @@
 
 #include <rtm/vector4f.h>
 
+#include <array>
 #include <functional>
 #include <string>
 #include <utility>
@@ -59,9 +60,15 @@ TEST_CASE("Every edit undoes and redoes to exactly the state it left", "[Editor]
    // One of each kind of edit, including edits to entities that undoing destroys and redoing
    // recreates.
    const std::vector<std::function<void()>> edits = {
-      [&] { room = pk::CreateEntity(editor.context, {}); },
-      [&] { lamp = pk::CreateEntity(editor.context, room); },
-      [&] { Rename(editor, lamp, "Lamp"); },
+      [&] {
+         room = pk::CreateEntity(editor.context, {});
+      },
+      [&] {
+         lamp = pk::CreateEntity(editor.context, room);
+      },
+      [&] {
+         Rename(editor, lamp, "Lamp");
+      },
       [&] {
          Edit(editor, lamp, "Move Lamp", [&] {
             scene.Get<pk::Transform>(lamp).Translation = rtm::vector_set(1.0f, 2.0f, 3.0f);
@@ -72,15 +79,23 @@ TEST_CASE("Every edit undoes and redoes to exactly the state it left", "[Editor]
             scene.Add<pk::Light>(lamp, pk::Light{.Intensity = 800.0f});
          });
       },
-      [&] { copy = pk::DuplicateEntity(editor.context, room); },
+      [&] {
+         copy = pk::DuplicateEntities(editor.context, std::array{room}).at(0);
+      },
       [&] {
          Edit(editor, lamp, "Remove Light", [&] {
             scene.Remove<pk::Light>(lamp);
          });
       },
-      [&] { pk::ReparentEntity(editor.context, lamp, copy); },
-      [&] { pk::DeleteEntity(editor.context, copy); },
-      [&] { pk::CreatePrimitive(editor.context, pk::PrimitiveShape::Box, room); },
+      [&] {
+         pk::ReparentEntities(editor.context, std::array{lamp}, copy);
+      },
+      [&] {
+         pk::DeleteEntities(editor.context, std::array{copy});
+      },
+      [&] {
+         pk::CreatePrimitive(editor.context, pk::PrimitiveShape::Box, room);
+      },
    };
    std::vector<std::string> states = {editor.GetState()};
    for (const std::function<void()>& edit : edits) {
@@ -118,8 +133,8 @@ TEST_CASE("Undo and redo do nothing without a step", "[Editor][Undo]") {
    CHECK_FALSE(editor.history.CanRedo());
    CHECK(editor.history.GetUndoDescription().empty());
    CHECK(editor.history.GetRedoDescription().empty());
-   CHECK(editor.history.Undo(editor.scene, editor.components).IsNull());
-   CHECK(editor.history.Redo(editor.scene, editor.components).IsNull());
+   CHECK(editor.history.Undo(editor.scene, editor.components).empty());
+   CHECK(editor.history.Redo(editor.scene, editor.components).empty());
    CHECK(editor.GetState() == state);
    CHECK(editor.history.IsSaved());
 }
@@ -305,7 +320,7 @@ TEST_CASE("A drag over many frames is one step", "[Editor][Undo]") {
    CHECK(editor.history.GetUndoDescription() == "Move Lamp");
    editor.Undo();
    CHECK(editor.GetState() == before);
-   CHECK(editor.context.selection == lamp);
+   CHECK(editor.context.selection.GetActive() == lamp);
    CHECK_FALSE(editor.history.CanUndo());
    editor.Redo();
    CHECK(editor.GetState() == after);
@@ -359,7 +374,7 @@ TEST_CASE("An edit left pending is recorded for the entity it was made to", "[Ed
       REQUIRE(editor.history.CanUndo());
       editor.Undo();
       CHECK(editor.GetState() == before);
-      CHECK(editor.context.selection == lamp);
+      CHECK(editor.context.selection.GetActive() == lamp);
    }
 
    SECTION("Its entity being gone drops it") {
@@ -376,15 +391,62 @@ TEST_CASE("An edit left pending is recorded for the entity it was made to", "[Ed
 }
 
 
-TEST_CASE("Undo and redo return the first entity of the step that exists", "[Editor][Undo]") {
+TEST_CASE("Undoing a deletion returns the entity deleted, and redoing it nothing", "[Editor][Undo]") {
    EditorFixture editor;
    const pk::Entity room = editor.scene.CreateEntity("Room");
    editor.scene.CreateEntity("Lamp", room);
    const pk::Id roomId = editor.GetId(room);
-   pk::DeleteEntity(editor.context, room);
+   pk::DeleteEntities(editor.context, std::array{room});
 
-   const pk::Entity restored = editor.history.Undo(editor.scene, editor.components);
-   CHECK_FALSE(restored.IsNull());
-   CHECK(restored == editor.scene.FindEntity(roomId));
-   CHECK(editor.history.Redo(editor.scene, editor.components).IsNull());
+   const std::vector<pk::Entity> restored = editor.history.Undo(editor.scene, editor.components);
+   REQUIRE(restored.size() == 1);
+   CHECK(restored.front() == editor.scene.FindEntity(roomId));
+   CHECK(editor.history.Redo(editor.scene, editor.components).empty());
+}
+
+
+TEST_CASE("A step without subjects selects the first entity of it that exists", "[Editor][Undo]") {
+   EditorFixture editor;
+   const pk::Entity room = editor.scene.CreateEntity("Room");
+   const pk::Entity lamp = editor.scene.CreateEntity("Lamp");
+   pk::SceneEdit edit{.description = "Change both"};
+   for (const pk::Entity entity : {room, lamp}) {
+      edit.changes.push_back({.before = pk::CaptureEntity(editor.scene, editor.components, entity), .after = pk::CaptureEntity(editor.scene, editor.components, entity)});
+   }
+   edit.changes.front().after.reset();
+   editor.history.Record(std::move(edit));
+   CHECK(editor.history.Undo(editor.scene, editor.components) == std::vector{room});
+   CHECK(editor.history.Redo(editor.scene, editor.components) == std::vector{lamp});
+}
+
+
+TEST_CASE("A drag of several entities is one step, and undoing it keeps them selected", "[Editor][Undo]") {
+   EditorFixture editor;
+   const pk::Entity lamp = editor.scene.CreateEntity("Lamp");
+   const pk::Entity chair = editor.scene.CreateEntity("Chair");
+   const pk::Entity table = editor.scene.CreateEntity("Table");
+   editor.context.selection.Set({table, chair, lamp});
+   const std::array dragged = {lamp, chair};
+   const std::string before = editor.GetState();
+   pk::EntityEditRecorder recorder;
+   for (int frame = 1; frame <= 3; ++frame) {
+      recorder.Begin(editor.scene, editor.components, dragged);
+      for (const pk::Entity entity : dragged) {
+         editor.scene.Get<pk::Transform>(entity).Translation = rtm::vector_set(static_cast<float>(frame), 0.0f, 0.0f);
+      }
+      recorder.End(editor.context, true, frame < 3, "Move 2 Entities");
+   }
+   const std::string after = editor.GetState();
+
+   CHECK(editor.history.GetUndoDescription() == "Move 2 Entities");
+   editor.Undo();
+   CHECK(editor.GetState() == before);
+   CHECK_FALSE(editor.history.CanUndo());
+   CHECK_FALSE(editor.context.selection.Contains(table));
+   CHECK(editor.context.selection.Contains(chair));
+   // The active entity is still the active one, wherever it was among those dragged.
+   CHECK(editor.context.selection.GetActive() == lamp);
+   editor.Redo();
+   CHECK(editor.GetState() == after);
+   CHECK(editor.context.selection.GetActive() == lamp);
 }

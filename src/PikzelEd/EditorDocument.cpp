@@ -13,7 +13,7 @@ namespace Pikzel {
 EditorDocument::EditorDocument(const EditorServices& services, std::vector<InputAction> inputActions)
 : world(services.assetManager, services.frameJobs, std::move(inputActions))
 , prefabs(services.assetManager, services.components)
-, context{.scene = world.GetScene(), .components = services.components, .history = history, .assetDatabase = services.assetDatabase, .assetManager = services.assetManager, .prefabs = prefabs, .collisionLayers = services.collisionLayers, .scriptClasses = services.scriptClasses, .scriptClassDescriptions = services.scriptClassDescriptions} {
+, context{.scene = world.GetScene(), .components = services.components, .history = history, .assetDatabase = services.assetDatabase, .assetManager = services.assetManager, .prefabs = prefabs, .clipboard = services.clipboard, .collisionLayers = services.collisionLayers, .scriptClasses = services.scriptClasses, .scriptClassDescriptions = services.scriptClassDescriptions} {
    // Documents are edited, and only the scene document plays (see "Play mode" in Editor.h).
    world.SetSimulating(false);
 }
@@ -32,7 +32,7 @@ EditorDocument::Replace(Scene scene, std::filesystem::path newPath) {
    world.SetScene(std::move(scene));
    path = std::move(newPath);
    sourceId = {};
-   context.selection = {};
+   context.selection.Clear();
    history.Clear();
 }
 
@@ -48,16 +48,14 @@ EditorDocument::ReplaceContents(const Scene& contents, std::string description) 
    RestoreScene(scene, context.components, after);
    scene.UpdateWorldTransforms();
    RecordEntitiesEdit(context, std::move(description), std::move(before), std::move(after));
-   if (!scene.IsValid(context.selection)) {
-      context.selection = {};
-   }
+   context.selection.RemoveInvalid(scene);
 }
 
 
 void
 EditorDocument::Undo() {
    if (history.CanUndo() && !IsEditUnderWay()) {
-      context.selection = history.Undo(world.GetScene(), context.components);
+      context.selection.Set(history.Undo(world.GetScene(), context.components));
    }
 }
 
@@ -65,7 +63,7 @@ EditorDocument::Undo() {
 void
 EditorDocument::Redo() {
    if (history.CanRedo() && !IsEditUnderWay()) {
-      context.selection = history.Redo(world.GetScene(), context.components);
+      context.selection.Set(history.Redo(world.GetScene(), context.components));
    }
 }
 

@@ -2,6 +2,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelEd/EditorContext.h"
 
+#include <algorithm>
 #include <ranges>
 #include <unordered_set>
 #include <utility>
@@ -28,7 +29,7 @@ GetId(const EntityChange& change) {
 // in a step that replaces the whole scene (see EditorDocument::ReplaceContents), so an entity
 // whose parent is still waiting to be restored is left for the next time round. A side is a tree,
 // so every time round restores something.
-Entity
+std::vector<Entity>
 Apply(Scene& scene, const ComponentRegistry& registry, const SceneEdit& edit, const bool isUndo) {
    const auto getState = [isUndo](const EntityChange& change) -> const std::optional<EntitySnapshot>& {
       return isUndo ? change.before : change.after;
@@ -57,14 +58,38 @@ Apply(Scene& scene, const ComponentRegistry& registry, const SceneEdit& edit, co
       }
    }
 
+   std::vector<Entity> subjects;
+   for (const Id id : edit.subjects) {
+      if (const Entity entity = scene.FindEntity(id); !entity.IsNull()) {
+         subjects.push_back(entity);
+      }
+   }
+   if (!edit.subjects.empty()) {
+      return subjects;
+   }
    for (const EntityChange& change : edit.changes) {
       if (const Entity entity = scene.FindEntity(GetId(change)); !entity.IsNull()) {
-         return entity;
+         return {entity};
       }
    }
    return {};
 }
 
+}
+
+
+std::vector<Id>
+GetSubjects(const EditorContext& context, const std::span<const Entity> entities) {
+   std::vector<Id> subjects;
+   subjects.reserve(entities.size());
+   for (const Entity entity : entities) {
+      subjects.push_back(context.scene.Get<const Id>(entity));
+   }
+   if (const auto active = std::ranges::find(entities, context.selection.GetActive()); active != entities.end()) {
+      const auto found = subjects.begin() + (active - entities.begin());
+      std::rotate(found, found + 1, subjects.end());
+   }
+   return subjects;
 }
 
 
@@ -129,7 +154,7 @@ UndoHistory::IsSaved() const {
 }
 
 
-Entity
+std::vector<Entity>
 UndoHistory::Undo(Scene& scene, const ComponentRegistry& registry) {
    if (!CanUndo()) {
       return {};
@@ -139,7 +164,7 @@ UndoHistory::Undo(Scene& scene, const ComponentRegistry& registry) {
 }
 
 
-Entity
+std::vector<Entity>
 UndoHistory::Redo(Scene& scene, const ComponentRegistry& registry) {
    if (!CanRedo()) {
       return {};
@@ -151,8 +176,18 @@ UndoHistory::Redo(Scene& scene, const ComponentRegistry& registry) {
 
 void
 EntityEditRecorder::Begin(const Scene& scene, const ComponentRegistry& registry, const Entity entity) {
-   if (!m_IsChanged) {
-      m_Before = CaptureEntity(scene, registry, entity);
+   Begin(scene, registry, {&entity, 1});
+}
+
+
+void
+EntityEditRecorder::Begin(const Scene& scene, const ComponentRegistry& registry, const std::span<const Entity> entities) {
+   if (m_IsChanged) {
+      return;
+   }
+   m_Before.clear();
+   for (const Entity entity : entities) {
+      m_Before.push_back(CaptureEntity(scene, registry, entity));
    }
 }
 
@@ -168,15 +203,19 @@ EntityEditRecorder::End(EditorContext& context, const bool isChanged, const bool
    }
    m_IsChanged = false;
 
-   // The entity may be gone, if the edit was left pending while another scene was opened.
-   std::optional<EntitySnapshot> before = std::exchange(m_Before, std::nullopt);
-   const Entity entity = before ? context.scene.FindEntity(before->id) : Entity();
-   if (entity.IsNull()) {
-      return;
-   }
+   // Entities may be gone, if the edit was left pending while another scene was opened.
    SceneEdit edit{.description = std::move(m_Description)};
-   edit.changes.push_back({.before = std::move(before), .after = CaptureEntity(context.scene, context.components, entity)});
-   context.history.Record(std::move(edit));
+   std::vector<Entity> entities;
+   for (EntitySnapshot& before : std::exchange(m_Before, {})) {
+      if (const Entity entity = context.scene.FindEntity(before.id); !entity.IsNull()) {
+         entities.push_back(entity);
+         edit.changes.push_back({.before = std::move(before), .after = CaptureEntity(context.scene, context.components, entity)});
+      }
+   }
+   if (!edit.changes.empty()) {
+      edit.subjects = GetSubjects(context, entities);
+      context.history.Record(std::move(edit));
+   }
 }
 
 }

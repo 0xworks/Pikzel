@@ -173,8 +173,8 @@ MixerPanel::DrawVoices(EditorContext& context) {
       ImGui::TableNextColumn();
       const AssetInfo* clip = context.assetDatabase.FindAsset(voice.clip);
       const bool isValid = context.scene.IsValid(voice.emitter);
-      if (ImGui::Selectable(clip != nullptr ? clip->name.c_str() : "<unknown clip>", isValid && context.selection == voice.emitter, ImGuiSelectableFlags_SpanAllColumns) && isValid) {
-         context.selection = voice.emitter;
+      if (ImGui::Selectable(clip != nullptr ? clip->name.c_str() : "<unknown clip>", isValid && context.selection.Contains(voice.emitter), ImGuiSelectableFlags_SpanAllColumns) && isValid) {
+         context.selection.Set(voice.emitter);
       }
       ImGui::TableNextColumn();
       // An entity just destroyed may still have a voice fading out.

@@ -10,6 +10,7 @@
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scene/Prefab.h"
+#include "PikzelEd/EntityCommands.h"
 #include "PikzelEd/EntityEdits.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,6 +21,7 @@
 #include <rtm/vqvf.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -58,7 +60,7 @@ CheckTransform(const pk::Transform& actual, const pk::Transform& expected) {
 void
 CheckUndoRedo(EditorFixture& editor, const std::string& before, const pk::Id selectedAfterUndo, const pk::Id selectedAfterRedo) {
    const auto getSelectedId = [&editor] {
-      return editor.context.selection.IsNull() ? pk::Id{} : editor.GetId(editor.context.selection);
+      return editor.context.selection.IsEmpty() ? pk::Id{} : editor.GetId(editor.context.selection.GetActive());
    };
    const std::string after = editor.GetState();
    REQUIRE(editor.history.CanUndo());
@@ -69,6 +71,12 @@ CheckUndoRedo(EditorFixture& editor, const std::string& before, const pk::Id sel
    editor.Redo();
    CHECK(editor.GetState() == after);
    CHECK(getSelectedId() == selectedAfterRedo);
+}
+
+
+bool
+CanReparent(const EditorFixture& editor, const pk::Entity entity, const pk::Entity newParent) {
+   return pk::GetReparentRefusal(editor.context, std::array{entity}, newParent).empty();
 }
 
 
@@ -102,7 +110,7 @@ TEST_CASE("Creating an entity selects it and is one step", "[Editor][EntityEdits
       const pk::Entity entity = pk::CreateEntity(editor.context, parent);
       CHECK(editor.scene.Get<pk::Name>(entity).Value == "Entity");
       CHECK(editor.GetChildren(parent).back() == entity);
-      CHECK(editor.context.selection == entity);
+      CHECK(editor.context.selection.GetActive() == entity);
       CHECK(editor.history.GetUndoDescription() == "Create Entity");
       CheckUndoRedo(editor, before, {}, editor.GetId(entity));
    }
@@ -122,7 +130,7 @@ TEST_CASE("Creating a primitive selects it and is one step", "[Editor][EntityEdi
    const pk::Entity sphere = pk::CreatePrimitive(editor.context, pk::PrimitiveShape::Sphere, parent);
    CHECK(editor.scene.GetParent(sphere) == parent);
    CHECK(editor.scene.Has<pk::MeshInstance>(sphere));
-   CHECK(editor.context.selection == sphere);
+   CHECK(editor.context.selection.GetActive() == sphere);
    CheckUndoRedo(editor, before, {}, editor.GetId(sphere));
 }
 
@@ -142,7 +150,7 @@ TEST_CASE("Adding a model is one step holding all its entities", "[Editor][Entit
    REQUIRE_FALSE(root.IsNull());
    CHECK(editor.scene.GetParent(root) == parent);
    CHECK(editor.scene.GetEntityCount() == 4);
-   CHECK(editor.context.selection == root);
+   CHECK(editor.context.selection.GetActive() == root);
 
    // Redoing needs neither the model nor its file.
    editor.assets.Invalidate(id);
@@ -153,13 +161,13 @@ TEST_CASE("Adding a model is one step holding all its entities", "[Editor][Entit
 TEST_CASE("A model or prefab that cannot be loaded changes nothing", "[Editor][EntityEdits]") {
    EditorFixture editor;
    const pk::Entity selected = editor.scene.CreateEntity("Selected");
-   editor.context.selection = selected;
+   editor.context.selection.Set(selected);
    const std::string before = editor.GetState();
 
    CHECK(pk::InstantiateModelAsset(editor.context, s_Missing, {}).IsNull());
    CHECK(pk::InstantiatePrefabAsset(editor.context, s_Missing, {}).IsNull());
    CHECK(editor.GetState() == before);
-   CHECK(editor.context.selection == selected);
+   CHECK(editor.context.selection.GetActive() == selected);
    CHECK_FALSE(editor.history.CanUndo());
 }
 
@@ -178,9 +186,9 @@ TEST_CASE("Duplicating copies the subtree, with references inside it pointing at
    scene.Add<pk::Animator>(player).Targets["robot"] = editor.GetId(robot);
    const std::string before = editor.GetState();
 
-   const pk::Entity copy = pk::DuplicateEntity(editor.context, robot);
+   const pk::Entity copy = pk::DuplicateEntities(editor.context, std::array{robot}).at(0);
    CHECK(editor.GetChildren(room) == std::vector{player, robot, copy});
-   CHECK(editor.context.selection == copy);
+   CHECK(editor.context.selection.GetActive() == copy);
    REQUIRE(editor.GetChildren(copy).size() == 1);
    const pk::Entity handCopy = editor.GetChildren(copy).front();
    CHECK(scene.Get<pk::Name>(handCopy).Value == "Hand");
@@ -213,21 +221,21 @@ TEST_CASE("Deleting an entity deletes its descendants, and undoing brings them b
    const std::string before = editor.GetState();
 
    SECTION("The selection is cleared if it was the entity") {
-      editor.context.selection = lamp;
-      pk::DeleteEntity(editor.context, lamp);
-      CHECK(editor.context.selection.IsNull());
+      editor.context.selection.Set(lamp);
+      pk::DeleteEntities(editor.context, std::array{lamp});
+      CHECK(editor.context.selection.IsEmpty());
    }
 
    SECTION("Or a descendant of it") {
-      editor.context.selection = editor.GetChildren(bulb).front();
-      pk::DeleteEntity(editor.context, lamp);
-      CHECK(editor.context.selection.IsNull());
+      editor.context.selection.Set(editor.GetChildren(bulb).front());
+      pk::DeleteEntities(editor.context, std::array{lamp});
+      CHECK(editor.context.selection.IsEmpty());
    }
 
    SECTION("And kept if it was anything else") {
-      editor.context.selection = room;
-      pk::DeleteEntity(editor.context, lamp);
-      CHECK(editor.context.selection == room);
+      editor.context.selection.Set(room);
+      pk::DeleteEntities(editor.context, std::array{lamp});
+      CHECK(editor.context.selection.GetActive() == room);
    }
 
    CHECK(scene.GetEntityCount() == 1);
@@ -242,7 +250,7 @@ TEST_CASE("Undoing a deletion puts the entity back as its parent's last child", 
    const pk::Entity first = editor.scene.CreateEntity("First", parent);
    const pk::Entity second = editor.scene.CreateEntity("Second", parent);
    const pk::Id firstId = editor.GetId(first);
-   pk::DeleteEntity(editor.context, first);
+   pk::DeleteEntities(editor.context, std::array{first});
    editor.Undo();
    CHECK(editor.GetChildren(parent) == std::vector{second, editor.scene.FindEntity(firstId)});
 }
@@ -265,12 +273,12 @@ TEST_CASE("Reparenting keeps an entity's place in the world", "[Editor][EntityEd
    const std::string before = editor.GetState();
 
    SECTION("Under another parent, as its last child") {
-      pk::ReparentEntity(editor.context, cup, shelf);
+      pk::ReparentEntities(editor.context, std::array{cup}, shelf);
       CHECK(editor.GetChildren(shelf).back() == cup);
    }
 
    SECTION("As a root") {
-      pk::ReparentEntity(editor.context, cup, {});
+      pk::ReparentEntities(editor.context, std::array{cup}, {});
       CHECK(scene.GetParent(cup).IsNull());
    }
 
@@ -308,13 +316,13 @@ TEST_CASE("An entity on a joint moves to the matching joint of another skeleton"
    const std::string before = editor.GetState();
 
    SECTION("Of another rig, mapped and rescaled") {
-      pk::ReparentEntity(editor.context, sword, large);
+      pk::ReparentEntities(editor.context, std::array{sword}, large);
       CHECK(scene.Get<pk::Socket>(sword).Joint == "mixamorig:LeftHand");
       CheckVector(scene.Get<pk::Transform>(sword).Translation, rtm::vector_set(0.0f, 0.2f, 0.4f));
    }
 
    SECTION("Of the same skeleton, unchanged") {
-      pk::ReparentEntity(editor.context, sword, twin);
+      pk::ReparentEntities(editor.context, std::array{sword}, twin);
       CHECK(scene.Get<pk::Socket>(sword).Joint == "LeftHand");
       CheckVector(scene.Get<pk::Transform>(sword).Translation, rtm::vector_set(0.0f, 0.1f, 0.2f));
    }
@@ -330,15 +338,15 @@ TEST_CASE("Moves that would make a cycle, or change nothing, are refused", "[Edi
    const pk::Entity grandchild = editor.scene.CreateEntity("Grandchild", child);
    const pk::Entity other = editor.scene.CreateEntity("Other");
 
-   CHECK_FALSE(pk::CanReparent(editor.context, root, root));
-   CHECK_FALSE(pk::CanReparent(editor.context, root, child));
-   CHECK_FALSE(pk::CanReparent(editor.context, root, grandchild));
-   CHECK_FALSE(pk::CanReparent(editor.context, child, root));
-   CHECK_FALSE(pk::CanReparent(editor.context, root, {}));
+   CHECK_FALSE(CanReparent(editor, root, root));
+   CHECK_FALSE(CanReparent(editor, root, child));
+   CHECK_FALSE(CanReparent(editor, root, grandchild));
+   CHECK_FALSE(CanReparent(editor, child, root));
+   CHECK_FALSE(CanReparent(editor, root, {}));
 
-   CHECK(pk::CanReparent(editor.context, root, other));
-   CHECK(pk::CanReparent(editor.context, child, {}));
-   CHECK(pk::CanReparent(editor.context, grandchild, root));
+   CHECK(CanReparent(editor, root, other));
+   CHECK(CanReparent(editor, child, {}));
+   CHECK(CanReparent(editor, grandchild, root));
 }
 
 
@@ -351,7 +359,7 @@ TEST_CASE("A prefab being edited keeps its one root", "[Editor][EntityEdits][Pre
    SECTION("In a scene, no root is special") {
       CHECK_FALSE(pk::IsPrefabRoot(editor.context, root));
       CHECK(pk::GetTopLevelParent(editor.context).IsNull());
-      CHECK(pk::CanReparent(editor.context, child, {}));
+      CHECK(CanReparent(editor, child, {}));
    }
 
    SECTION("In a prefab, nothing else can become a root") {
@@ -359,8 +367,8 @@ TEST_CASE("A prefab being edited keeps its one root", "[Editor][EntityEdits][Pre
       CHECK(pk::IsPrefabRoot(editor.context, root));
       CHECK_FALSE(pk::IsPrefabRoot(editor.context, child));
       CHECK(pk::GetTopLevelParent(editor.context) == root);
-      CHECK_FALSE(pk::CanReparent(editor.context, child, {}));
-      CHECK(pk::CanReparent(editor.context, grandchild, root));
+      CHECK_FALSE(CanReparent(editor, child, {}));
+      CHECK(CanReparent(editor, grandchild, root));
 
       // Without exactly one root, there is nowhere to add to.
       editor.scene.CreateEntity("Second root");
@@ -374,7 +382,7 @@ TEST_CASE("A prefab being edited keeps its one root", "[Editor][EntityEdits][Pre
       editor.context.isPrefab = true;
       CHECK(pk::InstantiatePrefabAsset(editor.context, s_LampPrefab, root).IsNull());
       CHECK(editor.GetState() == before);
-      CHECK(editor.context.selection == lamp.root);
+      CHECK(editor.context.selection.GetActive() == lamp.root);
       editor.Undo();
       CHECK_FALSE(editor.history.CanUndo());
    }
@@ -386,7 +394,7 @@ TEST_CASE("Adding a prefab instance is one step holding all its entities", "[Edi
    const std::string before = editor.GetState();
    const LampInstance lamp(editor);
    CHECK(editor.scene.Get<pk::PrefabInstance>(lamp.root).Prefab == s_LampPrefab);
-   CHECK(editor.context.selection == lamp.root);
+   CHECK(editor.context.selection.GetActive() == lamp.root);
 
    // Redoing needs neither the prefab nor its file.
    editor.prefabs.Clear();
@@ -399,11 +407,11 @@ TEST_CASE("Only a prefab instance's root, and entities added to it, can be moved
    const LampInstance lamp(editor);
    const pk::Entity room = editor.scene.CreateEntity("Room");
    const pk::Entity moth = editor.scene.CreateEntity("Moth", lamp.bulb);
-   CHECK(pk::CanReparent(editor.context, lamp.root, room));
-   CHECK_FALSE(pk::CanReparent(editor.context, lamp.bulb, room));
-   CHECK_FALSE(pk::CanReparent(editor.context, lamp.bulb, {}));
-   CHECK(pk::CanReparent(editor.context, moth, room));
-   CHECK(pk::CanReparent(editor.context, room, lamp.bulb));
+   CHECK(CanReparent(editor, lamp.root, room));
+   CHECK_FALSE(CanReparent(editor, lamp.bulb, room));
+   CHECK_FALSE(CanReparent(editor, lamp.bulb, {}));
+   CHECK(CanReparent(editor, moth, room));
+   CHECK(CanReparent(editor, room, lamp.bulb));
 }
 
 
@@ -413,7 +421,7 @@ TEST_CASE("Duplicating within a prefab instance adds an entity; duplicating its 
    const std::string before = editor.GetState();
 
    SECTION("Within") {
-      const pk::Entity copy = pk::DuplicateEntity(editor.context, lamp.bulb);
+      const pk::Entity copy = pk::DuplicateEntities(editor.context, std::array{lamp.bulb}).at(0);
       CHECK(editor.scene.GetParent(copy) == lamp.root);
       CHECK_FALSE(editor.scene.Has<pk::PrefabSource>(copy));
       CHECK(editor.scene.Has<pk::PrefabSource>(lamp.bulb));
@@ -421,7 +429,7 @@ TEST_CASE("Duplicating within a prefab instance adds an entity; duplicating its 
    }
 
    SECTION("The root") {
-      const pk::Entity copy = pk::DuplicateEntity(editor.context, lamp.root);
+      const pk::Entity copy = pk::DuplicateEntities(editor.context, std::array{lamp.root}).at(0);
       CHECK(editor.scene.Has<pk::PrefabInstance>(copy));
       CHECK(editor.scene.Has<pk::PrefabSource>(editor.GetChildren(copy).at(0)));
       CHECK(pk::FindPrefabInstances(editor.scene).size() == 2);
@@ -443,12 +451,12 @@ TEST_CASE("Reverting a prefab instance's changes is one step", "[Editor][EntityE
    const std::string before = editor.GetState();
 
    SECTION("One field") {
-      editor.context.selection = lamp.bulb;
+      editor.context.selection.Set(lamp.bulb);
       pk::RevertPrefabChange(editor.context, lamp.bulb, "Light", "intensity");
       CHECK(scene.Get<pk::Light>(lamp.bulb).Intensity == 100.0f);
       CHECK(scene.Get<pk::Light>(lamp.bulb).Range == 3.0f);
       CHECK(scene.IsValid(moth));
-      CHECK(editor.context.selection == lamp.bulb);
+      CHECK(editor.context.selection.GetActive() == lamp.bulb);
       CHECK(editor.history.GetUndoDescription() == "Revert Bulb Light.intensity");
    }
 
@@ -460,12 +468,12 @@ TEST_CASE("Reverting a prefab instance's changes is one step", "[Editor][EntityE
    }
 
    SECTION("Everything, added entities included") {
-      editor.context.selection = moth;
+      editor.context.selection.Set(moth);
       pk::RevertPrefabChanges(editor.context, lamp.root);
       CHECK(scene.Get<pk::Light>(lamp.bulb).Intensity == 100.0f);
       CHECK_FALSE(scene.IsValid(moth));
       // The selected entity went, so the instance is selected in its place.
-      CHECK(editor.context.selection == lamp.root);
+      CHECK(editor.context.selection.GetActive() == lamp.root);
    }
 
    CheckUndoRedo(editor, before, rootId, rootId);
@@ -523,13 +531,13 @@ TEST_CASE("A step for many entities restores parents before children both ways",
    REQUIRE_FALSE(restoredParent.IsNull());
    CHECK(scene.Get<pk::Name>(restoredParent).Value == "Old parent");
    // The first entity in the step, so a parent whatever order the snapshots were given in.
-   CHECK(editor.context.selection == restoredParent);
+   CHECK(editor.context.selection.GetActive() == restoredParent);
    CHECK(editor.GetChildren(restoredParent).size() == 2);
    CHECK(editor.GetChildren(moved).size() == 1);
    CHECK(editor.GetChildren(bystander).empty());
    editor.Redo();
    CHECK(editor.GetState() == stateAfter);
-   CHECK(editor.GetChildren(bystander) == std::vector{editor.context.selection});
+   CHECK(editor.GetChildren(bystander) == std::vector{editor.context.selection.GetActive()});
 }
 
 
@@ -558,4 +566,180 @@ TEST_CASE("Recovering or reverting a whole scene can be undone when a parent and
    CHECK(editor.GetState() == stateAfter);
    editor.Undo();
    CHECK(editor.GetState() == stateBefore);
+}
+
+
+TEST_CASE("Deleting several entities is one step, acting on the topmost", "[Editor][EntityEdits][MultiSelect]") {
+   EditorFixture editor;
+   pk::Scene& scene = editor.scene;
+   const pk::Entity room = scene.CreateEntity("Room");
+   const pk::Entity lamp = scene.CreateEntity("Lamp", room);
+   const pk::Entity bulb = scene.CreateEntity("Bulb", lamp);
+   const pk::Entity chair = scene.CreateEntity("Chair", room);
+   const pk::Entity garden = scene.CreateEntity("Garden");
+   const pk::Id lampId = editor.GetId(lamp);
+   const pk::Id gardenId = editor.GetId(garden);
+   const std::string before = editor.GetState();
+
+   // The lamp's bulb is selected too, but goes with it.
+   editor.context.selection.Set({bulb, lamp, garden});
+   pk::RunEntityCommand(editor.context, pk::EntityCommand::Delete);
+   CHECK(editor.GetChildren(room) == std::vector{chair});
+   CHECK_FALSE(scene.IsValid(garden));
+   CHECK(editor.context.selection.IsEmpty());
+   CHECK(editor.history.GetUndoDescription() == "Delete 2 Entities");
+   const std::string after = editor.GetState();
+
+   editor.Undo();
+   CHECK_FALSE(editor.history.CanUndo());
+   CHECK(scene.GetEntityCount() == 5);
+   // Both are selected again, the active one active.
+   CHECK(editor.context.selection.GetEntities().size() == 2);
+   CHECK(editor.context.selection.Contains(scene.FindEntity(lampId)));
+   CHECK(editor.context.selection.GetActive() == scene.FindEntity(gardenId));
+   CHECK(editor.GetChildren(scene.FindEntity(lampId)).size() == 1);
+   editor.Redo();
+   CHECK(editor.GetState() == after);
+   CHECK(editor.context.selection.IsEmpty());
+   editor.Undo();
+   // As before, but for the lamp being its parent's last child now.
+   scene.SetParent(chair, {});
+   scene.SetParent(chair, room);
+   CHECK(editor.GetState() == before);
+}
+
+
+TEST_CASE("Deleting some of the selected entities leaves the others selected", "[Editor][EntityEdits][MultiSelect]") {
+   EditorFixture editor;
+   const pk::Entity lamp = editor.scene.CreateEntity("Lamp");
+   const pk::Entity chair = editor.scene.CreateEntity("Chair");
+   editor.context.selection.Set({chair, lamp});
+   pk::DeleteEntities(editor.context, std::array{lamp});
+   CHECK(editor.context.selection.GetActive() == chair);
+   CHECK(editor.context.selection.GetEntities().size() == 1);
+}
+
+
+TEST_CASE("Duplicating several entities copies them together, beside their originals", "[Editor][EntityEdits][MultiSelect]") {
+   EditorFixture editor;
+   pk::Scene& scene = editor.scene;
+   const pk::Entity room = scene.CreateEntity("Room");
+   const pk::Entity robot = scene.CreateEntity("Robot", room);
+   const pk::Entity hand = scene.CreateEntity("Hand", robot);
+   const pk::Entity garden = scene.CreateEntity("Garden");
+   const pk::Entity tree = scene.CreateEntity("Tree", garden);
+   scene.Get<pk::Transform>(garden).Translation = rtm::vector_set(5.0f, 0.0f, 0.0f);
+   scene.Get<pk::Transform>(tree).Translation = rtm::vector_set(1.0f, 2.0f, 3.0f);
+   // From one selected subtree into the other, and out of both.
+   scene.Add<pk::Animator>(tree).Targets["hand"] = editor.GetId(hand);
+   scene.Add<pk::Animator>(robot).Targets["tree"] = editor.GetId(tree);
+   scene.Get<pk::Animator>(robot).Targets["room"] = editor.GetId(room);
+   const std::string before = editor.GetState();
+
+   editor.context.selection.Set({tree, hand, robot});
+   const std::vector<pk::Entity> copies = pk::DuplicateEntities(editor.context, editor.context.selection.GetEntities());
+   REQUIRE(copies.size() == 2);
+   const pk::Entity robotCopy = editor.GetChildren(room).at(1);
+   const pk::Entity treeCopy = editor.GetChildren(garden).at(1);
+   CHECK(std::ranges::is_permutation(copies, std::array{robotCopy, treeCopy}));
+   CHECK(scene.GetEntityCount() == 8);
+   CheckTransform(scene.Get<pk::Transform>(treeCopy), scene.Get<pk::Transform>(tree));
+
+   const pk::Entity handCopy = editor.GetChildren(robotCopy).at(0);
+   CHECK(scene.Get<pk::Animator>(treeCopy).Targets.at("hand") == editor.GetId(handCopy));
+   CHECK(scene.Get<pk::Animator>(robotCopy).Targets.at("tree") == editor.GetId(treeCopy));
+   CHECK(scene.Get<pk::Animator>(robotCopy).Targets.at("room") == editor.GetId(room));
+   CHECK(scene.Get<pk::Animator>(tree).Targets.at("hand") == editor.GetId(hand));
+
+   // The copies are selected, that of the active entity active.
+   CHECK(editor.context.selection.GetEntities().size() == 2);
+   CHECK(editor.history.GetUndoDescription() == "Duplicate 2 Entities");
+   CheckUndoRedo(editor, before, {}, editor.GetId(robotCopy));
+   CHECK(editor.context.selection.GetEntities().size() == 2);
+}
+
+
+TEST_CASE("Reparenting several entities is one step, keeping each one's place in the world", "[Editor][EntityEdits][MultiSelect]") {
+   EditorFixture editor;
+   pk::Scene& scene = editor.scene;
+   const pk::Entity table = scene.CreateEntity("Table");
+   scene.Get<pk::Transform>(table) = {.Translation = rtm::vector_set(1.0f, 2.0f, 3.0f), .Scale = rtm::vector_set(2.0f)};
+   const pk::Entity shelf = scene.CreateEntity("Shelf");
+   scene.Get<pk::Transform>(shelf).Translation = rtm::vector_set(-4.0f, 0.0f, 0.0f);
+   const pk::Entity book = scene.CreateEntity("Book", shelf);
+   const pk::Entity cup = scene.CreateEntity("Cup", table);
+   scene.Get<pk::Transform>(cup).Translation = rtm::vector_set(0.5f, 1.0f, 0.0f);
+   const pk::Entity spoon = scene.CreateEntity("Spoon", cup);
+   const pk::Entity vase = scene.CreateEntity("Vase");
+   const pk::Transform cupWorld = scene.ComputeWorldTransform(cup);
+   const pk::Transform vaseWorld = scene.ComputeWorldTransform(vase);
+   const std::string before = editor.GetState();
+
+   // The spoon comes along with its cup, and the book is on the shelf already.
+   const std::array entities = {vase, spoon, book, cup};
+   editor.context.selection.Set({vase, spoon, book, cup});
+   REQUIRE(pk::GetReparentRefusal(editor.context, entities, shelf).empty());
+   pk::ReparentEntities(editor.context, entities, shelf);
+   CHECK(editor.GetChildren(shelf).size() == 3);
+   CHECK(editor.GetChildren(shelf).front() == book);
+   CHECK(scene.GetParent(spoon) == cup);
+   CheckTransform(scene.ComputeWorldTransform(cup), cupWorld);
+   CheckTransform(scene.ComputeWorldTransform(vase), vaseWorld);
+   CHECK(editor.history.GetUndoDescription() == "Reparent 2 Entities");
+   CheckUndoRedo(editor, before, editor.GetId(cup), editor.GetId(cup));
+   CHECK_FALSE(editor.history.CanRedo());
+}
+
+
+TEST_CASE("Several entities are moved only if all of them can be", "[Editor][EntityEdits][MultiSelect]") {
+   EditorFixture editor;
+   const LampInstance lamp(editor);
+   pk::Scene& scene = editor.scene;
+   const pk::Entity room = scene.CreateEntity("Room");
+   const pk::Entity chair = scene.CreateEntity("Chair", room);
+   const pk::Entity stool = scene.CreateEntity("Stool", room);
+
+   // Nothing to do, one that would go under itself, and one that belongs to an instance.
+   CHECK_FALSE(pk::GetReparentRefusal(editor.context, std::array{chair, stool}, room).empty());
+   CHECK_FALSE(pk::GetReparentRefusal(editor.context, std::array{chair, stool}, stool).empty());
+   CHECK_FALSE(pk::GetReparentRefusal(editor.context, std::array{lamp.bulb, chair}, {}).empty());
+   // With its instance, the bulb is no obstacle.
+   CHECK(pk::GetReparentRefusal(editor.context, std::array{lamp.bulb, lamp.root}, room).empty());
+   CHECK(pk::GetReparentRefusal(editor.context, std::array{chair, stool}, lamp.bulb).empty());
+}
+
+
+TEST_CASE("A selection holding a prefab's root cannot be deleted or duplicated", "[Editor][EntityEdits][MultiSelect][Prefab]") {
+   EditorFixture editor;
+   const pk::Entity root = editor.scene.CreateEntity("Root");
+   const pk::Entity a = editor.scene.CreateEntity("A", root);
+   const pk::Entity b = editor.scene.CreateEntity("B", root);
+   editor.context.isPrefab = true;
+   const std::string before = editor.GetState();
+
+   editor.context.selection.Set({a, root});
+   for (const pk::EntityCommand command : {pk::EntityCommand::Delete, pk::EntityCommand::Duplicate}) {
+      CHECK_FALSE(pk::GetEntityCommandRefusal(editor.context, command).empty());
+      CHECK_FALSE(pk::RunEntityCommand(editor.context, command).empty());
+   }
+   CHECK(editor.GetState() == before);
+   CHECK_FALSE(editor.history.CanUndo());
+   CHECK(editor.context.selection.GetEntities().size() == 2);
+
+   editor.context.selection.Set({a, b});
+   CHECK(pk::RunEntityCommand(editor.context, pk::EntityCommand::Duplicate).empty());
+   CHECK(editor.GetChildren(root).size() == 4);
+   CHECK(pk::RunEntityCommand(editor.context, pk::EntityCommand::Delete).empty());
+   CHECK(editor.GetChildren(root) == std::vector{a, b});
+}
+
+
+TEST_CASE("Commands do nothing, quietly, without a selection", "[Editor][EntityEdits][MultiSelect]") {
+   EditorFixture editor;
+   editor.scene.CreateEntity("Lamp");
+   for (const pk::EntityCommand command : {pk::EntityCommand::None, pk::EntityCommand::Delete, pk::EntityCommand::Duplicate}) {
+      CHECK_FALSE(pk::HasEntityCommandTarget(editor.context, command));
+      CHECK(pk::RunEntityCommand(editor.context, command).empty());
+   }
+   CHECK_FALSE(editor.history.CanUndo());
 }

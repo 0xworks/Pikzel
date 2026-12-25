@@ -19,6 +19,7 @@
 #include "PikzelEd/CodeEditor.h"
 #include "PikzelEd/CustomTitleBar.h"
 #include "PikzelEd/EditorDocument.h"
+#include "PikzelEd/EntityClipboard.h"
 #include "PikzelEd/FileDialogs.h"
 #include "PikzelEd/PackageJob.h"
 #include "PikzelEd/Panels/Panel.h"
@@ -182,9 +183,10 @@ struct EditorSettings {
 // selection and file. The scene document is always open; the prefab editor has a second, for the
 // prefab open in it (see "Prefabs" below). The hierarchy, properties and viewport panels edit
 // whichever document's context they are given, so the prefab editor reuses them for its own.
-// Only the scene document plays. Each shortcut that edits (undo, redo, delete, duplicate, save)
-// goes to the document whose panels have the focus: the prefab editor claims them for its window,
-// and the editor's global shortcuts get the rest, for the scene.
+// Only the scene document plays. Each shortcut that edits (undo, redo, cut, copy, paste, delete,
+// duplicate, save) goes to the document whose panels have the focus: the prefab editor claims them
+// for its window, and the editor's global shortcuts get the rest, for the scene. The documents share
+// one clipboard (see EntityClipboard.h), so entities can be copied from one to the other.
 //
 // Prefabs
 // -------
@@ -490,6 +492,9 @@ private:
    // whose context refers to them, and before the asset database, which reads scenes with them as
    // it compiles them, and must not outlive them.
    ComponentRegistry m_Components;
+   // What was last cut or copied, for every document. After the component types, which its
+   // snapshots refer to.
+   EntityClipboard m_Clipboard;
    // The project's sources, and the loader of their compiled assets. Before the scene
    // renderer, which holds handles to assets the manager loaded.
    AssetDatabase m_AssetDatabase;

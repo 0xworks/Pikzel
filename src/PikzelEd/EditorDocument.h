@@ -18,6 +18,7 @@ class AssetManager;
 class ComponentRegistry;
 class JobPool;
 struct CollisionLayers;
+struct EntityClipboard;
 struct ScriptClassDescription;
 
 // What every document's context shares, because it belongs to the editor or the project rather
@@ -26,6 +27,7 @@ struct EditorServices {
    AssetManager& assetManager;
    JobPool& frameJobs;
    const ComponentRegistry& components;
+   EntityClipboard& clipboard;
    const AssetDatabase& assetDatabase;
    const CollisionLayers& collisionLayers;
    const std::vector<std::string>& scriptClasses;
@@ -69,7 +71,7 @@ struct EditorDocument {
    // the step. Whoever renders the document loads any assets the new contents use.
    void ReplaceContents(const Scene& contents, std::string description);
 
-   // Undo or redo the latest step, and select the entity it changed. Ignored in the middle of an
+   // Undo or redo the latest step, and select the entities it changed. Ignored in the middle of an
    // edit, such as a drag, that has not been recorded yet (see IsEditUnderWay).
    void Undo();
    void Redo();
@@ -88,7 +90,7 @@ struct EditorDocument {
 
 // Whether a widget is held, or a gizmo dragged: an edit that will be recorded for undo when it
 // ends. Undoing in the middle of one would restore an earlier state underneath it, so undo,
-// redo, duplicate and delete wait for it.
+// redo and the entity commands (see EntityCommands.h) wait for it.
 bool IsEditUnderWay();
 
 }

@@ -44,6 +44,9 @@ constexpr uint32_t s_InitialSize = 64;
 // The camera preview's size, as a fraction of the panel's width and height.
 constexpr float s_PreviewScale = 0.25f;
 
+// How strongly the selected entities other than the active one are outlined, next to it.
+constexpr float s_FaintOutlineAlpha = 0.5f;
+
 
 Color
 ToColor(const ImVec4& color, const float alpha) {
@@ -51,10 +54,10 @@ ToColor(const ImVec4& color, const float alpha) {
 }
 
 
-// The undo description of a gizmo drag: "Move Lamp", for example.
+// The undo description of a gizmo drag: "Move Lamp" or "Move 3 Entities", for example.
 std::string
-GetGizmoEditDescription(const TransformGizmo::Operation operation, const Scene& scene, const Entity entity) {
-   const std::string label = GetEntityLabel(scene, entity);
+GetGizmoEditDescription(const TransformGizmo::Operation operation, const Scene& scene, const std::span<const Entity> entities) {
+   const std::string label = GetEntitiesLabel(scene, entities);
    switch (operation) {
       case TransformGizmo::Operation::Translate:
          return std::format("Move {}", label);
@@ -140,7 +143,7 @@ ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiR
 , m_Grid(device, ColorFormat, DepthFormat)
 , m_SelectionOutline(device, ColorFormat, s_InitialSize, s_InitialSize)
 , m_ImGuiRenderer(imGuiRenderer)
-, m_IsPickPending(framesInFlight, false)
+, m_PendingPicks(framesInFlight)
 , m_AutoExposure(device, framesInFlight)
 , m_PreviewAutoExposure(device, framesInFlight) {
    // One 4-byte id, in a row padded to the alignment copies need.
@@ -193,13 +196,18 @@ ViewportPanel::RenderScene(const Scene& scene, const std::span<const DebugLine> 
       commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
       m_Grid.Render(view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), ViewportGrid::GetThemeColors());
    }
-   if (!m_OutlinedEntities.empty()) {
+   const auto outline = [&](const std::vector<Entity>& entities, const float alpha) {
+      if (entities.empty()) {
+         return;
+      }
       // The outline's mask pass reuses the depth texture; the barrier orders its depth writes
-      // after the scene's.
+      // after the scene's, and after the other outline's.
       commandList.TransitionTexture(m_DepthTexture, TextureState::DepthAttachment, TextureState::DepthAttachment);
-      const ImVec4& color = Theme::SelectionOutline;
-      m_SelectionOutline.Render(m_SceneRenderer, scene, view, m_OutlinedEntities, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), Color::FromSrgb(color.x, color.y, color.z, color.w), m_OutlineWidth);
-   }
+      m_SelectionOutline.Render(m_SceneRenderer, scene, view, entities, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), ToColor(Theme::SelectionOutline, alpha), m_OutlineWidth);
+   };
+   // The active entity's outline goes over the others'.
+   outline(m_FaintlyOutlinedEntities, s_FaintOutlineAlpha);
+   outline(m_OutlinedEntities, 1.0f);
    // The game's UI is part of the game's view, over everything the game draws; from the editor's
    // camera, it would be a HUD floating over a scene seen from somewhere else.
    if (gameUi && isViewingGameCamera) {
@@ -335,8 +343,8 @@ ViewportPanel::AddCameraFrustums(const Scene& scene) {
       const std::array corners = {corner(-1.0f, -1.0f), corner(1.0f, -1.0f), corner(1.0f, 1.0f), corner(-1.0f, 1.0f)};
       const rtm::vector4f apex = rtm::vector_mul_add(up, 1.6f * halfHeight, center);
 
-      const ImVec4& themeColor = entity == m_Selection ? Theme::Accent : Theme::TextMuted;
-      const Color color = ToColor(themeColor, entity == m_Selection ? 1.0f : 0.6f);
+      const bool isSelected = m_Selection.Contains(entity);
+      const Color color = isSelected ? ToColor(Theme::Accent, 1.0f) : ToColor(Theme::TextMuted, 0.6f);
       const std::array<float, 4> lineColor = {color.r, color.g, color.b, color.a};
       for (size_t i = 0; i < corners.size(); ++i) {
          m_DebugLines.push_back({.from = view.position, .to = corners[i], .color = lineColor});
@@ -357,10 +365,11 @@ ViewportPanel::CameraPreview::CameraPreview(GraphicsDevice& device, const ImGuiR
 
 Entity
 ViewportPanel::GetPreviewCamera(const Scene& scene) const {
-   if (IsViewingGameCamera(scene) || !scene.IsValid(m_Selection) || !scene.Has<Camera>(m_Selection)) {
+   const Entity active = m_Selection.GetActive();
+   if (IsViewingGameCamera(scene) || !scene.IsValid(active) || !scene.Has<Camera>(active)) {
       return {};
    }
-   return m_Selection;
+   return active;
 }
 
 
@@ -446,22 +455,22 @@ ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, const ui
 
    commandList.TransitionTexture(m_EntityIdTexture, TextureState::ColorAttachment, TextureState::CopySource);
    commandList.CopyTextureToBuffer(m_EntityIdTexture, pixel, m_PickBuffers[inFlightIndex], m_PickRowPitch);
-   m_IsPickPending[inFlightIndex] = true;
+   m_PendingPicks[inFlightIndex] = m_PickRequest;
 }
 
 
 void
 ViewportPanel::CollectPick(const Scene& scene, const uint32_t inFlightIndex) {
-   if (!m_IsPickPending[inFlightIndex]) {
+   const std::optional<PickRequest> pick = std::exchange(m_PendingPicks[inFlightIndex], std::nullopt);
+   if (!pick) {
       return;
    }
-   m_IsPickPending[inFlightIndex] = false;
 
    uint32_t id = 0;
    m_PickBuffers[inFlightIndex].Read(std::as_writable_bytes(std::span(&id, 1)));
    // Ids are handles plus one, with 0 for empty space (see SceneRenderer::RenderEntityIds).
    // The entity may have been destroyed since, in which case nothing is found.
-   m_PickedEntity = id == 0 ? Entity{} : scene.FindEntityByHandle(id - 1);
+   m_PickResult = PickResult{.entity = id == 0 ? Entity{} : scene.FindEntityByHandle(id - 1), .isToggle = pick->isToggle};
 }
 
 
@@ -557,31 +566,43 @@ ViewportPanel::OnImGui(EditorContext& context) {
       HandleGizmoShortcuts();
    }
    // A pick finished since the last frame: select what it found, or nothing if it found
-   // empty space.
-   if (m_PickedEntity) {
-      context.selection = *m_PickedEntity;
-      m_PickedEntity.reset();
+   // empty space. A Ctrl+click on empty space, most likely a near miss, changes nothing.
+   if (const std::optional<PickResult> pick = std::exchange(m_PickResult, std::nullopt)) {
+      if (!pick->isToggle) {
+         context.selection.Set(pick->entity);
+      } else if (!pick->entity.IsNull()) {
+         context.selection.Toggle(pick->entity);
+      }
    }
 
-   const bool hasSelection = context.scene.IsValid(context.selection);
+   const Entity active = context.selection.GetActive();
+   const bool hasSelection = context.scene.IsValid(active);
+   // What the gizmo moves, and what is outlined: each with its descendants.
+   const std::vector<Entity> topmost = GetTopmostEntities(context.scene, context.selection.GetEntities());
    // The gizmo works through the editor camera, so it is left out of the game camera's view.
    const bool isGizmoShown = hasSelection && !isViewingGameCamera;
    m_OutlinedEntities.clear();
+   m_FaintlyOutlinedEntities.clear();
    if (hasSelection) {
-      CollectSubtree(context.scene, context.selection, m_OutlinedEntities);
+      CollectSubtree(context.scene, active, m_OutlinedEntities);
+   }
+   for (const Entity entity : topmost) {
+      if (entity != active) {
+         CollectSubtree(context.scene, entity, m_FaintlyOutlinedEntities);
+      }
    }
    m_OutlineWidth = 2.0f * GetUiScale() * framebufferScale.x;
 
-   // A collider belongs to the entity it was chosen on, and lasts no longer than its selection.
-   if (context.selection != m_SelectedColliderEntity) {
+   // A collider belongs to the entity it was chosen on, and lasts no longer than that is active.
+   if (active != m_SelectedColliderEntity) {
       m_SelectedCollider.reset();
-      m_SelectedColliderEntity = context.selection;
+      m_SelectedColliderEntity = active;
    }
    const rtm::matrix4x4f projection = CreatePerspectiveMatrix(m_Camera.GetVerticalFov(), size.x / size.y, m_NearDistance);
    std::optional<size_t> hoveredCollider;
    m_ColliderJoints.clear();
    if (isGizmoShown) {
-      hoveredCollider = DrawColliderHandles(context.scene, context.selection, rtm::matrix_mul(m_Camera.GetViewMatrix(), projection), position, size);
+      hoveredCollider = DrawColliderHandles(context.scene, active, rtm::matrix_mul(m_Camera.GetViewMatrix(), projection), position, size);
    }
    if (m_SelectedCollider && *m_SelectedCollider >= m_ColliderJoints.size()) {
       m_SelectedCollider.reset();
@@ -592,17 +613,18 @@ ViewportPanel::OnImGui(EditorContext& context) {
 
    if (isGizmoShown) {
       // A drag of the gizmo is recorded for undo as one step, when it ends.
-      m_GizmoEditRecorder.Begin(context.scene, context.components, context.selection);
+      const std::span<const Entity> edited = m_SelectedCollider ? std::span(&active, 1) : std::span(topmost);
+      m_GizmoEditRecorder.Begin(context.scene, context.components, edited);
       m_Gizmo.SetSnapping(ImGui::GetIO().KeyCtrl);
       bool isMoved = false;
       std::string description;
       if (m_SelectedCollider) {
-         JiggleBonesCollider& collider = context.scene.Get<JiggleBones>(context.selection).Colliders[*m_SelectedCollider];
+         JiggleBonesCollider& collider = context.scene.Get<JiggleBones>(active).Colliders[*m_SelectedCollider];
          isMoved = m_Gizmo.DrawCollider(collider, m_ColliderJoints[*m_SelectedCollider], m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
          description = GetColliderEditDescription(m_Gizmo.GetOperation(), collider);
       } else {
-         isMoved = m_Gizmo.Draw(context.scene, context.selection, m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
-         description = GetGizmoEditDescription(m_Gizmo.GetOperation(), context.scene, context.selection);
+         isMoved = m_Gizmo.Draw(context.scene, active, topmost, m_Camera.GetViewMatrix(), projection, position, size, !m_IsCameraMoving);
+         description = GetGizmoEditDescription(m_Gizmo.GetOperation(), context.scene, topmost);
       }
       m_GizmoEditRecorder.End(context, isMoved, m_Gizmo.IsUsing(), description);
    } else {
@@ -631,7 +653,7 @@ ViewportPanel::OnImGui(EditorContext& context) {
    } else if (isColliderUnderMouse) {
       isHovered = ImGui::IsWindowHovered();
       ImGui::Dummy(size);
-      const JiggleBonesCollider& collider = context.scene.Get<const JiggleBones>(context.selection).Colliders[*hoveredCollider];
+      const JiggleBonesCollider& collider = context.scene.Get<const JiggleBones>(active).Colliders[*hoveredCollider];
       const bool isSelected = m_SelectedCollider == hoveredCollider;
       if (isHovered) {
          ImGui::SetTooltip("%s", std::format("Collider on {}. Click to {} it.", collider.Joint, isSelected ? "stop editing" : "edit").c_str());
@@ -663,6 +685,7 @@ ViewportPanel::OnImGui(EditorContext& context) {
          m_PickRequest = PickRequest{
             .x = static_cast<uint32_t>(std::max(0.0f, (mouse.x - position.x) * framebufferScale.x)),
             .y = static_cast<uint32_t>(std::max(0.0f, (mouse.y - position.y) * framebufferScale.y)),
+            .isToggle = clickIo.KeyCtrl,
          };
       }
    }
