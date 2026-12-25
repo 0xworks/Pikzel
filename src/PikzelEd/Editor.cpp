@@ -1576,10 +1576,7 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
    }
    m_SceneRenderer.InvalidateAssets(result.changedAssets);
    m_UiRenderer.InvalidateAssets(result.changedAssets);
-   m_SceneDocument.world.GetUi().InvalidateAssets(result.changedAssets);
-   m_SceneDocument.world.GetAnimation().InvalidateAssets(result.changedAssets);
-   m_SceneDocument.world.GetRagdolls().InvalidateAssets(result.changedAssets);
-   m_SceneDocument.world.GetCollisionMeshes().InvalidateAssets(result.changedAssets);
+   m_SceneDocument.world.InvalidateAssets(result.changedAssets);
    for (const std::unique_ptr<Panel>& panel : m_Panels) {
       panel->InvalidateAssets(result.changedAssets);
    }

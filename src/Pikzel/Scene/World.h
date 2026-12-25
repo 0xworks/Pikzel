@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace Pikzel {
@@ -242,6 +243,12 @@ public:
    // The world's Scene stays the same object, and only its contents are replaced, so references
    // to it (GetScene) stay valid.
    void SetScene(Scene scene);
+
+   // Has the world's systems forget the given assets, and what they worked out from them (such as
+   // which joints of a skeleton a character's feet are), so that they are loaded again when next
+   // needed: for after they have been recompiled. Audio is left out: a recompiled sound is heard
+   // once the scene is next set. Call AssetManager::Invalidate as well.
+   void InvalidateAssets(std::span<const AssetId> ids);
 
    // Runs one frame (see above). input is this frame's input, such as a window's
    // (Window::ConsumeInputFrame). deltaTime is how long the last frame took, in seconds.

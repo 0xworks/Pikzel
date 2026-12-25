@@ -45,6 +45,17 @@ World::SetScene(Scene scene) {
 
 
 void
+World::InvalidateAssets(const std::span<const AssetId> ids) {
+   m_Animation.InvalidateAssets(ids);
+   m_Ragdolls.InvalidateAssets(ids);
+   m_CollisionMeshes.InvalidateAssets(ids);
+   m_FootPlacement.InvalidateAssets(ids);
+   m_Jiggle.InvalidateAssets(ids);
+   m_Ui.InvalidateAssets(ids);
+}
+
+
+void
 World::Update(InputFrame input, const float deltaTime) {
    PKZL_PROFILE_FUNCTION();
    // 1. Clock. The scaled frame is limited too, so that a scale above 1 cannot throw the scene

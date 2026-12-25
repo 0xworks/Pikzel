@@ -190,6 +190,10 @@ public:
    // simulation stops.
    void Clear();
 
+   // Forgets the legs resolved on the given skeletons, for after they have been recompiled: a
+   // joint may have another index in the new one, or be gone.
+   void InvalidateAssets(std::span<const AssetId> ids);
+
    // The rays the character on entity cast in the last update, one per leg in the component's
    // order, then one per leg with a toe, in the same order, for tools that draw them. Empty for an
    // entity that placed no feet.

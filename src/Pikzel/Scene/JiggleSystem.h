@@ -84,6 +84,10 @@ public:
    // the next update starts them at rest.
    void Clear();
 
+   // Forgets the chains resolved on the given skeletons, for after they have been recompiled: a
+   // joint may have another index in the new one, or be gone.
+   void InvalidateAssets(std::span<const AssetId> ids);
+
    // The character on entity's chains and colliders as of the last update, for tools that draw
    // them. Empty for an entity with no chains simulated.
    JiggleDebug Inspect(const Scene& scene, Entity entity) const;

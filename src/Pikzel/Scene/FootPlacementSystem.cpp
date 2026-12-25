@@ -561,6 +561,19 @@ FootPlacementSystem::Clear() {
 }
 
 
+void
+FootPlacementSystem::InvalidateAssets(const std::span<const AssetId> ids) {
+   std::erase_if(m_Bodies, [&](const auto& body) {
+      if (!std::ranges::contains(ids, body.second.skeleton)) {
+         return false;
+      }
+      // Joints the new skeleton does not have are reported afresh.
+      m_Reported.erase(body.first);
+      return true;
+   });
+}
+
+
 std::vector<FootPlacementRay>
 FootPlacementSystem::Inspect(const Scene& scene, const Entity entity) const {
    if (entity.IsNull() || !scene.IsValid(entity)) {

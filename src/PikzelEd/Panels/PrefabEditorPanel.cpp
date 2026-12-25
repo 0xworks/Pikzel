@@ -278,8 +278,7 @@ void
 PrefabEditorPanel::InvalidateAssets(const std::span<const AssetId> ids) {
    if (m_Contents) {
       m_Contents->renderer.InvalidateAssets(ids);
-      m_Contents->document.world.GetAnimation().InvalidateAssets(ids);
-      m_Contents->document.world.GetRagdolls().InvalidateAssets(ids);
+      m_Contents->document.world.InvalidateAssets(ids);
    }
 }
 
