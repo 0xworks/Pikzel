@@ -26,6 +26,7 @@ struct RenderQualitySettings {
    uint32_t maxRenderHeight = 0;
    uint32_t sampleCount = 4;
    bool isAmbientOcclusionEnabled = true;
+   bool isAmbientOcclusionHalfResolution = false;
    uint32_t shadowCascadeCount = 4;
    float maxShadowDistance = 0.0f;
    bool isShadowFilterWide = true;

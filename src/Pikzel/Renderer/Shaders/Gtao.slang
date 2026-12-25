@@ -8,6 +8,10 @@
 //
 //   HorizonSearch   view depth          ->  raw, noisy AO
 //   Denoise         raw AO, view depth  ->  AO
+//   Upsample        half-size AO, view depth  ->  full-size AO
+//
+// The first two can work at half the image's size (see GtaoConstants::depthLevel), which leaves
+// them a quarter of the pixels, and is when the third is needed.
 //
 // Ambient occlusion is the cosine-weighted fraction of the hemisphere above a point that is not
 // blocked:
@@ -40,6 +44,8 @@
 //                   space1  descriptor set  (u0)  the AO written
 //                                           (t0)  the view depth, every mip level
 //                                           (t1)  the raw AO
+//
+//   Upsample        as Denoise, with the denoised half-size AO as t1
 
 // Must match GtaoConstants in SceneRenderer.cpp.
 struct GtaoConstants {
@@ -49,9 +55,12 @@ struct GtaoConstants {
    float2 viewScale;
    // The world-space distance within which geometry occludes, in metres.
    float radius;
-   // How many pixels one metre covers at a distance of one metre: half the target's height
-   // times f. Divided by a distance, the pixels per metre there.
+   // How many pixels one metre covers at a distance of one metre: half the height of the level
+   // worked on times f. Divided by a distance, the pixels per metre there.
    float pixelsPerMetre;
+   // The view depth level the horizon search and the denoiser work on, one pixel for each of its
+   // texels: 0 for the image's full size, 1 for half of it. The upsampler goes from level 1 to 0.
+   uint depthLevel;
 };
 
 static const float s_Pi = 3.14159265;
@@ -67,6 +76,9 @@ static const uint s_SliceCount = 3;
 // such as legs, fall between them for some pixels and not their neighbours; the denoiser cannot
 // average that away, and it shows as streaks running away from the occluder. Scaling the count
 // keeps the spacing about the same, so the cost grows with the search's size on screen instead.
+//
+// This and s_MaxSearchPixels are in the full-size image's pixels, whatever level is worked on, so
+// at half size each search reaches as far, in as many steps, and misses no more between them.
 static const uint s_MinStepsPerSide = 4;
 static const uint s_MaxStepsPerSide = 12;
 static const float s_PixelsPerStep = 16.0;
@@ -95,11 +107,16 @@ static const float s_SkyViewDepth = 1.0e6;
 // distance, before the denoiser stops averaging it in.
 static const float s_DenoisePlaneTolerance = 0.02;
 
+// The least weight the upsampler gives one of its four texels, as a fraction of its bilinear one:
+// too little to matter beside any texel on the pixel's own surface.
+static const float s_MinUpsampleWeight = 1.0e-3;
+
 [[vk::push_constant]] ConstantBuffer<GtaoConstants> g_Constants : register(b0, space0);
 // The format attribute tells Vulkan what is stored; D3D12 takes it from the view.
 [format("r8")] RWTexture2D<float> g_Output : register(u0, space1);
 Texture2D<float> g_ViewDepth : register(t0, space1);
-Texture2D<float> g_RawAo : register(t1, space1);
+// The raw AO for the denoiser; the denoised, half-size AO for the upsampler.
+Texture2D<float> g_InputAo : register(t1, space1);
 SamplerState g_PointSampler : register(s0, space1);
 
 // ------------------------------------------------------------------------------------
@@ -114,24 +131,33 @@ float3 GetViewPosition(float2 pixel, float viewDepth, float2 size) {
    return float3(ndc * g_Constants.viewScale * viewDepth, -viewDepth);
 }
 
-float LoadViewDepth(int2 texel, int2 size) {
-   return g_ViewDepth.Load(int3(clamp(texel, int2(0), size - 1), 0));
+// size is the level's, here and below.
+float LoadViewDepth(int2 texel, int2 size, uint level) {
+   return g_ViewDepth.Load(int3(clamp(texel, int2(0), size - 1), level));
 }
 
 // The view-space position at a texel's centre.
-float3 LoadViewPosition(int2 texel, int2 size) {
-   return GetViewPosition(float2(texel) + 0.5, LoadViewDepth(texel, size), float2(size));
+float3 LoadViewPosition(int2 texel, int2 size, uint level) {
+   return GetViewPosition(float2(texel) + 0.5, LoadViewDepth(texel, size, level), float2(size));
+}
+
+// How much a point at position belongs to the surface at p with normal n: 1 on its tangent plane,
+// falling to 0 at tolerance from it. Measured from the plane, rather than by depth alone, so that a
+// sloping floor, whose depth changes from pixel to pixel, counts as one surface, while a step to
+// another does not.
+float GetPlaneWeight(float3 position, float3 p, float3 n, float tolerance) {
+   return saturate(1.0 - abs(dot(position - p, n)) / tolerance);
 }
 
 // The surface's normal, from the positions of the pixel's neighbours: the cross product of the
 // steps to the right and down. On each axis, the step goes to whichever neighbour is nearer in
 // depth, which keeps the normal on the pixel's own surface at a silhouette, where the other
 // neighbour belongs to something else.
-float3 ReconstructNormal(int2 texel, float3 center, int2 size) {
-   const float3 left = LoadViewPosition(texel + int2(-1, 0), size);
-   const float3 right = LoadViewPosition(texel + int2(1, 0), size);
-   const float3 up = LoadViewPosition(texel + int2(0, -1), size);
-   const float3 down = LoadViewPosition(texel + int2(0, 1), size);
+float3 ReconstructNormal(int2 texel, float3 center, int2 size, uint level) {
+   const float3 left = LoadViewPosition(texel + int2(-1, 0), size, level);
+   const float3 right = LoadViewPosition(texel + int2(1, 0), size, level);
+   const float3 up = LoadViewPosition(texel + int2(0, -1), size, level);
+   const float3 down = LoadViewPosition(texel + int2(0, 1), size, level);
    const float3 toRight = abs(right.z - center.z) < abs(center.z - left.z) ? right - center : center - left;
    const float3 toDown = abs(down.z - center.z) < abs(center.z - up.z) ? down - center : center - up;
    // Down (-Y) cross right (+X) is +Z, towards the camera, as a visible surface faces.
@@ -162,14 +188,15 @@ float IntegrateArc(float h, float gamma) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void HorizonSearch(uint3 id : SV_DispatchThreadID) {
+   const uint level = g_Constants.depthLevel;
    uint width, height, mipCount;
-   g_ViewDepth.GetDimensions(0, width, height, mipCount);
+   g_ViewDepth.GetDimensions(level, width, height, mipCount);
    if (id.x >= width || id.y >= height) {
       return;
    }
    const int2 texel = int2(id.xy);
    const int2 size = int2(width, height);
-   const float viewDepth = LoadViewDepth(texel, size);
+   const float viewDepth = LoadViewDepth(texel, size, level);
    // How many pixels the radius covers here. Below about a pixel, nothing can be found.
    const float radiusPixels = g_Constants.radius * g_Constants.pixelsPerMetre / viewDepth;
    if (viewDepth >= s_SkyViewDepth || radiusPixels < 1.0) {
@@ -180,7 +207,7 @@ void HorizonSearch(uint3 id : SV_DispatchThreadID) {
    const float2 pixel = float2(texel) + 0.5;
    const float3 p = GetViewPosition(pixel, viewDepth, float2(size));
    const float3 v = normalize(-p);
-   const float3 n = ReconstructNormal(texel, p, size);
+   const float3 n = ReconstructNormal(texel, p, size, level);
 
    // This pixel's place in the 4x4 noise pattern: a rotation for its slices, and a jitter for
    // its steps, from a permutation of the same 16 values (7 is coprime with 16).
@@ -192,10 +219,13 @@ void HorizonSearch(uint3 id : SV_DispatchThreadID) {
    // radius: weight = saturate(distance * falloffScale + falloffBias).
    const float falloffScale = -1.0 / (g_Constants.radius * s_FalloffRange);
    const float falloffBias = 1.0 / s_FalloffRange;
-   const float searchPixels = min(radiusPixels, s_MaxSearchPixels);
-   const uint stepsPerSide = clamp(uint(ceil(searchPixels / s_PixelsPerStep)), s_MinStepsPerSide, s_MaxStepsPerSide);
+   // The full-size image's pixels, along each axis, that one of this level's covers.
+   const float pixelScale = float(1u << level);
+   const float searchPixels = min(radiusPixels, s_MaxSearchPixels / pixelScale);
+   const uint stepsPerSide = clamp(uint(ceil(searchPixels * pixelScale / s_PixelsPerStep)), s_MinStepsPerSide, s_MaxStepsPerSide);
    const float minStep = s_MinStepPixels / searchPixels;
-   const float maxMip = float(mipCount - 1);
+   // Levels coarser than the one worked on.
+   const float maxMip = float(mipCount - 1 - level);
 
    float visibility = 0.0;
    for (uint slice = 0; slice < s_SliceCount; ++slice) {
@@ -235,7 +265,7 @@ void HorizonSearch(uint3 id : SV_DispatchThreadID) {
 
          for (int side = 0; side < 2; ++side) {
             const float2 samplePixel = side == 0 ? pixel + offset : pixel - offset;
-            const float sampleDepth = g_ViewDepth.SampleLevel(g_PointSampler, samplePixel / float2(size), mip);
+            const float sampleDepth = g_ViewDepth.SampleLevel(g_PointSampler, samplePixel / float2(size), float(level) + mip);
             const float3 delta = GetViewPosition(samplePixel, sampleDepth, float2(size)) - p;
             const float distance = length(delta);
             // A distant sample fades towards the lowest horizon, as if nothing were there.
@@ -270,27 +300,26 @@ void HorizonSearch(uint3 id : SV_DispatchThreadID) {
 // the pattern's 16 cells exactly once in total (the two outer taps on an axis are 4 apart, so in
 // the same cell), and, unlike a 4x4 box, is centred on the pixel.
 //
-// A neighbour only counts if it lies near the centre pixel's tangent plane, measured from its
-// position rather than its depth alone, so that a sloping floor, whose depth changes from pixel
-// to pixel, still blurs, while a step to another surface does not. Next to such an edge, the
-// pattern is not fully averaged, and may show faintly.
+// A neighbour only counts if it lies near the centre pixel's tangent plane (see GetPlaneWeight).
+// Next to an edge, the pattern is not fully averaged, and may show faintly.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void Denoise(uint3 id : SV_DispatchThreadID) {
+   const uint level = g_Constants.depthLevel;
    uint width, height, mipCount;
-   g_ViewDepth.GetDimensions(0, width, height, mipCount);
+   g_ViewDepth.GetDimensions(level, width, height, mipCount);
    if (id.x >= width || id.y >= height) {
       return;
    }
    const int2 texel = int2(id.xy);
    const int2 size = int2(width, height);
-   const float viewDepth = LoadViewDepth(texel, size);
+   const float viewDepth = LoadViewDepth(texel, size, level);
    if (viewDepth >= s_SkyViewDepth) {
       g_Output[id.xy] = 1.0;
       return;
    }
    const float3 p = GetViewPosition(float2(texel) + 0.5, viewDepth, float2(size));
-   const float3 n = ReconstructNormal(texel, p, size);
+   const float3 n = ReconstructNormal(texel, p, size, level);
    const float tolerance = s_DenoisePlaneTolerance * viewDepth;
 
    float aoSum = 0.0;
@@ -298,13 +327,69 @@ void Denoise(uint3 id : SV_DispatchThreadID) {
    for (int y = -2; y <= 2; ++y) {
       for (int x = -2; x <= 2; ++x) {
          const int2 neighbour = clamp(texel + int2(x, y), int2(0), size - 1);
-         const float3 position = LoadViewPosition(neighbour, size);
+         const float3 position = LoadViewPosition(neighbour, size, level);
          const float kernel = (abs(x) == 2 ? 0.5 : 1.0) * (abs(y) == 2 ? 0.5 : 1.0);
-         const float weight = kernel * saturate(1.0 - abs(dot(position - p, n)) / tolerance);
-         aoSum += g_RawAo.Load(int3(neighbour, 0)) * weight;
+         const float weight = kernel * GetPlaneWeight(position, p, n, tolerance);
+         aoSum += g_InputAo.Load(int3(neighbour, 0)) * weight;
          weightSum += weight;
       }
    }
    // The centre lies on its own plane, so weightSum is at least 1.
+   g_Output[id.xy] = aoSum / weightSum;
+}
+
+// ------------------------------------------------------------------------------------
+// Upsampling
+// ------------------------------------------------------------------------------------
+
+// Enlarges half-size AO to the image's size. Ordinary bilinear filtering blends the four nearest
+// texels by how close they are, which at a silhouette would smear one surface's AO over another: a
+// dark halo around a character in front of a corner, say. So this is a joint bilateral filter: each
+// texel also counts by how near it lies to the pixel's own surface, which the full-size depth
+// gives. Edges then stay as sharp as the image, and only the AO within a surface, which changes
+// slowly, comes from fewer pixels.
+//
+// Something too thin for the half-size depth to hold has none of the four on its surface. Their
+// weights are then all at their least, which leaves plain bilinear filtering.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void Upsample(uint3 id : SV_DispatchThreadID) {
+   uint width, height, mipCount;
+   g_ViewDepth.GetDimensions(0, width, height, mipCount);
+   if (id.x >= width || id.y >= height) {
+      return;
+   }
+   const int2 texel = int2(id.xy);
+   const int2 size = int2(width, height);
+   const float viewDepth = LoadViewDepth(texel, size, 0);
+   if (viewDepth >= s_SkyViewDepth) {
+      g_Output[id.xy] = 1.0;
+      return;
+   }
+   const float3 p = GetViewPosition(float2(texel) + 0.5, viewDepth, float2(size));
+   const float3 n = ReconstructNormal(texel, p, size, 0);
+   const float tolerance = s_DenoisePlaneTolerance * viewDepth;
+
+   uint halfWidth, halfHeight;
+   g_ViewDepth.GetDimensions(1, halfWidth, halfHeight, mipCount);
+   const int2 halfSize = int2(halfWidth, halfHeight);
+   // The pixel's centre among the centres of the half-size texels.
+   const float2 halfTexel = (float2(texel) + 0.5) * 0.5 - 0.5;
+   const int2 base = int2(floor(halfTexel));
+   const float2 fraction = halfTexel - float2(base);
+
+   float aoSum = 0.0;
+   float weightSum = 0.0;
+   for (int y = 0; y < 2; ++y) {
+      for (int x = 0; x < 2; ++x) {
+         const int2 neighbour = clamp(base + int2(x, y), int2(0), halfSize - 1);
+         // Half-size texel i covers pixels 2i and 2i + 1, so its centre is at 2i + 1 in pixels.
+         const float3 position = GetViewPosition(float2(neighbour) * 2.0 + 1.0, LoadViewDepth(neighbour, halfSize, 1), float2(size));
+         const float bilinear = (x == 0 ? 1.0 - fraction.x : fraction.x) * (y == 0 ? 1.0 - fraction.y : fraction.y);
+         const float weight = bilinear * max(GetPlaneWeight(position, p, n, tolerance), s_MinUpsampleWeight);
+         aoSum += g_InputAo.Load(int3(neighbour, 0)) * weight;
+         weightSum += weight;
+      }
+   }
    g_Output[id.xy] = aoSum / weightSum;
 }

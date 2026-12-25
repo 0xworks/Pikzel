@@ -353,9 +353,14 @@ private:
       std::optional<Texture> viewDepth;
       std::optional<Texture> rawAmbientOcclusion;
       std::optional<Texture> ambientOcclusion;
+      // At half resolution (see SceneView::isAmbientOcclusionHalfResolution), the noisy result is
+      // half the size, the denoiser writes this, also half the size, and the upsampler enlarges it
+      // into ambientOcclusion. Otherwise there is none.
+      std::optional<Texture> halfAmbientOcclusion;
       std::vector<DescriptorSet> gtaoDepthSets;
       DescriptorSet gtaoHorizonSearchSet;
       DescriptorSet gtaoDenoiseSet;
+      DescriptorSet gtaoUpsampleSet;
       // Automatic exposure's histogram of the HDR target (see MeasureExposure), and the set its
       // passes share.
       Texture exposureHistogram;
@@ -478,8 +483,9 @@ private:
 
    // Makes the view's HDR target, bloom chain and scene colour chain for a target of this size,
    // if it has none of that size yet, and points its descriptor sets at them. With more than
-   // one sample, makes its multisampled targets too, else releases them.
-   void PrepareViewTargets(ViewResources& resources, uint32_t width, uint32_t height, uint32_t sampleCount, bool isScaled);
+   // one sample, makes its multisampled targets too, else releases them. Makes them all again if
+   // isAmbientOcclusionHalfResolution has changed, which is rare: it comes with a quality preset.
+   void PrepareViewTargets(ViewResources& resources, uint32_t width, uint32_t height, uint32_t sampleCount, bool isScaled, bool isAmbientOcclusionHalfResolution);
 
    // Records the ambient occlusion passes (see Gtao.slang), from the depth prepass's depth (in
    // the ShaderResource state) into the view's ambient occlusion texture, which they leave in
@@ -560,6 +566,7 @@ private:
    Pipeline m_GtaoDownsampleDepthPipeline;
    Pipeline m_GtaoHorizonSearchPipeline;
    Pipeline m_GtaoDenoisePipeline;
+   Pipeline m_GtaoUpsamplePipeline;
    // From each view's HDR target to the caller's.
    Pipeline m_ToneMapPipeline;
    // Automatic exposure's histogram passes (see ExposureHistogram.slang), which share a layout.

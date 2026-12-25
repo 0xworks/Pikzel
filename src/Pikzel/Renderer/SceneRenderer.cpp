@@ -370,14 +370,14 @@ enum GtaoDepthBinding : uint32_t {
    GtaoDepthBindingInput,
 };
 
-// Positions of the ranges in the horizon search's and the denoiser's descriptor sets, as in
-// Gtao.slang. They differ only in the third: the horizon search's point sampler, the
-// denoiser's raw AO.
+// Positions of the ranges in the horizon search's, the denoiser's and the upsampler's descriptor
+// sets, as in Gtao.slang. They differ only in the third: the horizon search's point sampler, the
+// others' AO to filter.
 enum GtaoBinding : uint32_t {
    GtaoBindingOutput,
    GtaoBindingViewDepth,
    GtaoBindingSampler = 2,
-   GtaoBindingRawAmbientOcclusion = 2,
+   GtaoBindingInputAmbientOcclusion = 2,
 };
 
 // Mirrors DepthConstants in GtaoDepth.slang.
@@ -393,11 +393,13 @@ struct GtaoConstants {
    std::array<float, 2> viewScale = {};
    float radius = 0.0f;
    float pixelsPerMetre = 0.0f;
+   uint32_t depthLevel = 0;
 };
 
 static_assert(offsetof(GtaoConstants, radius) == 8);
 static_assert(offsetof(GtaoConstants, pixelsPerMetre) == 12);
-static_assert(sizeof(GtaoConstants) == 16);
+static_assert(offsetof(GtaoConstants, depthLevel) == 16);
+static_assert(sizeof(GtaoConstants) == 20);
 
 // Positions of the descriptor sets in the pipeline layout (see CreatePipeline). The shadow
 // pipelines use the same positions.
@@ -728,9 +730,9 @@ CreateGtaoDepthPipeline(GraphicsDevice& device, const char* entryPoint) {
 }
 
 
-// The horizon search or the denoiser, the compute shader entryPoint of Gtao.slang: the AO written
-// u0 and the view depth t0, then third, in space1, in the order of GtaoBinding. The horizon
-// search's third is a sampler (s0), the denoiser's the raw AO (t1).
+// The horizon search, the denoiser or the upsampler, the compute shader entryPoint of Gtao.slang:
+// the AO written u0 and the view depth t0, then third, in space1, in the order of GtaoBinding. The
+// horizon search's third is a sampler (s0), the others' the AO they filter (t1).
 Pipeline
 CreateGtaoPipeline(GraphicsDevice& device, const char* entryPoint, const DescriptorRange& third) {
    const Shader computeShader(device, "Gtao", entryPoint);
@@ -1222,6 +1224,7 @@ SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManager& assets, const
 , m_GtaoDownsampleDepthPipeline(CreateGtaoDepthPipeline(device, "DownsampleDepth"))
 , m_GtaoHorizonSearchPipeline(CreateGtaoPipeline(device, "HorizonSearch", {.type = DescriptorType::Sampler, .baseRegister = 0}))
 , m_GtaoDenoisePipeline(CreateGtaoPipeline(device, "Denoise", {.type = DescriptorType::Texture, .baseRegister = 1}))
+, m_GtaoUpsamplePipeline(CreateGtaoPipeline(device, "Upsample", {.type = DescriptorType::Texture, .baseRegister = 1}))
 , m_ToneMapPipeline(CreateToneMapPipeline(device, settings.colorFormat))
 , m_ExposureHistogramClearPipeline(CreateExposureHistogramPipeline(device, "Clear"))
 , m_ExposureHistogramPipeline(CreateExposureHistogramPipeline(device, "Accumulate"))
@@ -2182,6 +2185,7 @@ SceneRenderer::AcquireViewResources() {
          .toneMapSet = DescriptorSet(m_Device, m_ToneMapPipeline, 0),
          .gtaoHorizonSearchSet = DescriptorSet(m_Device, m_GtaoHorizonSearchPipeline, 0),
          .gtaoDenoiseSet = DescriptorSet(m_Device, m_GtaoDenoisePipeline, 0),
+         .gtaoUpsampleSet = DescriptorSet(m_Device, m_GtaoUpsamplePipeline, 0),
          .exposureHistogram = Texture(m_Device, TextureSettings{.width = ExposureHistogramBinCount, .height = 1, .format = Format::R32Uint, .usage = TextureUsage::Storage}),
          .exposureHistogramSet = DescriptorSet(m_Device, m_ExposureHistogramPipeline, 0),
       };
@@ -2480,7 +2484,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    }
 
    const ScenePipelines& pipelines = GetScenePipelines(sampleCount);
-   PrepareViewTargets(resources, width, height, sampleCount, isScaled);
+   PrepareViewTargets(resources, width, height, sampleCount, isScaled, view.isAmbientOcclusionHalfResolution);
 
    // The depth prepass: the opaque surfaces' depth, from the camera, before the main pass, for
    // the screen-space passes that need the scene's depth before it is shaded (see "Depth
@@ -2748,7 +2752,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
 // resources are only reused once the GPU has finished the frame that last used them, so nothing
 // still reads it.
 void
-SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width, const uint32_t height, const uint32_t sampleCount, const bool isScaled) {
+SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width, const uint32_t height, const uint32_t sampleCount, const bool isScaled, const bool isAmbientOcclusionHalfResolution) {
    // Attachments only: they are drawn into and resolved, never sampled (see "Multisampling" in
    // Texture.h).
    if (sampleCount == 1) {
@@ -2765,7 +2769,9 @@ SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width
       resources.scaledDepth.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = m_DepthFormat, .usage = TextureUsage::DepthAttachment});
    }
 
-   if (resources.hdrTarget && resources.hdrTarget->GetWidth() == width && resources.hdrTarget->GetHeight() == height) {
+   // The half-size level is made from the full-size one, so an image a pixel wide or high has none.
+   const bool isAmbientOcclusionHalved = isAmbientOcclusionHalfResolution && std::min(width, height) > 1;
+   if (resources.hdrTarget && resources.hdrTarget->GetWidth() == width && resources.hdrTarget->GetHeight() == height && resources.halfAmbientOcclusion.has_value() == isAmbientOcclusionHalved) {
       return;
    }
    resources.hdrTarget.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = s_HdrFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
@@ -2823,15 +2829,24 @@ SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width
    // Blended surfaces read every level, through one view, choosing the level by roughness.
    resources.frameSet.SetTexture(FrameBindingSceneColor, sceneColor);
 
-   // Ambient occlusion's textures, full size (see RenderAmbientOcclusion). Storage, to be written
-   // by its passes; ShaderResource, to be read by the next.
+   // Ambient occlusion's textures (see RenderAmbientOcclusion): full size, but for those the
+   // horizon search and the denoiser write at half resolution. Storage, to be written by its
+   // passes; ShaderResource, to be read by the next.
    uint32_t viewDepthMipCount = 1;
    while (viewDepthMipCount < s_MaxViewDepthMipCount && (std::min(width, height) >> viewDepthMipCount) > 0) {
       ++viewDepthMipCount;
    }
    resources.viewDepth.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = Format::R32Float, .usage = TextureUsage::ShaderResource | TextureUsage::Storage, .mipCount = viewDepthMipCount});
-   resources.rawAmbientOcclusion.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = Format::R8Unorm, .usage = TextureUsage::ShaderResource | TextureUsage::Storage});
-   resources.ambientOcclusion.emplace(m_Device, TextureSettings{.width = width, .height = height, .format = Format::R8Unorm, .usage = TextureUsage::ShaderResource | TextureUsage::Storage});
+   const auto createAmbientOcclusion = [&](std::optional<Texture>& texture, const uint32_t mip) {
+      texture.emplace(m_Device, TextureSettings{.width = GetMipDimension(width, mip), .height = GetMipDimension(height, mip), .format = Format::R8Unorm, .usage = TextureUsage::ShaderResource | TextureUsage::Storage});
+   };
+   createAmbientOcclusion(resources.rawAmbientOcclusion, isAmbientOcclusionHalved ? 1 : 0);
+   createAmbientOcclusion(resources.ambientOcclusion, 0);
+   if (isAmbientOcclusionHalved) {
+      createAmbientOcclusion(resources.halfAmbientOcclusion, 1);
+   } else {
+      resources.halfAmbientOcclusion.reset();
+   }
    const Texture& viewDepth = *resources.viewDepth;
    // The depth passes read and write single levels, as bloom's do. Sets for levels this chain
    // does not have are left as they were, and not used.
@@ -2845,9 +2860,14 @@ SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width
    // The horizon search and the denoiser read every level, through one view.
    resources.gtaoHorizonSearchSet.SetStorageTexture(GtaoBindingOutput, *resources.rawAmbientOcclusion, 0);
    resources.gtaoHorizonSearchSet.SetTexture(GtaoBindingViewDepth, viewDepth);
-   resources.gtaoDenoiseSet.SetStorageTexture(GtaoBindingOutput, *resources.ambientOcclusion, 0);
+   resources.gtaoDenoiseSet.SetStorageTexture(GtaoBindingOutput, isAmbientOcclusionHalved ? *resources.halfAmbientOcclusion : *resources.ambientOcclusion, 0);
    resources.gtaoDenoiseSet.SetTexture(GtaoBindingViewDepth, viewDepth);
-   resources.gtaoDenoiseSet.SetTexture(GtaoBindingRawAmbientOcclusion, *resources.rawAmbientOcclusion);
+   resources.gtaoDenoiseSet.SetTexture(GtaoBindingInputAmbientOcclusion, *resources.rawAmbientOcclusion);
+   if (isAmbientOcclusionHalved) {
+      resources.gtaoUpsampleSet.SetStorageTexture(GtaoBindingOutput, *resources.ambientOcclusion, 0);
+      resources.gtaoUpsampleSet.SetTexture(GtaoBindingViewDepth, viewDepth);
+      resources.gtaoUpsampleSet.SetTexture(GtaoBindingInputAmbientOcclusion, *resources.halfAmbientOcclusion);
+   }
    resources.toneMapSet.SetTexture(ToneMapBindingAmbientOcclusion, *resources.ambientOcclusion);
    resources.frameSet.SetTexture(FrameBindingAmbientOcclusion, *resources.ambientOcclusion);
 }
@@ -2857,6 +2877,9 @@ SceneRenderer::PrepareViewTargets(ViewResources& resources, const uint32_t width
 // level by level as bloom's is built; the horizon search; the denoiser. Each texture is written
 // in the Storage state and moved to ShaderResource for the next stage, which also makes that
 // stage wait for the writes.
+//
+// At half resolution, the search and the denoiser work on the view depth's level 1 rather than 0,
+// and a fourth stage enlarges the result, by the full-size depth.
 void
 SceneRenderer::RenderAmbientOcclusion(CommandList& commandList, const ViewResources& resources, const SceneView& view) {
    PKZL_PROFILE_FUNCTION();
@@ -2864,7 +2887,10 @@ SceneRenderer::RenderAmbientOcclusion(CommandList& commandList, const ViewResour
    using enum TextureState;
    const Texture& viewDepth = *resources.viewDepth;
    const Texture& rawAmbientOcclusion = *resources.rawAmbientOcclusion;
+   const bool isHalved = resources.halfAmbientOcclusion.has_value();
    const Texture& ambientOcclusion = *resources.ambientOcclusion;
+   const Texture& denoisedAmbientOcclusion = isHalved ? *resources.halfAmbientOcclusion : ambientOcclusion;
+   const uint32_t depthLevel = isHalved ? 1 : 0;
    const uint32_t width = viewDepth.GetWidth();
    const uint32_t height = viewDepth.GetHeight();
    const auto dispatch = [&](const uint32_t mip) {
@@ -2880,7 +2906,8 @@ SceneRenderer::RenderAmbientOcclusion(CommandList& commandList, const ViewResour
    const GtaoConstants constants = {
       .viewScale = {aspectRatio / f, 1.0f / f},
       .radius = radius,
-      .pixelsPerMetre = 0.5f * static_cast<float>(height) * f,
+      .pixelsPerMetre = 0.5f * static_cast<float>(GetMipDimension(height, depthLevel)) * f,
+      .depthLevel = depthLevel,
    };
 
    // The view depth: level 0 from the prepass's depth, then each level from the one above.
@@ -2905,15 +2932,24 @@ SceneRenderer::RenderAmbientOcclusion(CommandList& commandList, const ViewResour
    commandList.BindPipeline(m_GtaoHorizonSearchPipeline);
    commandList.BindDescriptorSet(0, resources.gtaoHorizonSearchSet);
    commandList.PushConstants(constants);
-   dispatch(0);
+   dispatch(depthLevel);
    commandList.TransitionTexture(rawAmbientOcclusion, Storage, ShaderResource);
 
-   commandList.TransitionTexture(ambientOcclusion, Undefined, Storage);
+   commandList.TransitionTexture(denoisedAmbientOcclusion, Undefined, Storage);
    commandList.BindPipeline(m_GtaoDenoisePipeline);
    commandList.BindDescriptorSet(0, resources.gtaoDenoiseSet);
    commandList.PushConstants(constants);
-   dispatch(0);
-   commandList.TransitionTexture(ambientOcclusion, Storage, ShaderResource);
+   dispatch(depthLevel);
+   commandList.TransitionTexture(denoisedAmbientOcclusion, Storage, ShaderResource);
+
+   if (isHalved) {
+      commandList.TransitionTexture(ambientOcclusion, Undefined, Storage);
+      commandList.BindPipeline(m_GtaoUpsamplePipeline);
+      commandList.BindDescriptorSet(0, resources.gtaoUpsampleSet);
+      commandList.PushConstants(constants);
+      dispatch(0);
+      commandList.TransitionTexture(ambientOcclusion, Storage, ShaderResource);
+   }
 }
 
 

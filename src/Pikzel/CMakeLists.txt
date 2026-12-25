@@ -367,7 +367,7 @@ pikzel_add_shader(Pikzel Renderer/Shaders/ToneMap.slang ENTRY_POINTS VertexMain 
 pikzel_add_shader(Pikzel Renderer/Shaders/Bloom.slang ENTRY_POINTS DownsampleFirst Downsample Upsample)
 pikzel_add_shader(Pikzel Renderer/Shaders/ExposureHistogram.slang ENTRY_POINTS Clear Accumulate)
 pikzel_add_shader(Pikzel Renderer/Shaders/GtaoDepth.slang ENTRY_POINTS LinearizeDepth DownsampleDepth)
-pikzel_add_shader(Pikzel Renderer/Shaders/Gtao.slang ENTRY_POINTS HorizonSearch Denoise)
+pikzel_add_shader(Pikzel Renderer/Shaders/Gtao.slang ENTRY_POINTS HorizonSearch Denoise Upsample)
 pikzel_add_shader(Pikzel Renderer/Shaders/Ui.slang ENTRY_POINTS VertexMain FragmentMain)
 pikzel_add_shader(Pikzel Renderer/Shaders/Ibl.slang ENTRY_POINTS EquirectangularToCube HemisphereToCube AtmosphereToCube DownsampleCube PrefilterSpecular ConvolveIrradiance IntegrateBrdf)
 

@@ -8,13 +8,15 @@ namespace pk = Pikzel;
 
 TEST_CASE("High quality leaves a view as it is by default", "[renderer][quality]") {
    const pk::SceneView expected;
-   // Start from another preset, so that every setting a preset has must be put back.
+   // Start from the other presets, so that every setting a preset has must be put back.
    pk::SceneView view;
    pk::ApplyRenderQuality(pk::GetRenderQualitySettings(pk::RenderQuality::Low), view);
+   pk::ApplyRenderQuality(pk::GetRenderQualitySettings(pk::RenderQuality::Medium), view);
    pk::ApplyRenderQuality(pk::GetRenderQualitySettings(pk::RenderQuality::High), view);
    CHECK(view.renderScale == expected.renderScale);
    CHECK(view.sampleCount == expected.sampleCount);
    CHECK(view.isAmbientOcclusionEnabled == expected.isAmbientOcclusionEnabled);
+   CHECK(view.isAmbientOcclusionHalfResolution == expected.isAmbientOcclusionHalfResolution);
    CHECK(view.shadowCascadeCount == expected.shadowCascadeCount);
    CHECK(view.isShadowFilterWide == expected.isShadowFilterWide);
    CHECK(view.maxRenderHeight == expected.maxRenderHeight);
@@ -33,6 +35,7 @@ TEST_CASE("Each quality preset costs no more than the one above it", "[renderer]
          CHECK(settings.renderScale < above.renderScale);
          CHECK(settings.sampleCount <= above.sampleCount);
          CHECK((!settings.isAmbientOcclusionEnabled || above.isAmbientOcclusionEnabled));
+         CHECK((!settings.isAmbientOcclusionEnabled || settings.isAmbientOcclusionHalfResolution || !above.isAmbientOcclusionHalfResolution));
          CHECK(settings.shadowCascadeCount <= above.shadowCascadeCount);
          CHECK((!settings.isShadowFilterWide || above.isShadowFilterWide));
          CHECK(settings.shadowMapSize < above.shadowMapSize);

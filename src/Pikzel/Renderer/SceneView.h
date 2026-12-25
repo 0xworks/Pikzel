@@ -81,6 +81,10 @@ struct SceneView {
    // under a character's feet and in corners (see "Ambient occlusion" in docs/Lighting.md). Off skips the
    // depth prepass and the ambient occlusion passes.
    bool isAmbientOcclusionEnabled = true;
+   // Work out ambient occlusion for a quarter of the pixels, at half the size drawn, and enlarge it
+   // keeping surfaces' edges sharp. Costs about half as much. Fine contact shadows are softer, and
+   // things only a pixel or two wide get the ambient occlusion of what is behind them.
+   bool isAmbientOcclusionHalfResolution = false;
    // The distance, in metres, within which geometry occludes. About half a character's height
    // darkens contact areas and creases without darkening whole rooms.
    float ambientOcclusionRadius = 0.75f;
