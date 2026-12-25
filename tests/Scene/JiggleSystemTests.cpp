@@ -16,6 +16,7 @@
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <array>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -92,6 +93,12 @@ struct JiggleFixture {
       for (int frame = 0; frame < frameCount; ++frame) {
          world.Update({}, FrameTime);
       }
+   }
+
+   // Gives the asset another skeleton, as reimporting its model does.
+   void Reimport(pk::Skeleton skeleton) {
+      assets.Add(s_SkeletonId, pk::SkeletonAsset{.name = "Tailed", .skeleton = std::move(skeleton)});
+      world.InvalidateAssets(std::array{s_SkeletonId});
    }
 
    void Move(const rtm::vector4f& by) {
@@ -233,4 +240,38 @@ TEST_CASE("Jiggle bones with joints the skeleton does not have move nothing", "[
    fixture.Run(10);
    CheckAtRest(fixture);
    CHECK(fixture.world.GetJiggle().Inspect(fixture.world.GetScene(), fixture.character).chains.empty());
+}
+
+
+TEST_CASE("Jiggle chains are resolved again when their skeleton is reimported", "[scene][jiggle]") {
+   JiggleFixture fixture;
+   fixture.Start(MakeTail(1.0f));
+   fixture.Run(10);
+
+   SECTION("With its joints in another order") {
+      // The head is where the tail started.
+      fixture.Reimport(pk::Skeleton({"Root", "Hips", "Head", "Tail1", "Tail2", "Tail3"}, {pk::NoParent, 0, 1, 1, 3, 4}, {Offset(0.0f, 0.0f, 0.0f), Offset(0.0f, 1.0f, 0.0f), Offset(0.0f, 0.6f, 0.0f), Offset(0.0f, 0.0f, -0.1f), Offset(0.0f, 0.0f, -0.15f), Offset(0.0f, 0.0f, -0.15f)}));
+      fixture.Run(300);
+      CHECK(rtm::vector_distance3(fixture.GetJoint(2), rtm::vector_set(0.0f, 1.6f, 0.0f)) < 1e-5f);
+      CHECK(rtm::vector_distance3(fixture.GetJoint(3), rtm::vector_set(0.0f, 1.0f, -0.1f)) < 1e-5f);
+      CHECK(rtm::vector_get_y(fixture.GetJoint(5)) < rtm::vector_get_y(fixture.GetJoint(4)));
+      CHECK_THAT(rtm::vector_distance3(fixture.GetJoint(5), fixture.GetJoint(4)), WithinAbs(0.15f, 1e-4f));
+   }
+
+   SECTION("With fewer joints, the tail's among them") {
+      // Four joints, so that the tail's end was past the end of the new pose.
+      fixture.Reimport(pk::Skeleton({"Hips", "Tail1", "Tail2", "Tail3"}, {pk::NoParent, 0, 1, 2}, {Offset(0.0f, 1.0f, 0.0f), Offset(0.0f, 0.0f, -0.1f), Offset(0.0f, 0.0f, -0.15f), Offset(0.0f, 0.0f, -0.15f)}));
+      fixture.Run(300);
+      REQUIRE(fixture.GetPose().size() == 4);
+      CHECK(rtm::vector_distance3(fixture.GetJoint(1), rtm::vector_set(0.0f, 1.0f, -0.1f)) < 1e-5f);
+      CHECK(rtm::vector_get_y(fixture.GetJoint(3)) < rtm::vector_get_y(fixture.GetJoint(2)));
+   }
+
+   SECTION("Without the tail") {
+      fixture.Reimport(pk::Skeleton({"Root", "Hips"}, {pk::NoParent, 0}, {Offset(0.0f, 0.0f, 0.0f), Offset(0.0f, 1.0f, 0.0f)}));
+      fixture.Run(10);
+      REQUIRE(fixture.GetPose().size() == 2);
+      CHECK(rtm::vector_distance3(fixture.GetJoint(1), rtm::vector_set(0.0f, 1.0f, 0.0f)) < 1e-5f);
+      CHECK(fixture.world.GetJiggle().Inspect(fixture.world.GetScene(), fixture.character).chains.empty());
+   }
 }

@@ -20,6 +20,7 @@
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -132,6 +133,12 @@ struct FootFixture {
       for (int frame = 0; frame < frameCount; ++frame) {
          world.Update({}, FrameTime);
       }
+   }
+
+   // Gives the asset another skeleton, as reimporting its model does.
+   void Reimport(pk::Skeleton skeleton) {
+      assets.Add(s_SkeletonId, pk::SkeletonAsset{.name = "Legs", .skeleton = std::move(skeleton)});
+      world.InvalidateAssets(std::array{s_SkeletonId});
    }
 
    pk::FootPlacement& GetPlacement() {
@@ -624,4 +631,47 @@ TEST_CASE("IK joint limits are made from a ragdoll's, for the joints it has bone
    CHECK(std::abs(rtm::quat_get_w(pk::ApplyJointLimit(knee, backwards))) > 0.9999f);
    const rtm::quatf forwards = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), 1.0f);
    CHECK(std::abs(rtm::quat_dot(pk::ApplyJointLimit(knee, forwards), forwards)) > 0.9999f);
+}
+
+
+TEST_CASE("Legs are resolved again when their skeleton is reimported", "[scene][footplacement]") {
+   // A step 0.1 high under the left foot.
+   FootFixture fixture;
+   fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
+   fixture.AddGround(rtm::vector_set(0.1f, 0.1f, 0.0f), rtm::vector_set(0.05f, 0.05f, 0.5f));
+   fixture.Start();
+   fixture.Run(90);
+   CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight + 0.1f, 2e-3f));
+
+   const rtm::vqvf hips = Offset(0.0f, 0.95f, 0.0f);
+   const rtm::vqvf leftUpLeg = Offset(0.1f, -0.05f, 0.0f);
+   const rtm::vqvf rightUpLeg = Offset(-0.1f, -0.05f, 0.0f);
+   const rtm::vqvf leg = Offset(0.0f, -0.42f, 0.03f);
+   const rtm::vqvf foot = Offset(0.0f, -0.42f, -0.03f);
+
+   SECTION("With its joints in another order") {
+      // The right leg first, and the head before both.
+      fixture.Reimport(pk::Skeleton({"Root", "Hips", "Head", "RightUpLeg", "RightLeg", "RightFoot", "LeftUpLeg", "LeftLeg", "LeftFoot"}, {pk::NoParent, 0, 1, 1, 3, 4, 1, 6, 7}, {Offset(0.0f, 0.0f, 0.0f), hips, Offset(0.0f, 0.6f, 0.0f), rightUpLeg, leg, foot, leftUpLeg, leg, foot}));
+      fixture.Run(90);
+      CHECK_THAT(fixture.GetHeight(2), WithinAbs(1.55f, 2e-3f));
+      CHECK_THAT(fixture.GetHeight(5), WithinAbs(s_AnkleHeight, 2e-3f));
+      CHECK_THAT(fixture.GetHeight(8), WithinAbs(s_AnkleHeight + 0.1f, 2e-3f));
+   }
+
+   SECTION("With fewer joints, the legs' among them") {
+      // Seven joints, so that the right foot was past the end of the new pose.
+      fixture.Reimport(pk::Skeleton({"Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"}, {pk::NoParent, 0, 1, 2, 0, 4, 5}, {hips, leftUpLeg, leg, foot, rightUpLeg, leg, foot}));
+      fixture.Run(90);
+      REQUIRE(fixture.GetPose().size() == 7);
+      CHECK_THAT(fixture.GetHeight(3), WithinAbs(s_AnkleHeight + 0.1f, 2e-3f));
+      CHECK_THAT(fixture.GetHeight(6), WithinAbs(s_AnkleHeight, 2e-3f));
+   }
+
+   SECTION("Without its feet") {
+      fixture.Reimport(pk::Skeleton({"Root", "Hips"}, {pk::NoParent, 0}, {Offset(0.0f, 0.0f, 0.0f), hips}));
+      fixture.Run(10);
+      REQUIRE(fixture.GetPose().size() == 2);
+      CHECK_THAT(fixture.GetHeight(1), WithinAbs(0.95f, 1e-4f));
+      CHECK(fixture.world.GetFootPlacement().Inspect(fixture.world.GetScene(), fixture.character).empty());
+   }
 }
