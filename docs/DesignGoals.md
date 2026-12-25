@@ -41,6 +41,29 @@ Guiding principles include:
 
 The intention is to make the codebase accessible to developers who already have a reasonable understanding of C++ and want to deepen their knowledge of game engine development. It is not intended as a beginner programming tutorial, nor as an exercise in maximising architectural sophistication.
 
+### Why exceptions
+
+Many game engines are built with exceptions disabled. Pikzel uses them, for failures that the code which finds them cannot deal with: a corrupt asset, a scene file that does not parse, a graphics device that is lost.
+
+- **The code that finds a failure is rarely the code that can handle it.** A truncated file is noticed deep in a binary reader, but it is the asset manager that knows to log it, mark that one asset as failed and carry on. An exception takes the error there, with its message, without every function in between having to pass it on.
+- **Constructors can fail.** With RAII, an object that exists is ready to use. Without exceptions, a constructor that cannot create its GPU buffer has to leave a half-made object behind, and every class needs a separate `Init` and a state in which it must not be used.
+- **The standard library uses them.** So does C++ code built on it. Turning them off means giving up parts of the library, or having its failures end the program.
+
+The usual objections, and how they apply here:
+
+- **Speed.** On 64-bit platforms, entering a `try` block costs no instructions: the compiler emits tables, which are read only when something is thrown. The cost is a larger executable, and some optimisations lost around calls that might throw. Throwing itself is slow, which does not matter for a file that failed to load, but would in a loop that runs every frame. So exceptions are for failures, not for results a caller should expect in normal running.
+- **Hidden control flow.** This is a real cost: a call does not show that it may throw. RAII makes it safe, since whatever is unwound is released, and catching at a few clear boundaries makes it possible to follow.
+- **Consoles and existing code.** Large engines often have toolchains to support, and millions of lines not written to be exception safe. Pikzel has neither.
+
+Those boundaries include:
+
+- **Assets.** A failed load or upload is logged, and that asset marked as failed. The rest of the scene carries on. A lost device is passed on instead, since nothing can be drawn without it.
+- **Jobs.** An exception never escapes a worker thread. It is kept, and rethrown to whoever waits for the job (see [JobSystem.md](JobSystem.md#exceptions)).
+- **Scripts.** Exceptions never cross between C++ and C#. Each side catches its own (see [Scripting.md](Scripting.md#rules)).
+- **The program.** `main` catches what nothing else did, logs it and exits with an error.
+
+Exceptions are not the only tool. Programmer errors are mostly assertions, which release builds leave out; some functions throw `std::invalid_argument` instead, where mismatched data should be caught in every build. Where failure is an ordinary answer, a function returns `std::optional` or `std::expected`, so that the caller has to look.
+
 ## AI-Assisted Development
 
 AI tools are used throughout the development of this project, including code generation, implementation assistance, research, debugging and exploring alternative approaches.

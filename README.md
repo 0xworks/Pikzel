@@ -24,7 +24,7 @@ Large engines are products and many hobby engines are feature lists. Pikzel aims
   - [Box3D](https://github.com/erincatto/box3d) for physics, chosen over Jolt because its small, fast solver is the same design as Box2D v3, which its author explains in talks and on his blog, so it can be learned from (see [docs/Physics.md](docs/Physics.md#why-box3d)).
   - [RTM](https://github.com/nfrechette/rtm) used directly for CPU math: it is SIMD-first and well designed, and engine wrapper types would only be one more layer to learn; conversion to GPU layouts is explicit, at the renderer's boundary.
   - C# scripting through Microsoft's own CoreCLR hosting APIs and a small native/managed layer of the engine's own, rather than a third-party hosting library: the boundary is narrow, typed at compile time, and short enough to read in full (see [docs/Scripting.md](docs/Scripting.md#why-not-coral)).
-- **Standard C++23 idioms.** `std::unique_ptr` ownership, `std::format`, exceptions for unrecoverable failures, and the standard library rather than engine-specific replacements.
+- **Standard C++23 idioms.** `std::unique_ptr` ownership, `std::format`, and the standard library rather than engine-specific replacements. Failures such as a corrupt asset or a lost graphics device throw exceptions, caught where the engine can recover or report them (see [docs/DesignGoals.md](docs/DesignGoals.md#why-exceptions)).
 - **Built with AI assistance, under human direction.** AI tools are used throughout, but architecture and design decisions are the author's, and every change is reviewed and tested before it is merged.
 
 See [docs/DesignGoals.md](docs/DesignGoals.md) for the full design goals, technology stack, what each subsystem does today, and the roadmap.
