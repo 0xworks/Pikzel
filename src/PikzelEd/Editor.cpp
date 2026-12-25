@@ -1188,7 +1188,10 @@ Editor::AskToPackage() {
    // Into a folder of the game's own, so that choosing the desktop or a builds folder works, or
    // into the folder chosen if it is an earlier package, so that choosing that replaces it.
    const std::string name = Filesystem::ToUtf8(projectDirectory.filename());
-   if (std::filesystem::exists(*picked / PackagedGameDirectoryName / GameManifestFileName)) {
+   // A folder that cannot be looked in is not taken for an earlier package, and packaging into it
+   // reports why it cannot be used.
+   std::error_code error;
+   if (std::filesystem::exists(*picked / PackagedGameDirectoryName / GameManifestFileName, error)) {
       m_PackageRequest = *picked;
       m_LastPackageParent = picked->parent_path();
    } else {

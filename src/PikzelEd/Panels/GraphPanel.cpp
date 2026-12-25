@@ -45,6 +45,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -127,7 +128,10 @@ void
 GraphPanel::Open(const std::filesystem::path& path) {
    SetOpen(true);
    for (const std::unique_ptr<Document>& document : m_Documents) {
-      if (!document->path.empty() && std::filesystem::equivalent(document->path, path)) {
+      // Fails if either file is gone, such as one deleted outside the editor while it is open here:
+      // not the same file, then. If it is path that is gone, loading it below says so.
+      std::error_code error;
+      if (!document->path.empty() && std::filesystem::equivalent(document->path, path, error)) {
          m_SelectRequest = document.get();
          return;
       }
