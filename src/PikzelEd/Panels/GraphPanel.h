@@ -123,8 +123,8 @@ private:
    // being asked about.
    void AskAboutFile(Document& document);
    void DrawFileQuestion();
-   // Writes document's recovery file, if it has a source id to name it by.
-   void WriteAutosave(Document& document);
+   // The same for one document, if it has a source id to name its recovery file by.
+   void UpdateAutosave(Document& document);
    // Recovers document from its recovery file, if it has one newer than its file.
    void RecoverAutosave(Document& document);
    // Removes document's recovery file, and closes its tab.
@@ -132,6 +132,8 @@ private:
    // Reads the joints of the skeleton the document's animation graph is authored against, if it
    // has changed, and gives them to its editor.
    void UpdateJoints(Document& document) const;
+   // Reads the source id of document's file, once it has been opened or saved.
+   void UpdateSourceId(Document& document) const;
    // The project's source for the document's file, or null if it has none yet.
    const AssetSource* FindSource(const Document& document) const;
    // Saves document to its file, or asks where if it has none. Returns whether it was saved: not

@@ -58,6 +58,9 @@ struct GraphPanel::Document {
    uint32_t id = 0;
    // Empty for a graph never saved.
    std::filesystem::path path;
+   // That file's id as a source, by which it is found if it is moved, and its recovery file named.
+   // Null for a graph never saved.
+   AssetId sourceId;
    DocumentFile file;
    Graph graph;
    GraphHistory history;
@@ -151,6 +154,7 @@ void
 GraphPanel::Open(const std::filesystem::path& path) {
    SetOpen(true);
    for (const std::unique_ptr<Document>& document : m_Documents) {
+      FollowMovedFile(m_Database, document->sourceId, document->path);
       // Fails if either file is gone, such as one deleted outside the editor while it is open here:
       // not the same file, then. If it is path that is gone, loading it below says so.
       std::error_code error;
@@ -169,6 +173,7 @@ GraphPanel::Open(const std::filesystem::path& path) {
       m_SelectRequest = document.get();
       m_Documents.push_back(std::move(document));
       PKZL_LOG_INFO("Opened graph '{}'", Filesystem::ToUtf8(path));
+      UpdateSourceId(*m_Documents.back());
       RecoverAutosave(*m_Documents.back());
    } catch (const std::exception& e) {
       m_Toasts.Show(e.what(), ToastKind::Error);
@@ -906,6 +911,18 @@ GraphPanel::FindSource(const Document& document) const {
 }
 
 
+// The graph is open or saved by now, so a .meta that cannot be read only leaves it without an id.
+void
+GraphPanel::UpdateSourceId(Document& document) const {
+   document.sourceId = {};
+   try {
+      document.sourceId = m_Database.ReadOrCreateSourceId(document.path);
+   } catch (const std::exception& e) {
+      m_Toasts.Show(e.what(), ToastKind::Error);
+   }
+}
+
+
 std::vector<std::string>
 GraphPanel::GetUnsavedNames() const {
    std::vector<std::string> names;
@@ -943,15 +960,14 @@ GraphPanel::CheckFiles() {
       }
       const FileChange previous = document->file.GetChange();
       const FileChange change = CheckFile(*document);
-      if (change == previous) {
-         continue;
+      if (change != previous) {
+         changes[change].push_back(document->GetName());
       }
-      changes[change].push_back(document->GetName());
       // A recovery file older than the graph's file is taken to be out of date (see Autosave::Read),
-      // which this one, holding edits that are nowhere else, now would be. So it is written again.
-      if (!document->history.IsSaved() && (change == FileChange::Conflict || change == FileChange::Unreadable)) {
-         document->autosave.Remove();
-         WriteAutosave(*document);
+      // which this one, holding edits that are nowhere else, now would be. So it is written again,
+      // now rather than when auto-save is next due. Each time, as the file may have changed again.
+      if (change == FileChange::Conflict || change == FileChange::Unreadable) {
+         UpdateAutosave(*document);
       }
    }
    for (const auto& [change, names] : changes) {
@@ -962,6 +978,7 @@ GraphPanel::CheckFiles() {
 
 FileChange
 GraphPanel::CheckFile(Document& document) {
+   FollowMovedFile(m_Database, document.sourceId, document.path);
    LoadedGraph loaded;
    // An edit still under way is not in the history yet.
    const bool hasUnsavedEdits = !document.history.IsSaved() || GraphEditor::IsEditing();
@@ -1066,6 +1083,8 @@ GraphPanel::WriteFile(Document& document) {
       document.history.MarkSaved();
       document.autosave.Remove();
       PKZL_LOG_INFO("Saved graph '{}'", Filesystem::ToUtf8(document.path));
+      // Another one if it was saved as another file, or its .meta was deleted along with the file.
+      UpdateSourceId(document);
       m_OnSaved();
       return true;
    } catch (const std::exception& e) {
@@ -1115,24 +1134,22 @@ GraphPanel::SaveAs(Document& document) {
 // Editor::RecoverAutosave).
 void
 GraphPanel::RecoverAutosave(Document& document) {
-   const AssetSource* source = FindSource(document);
-   if (source == nullptr) {
+   if (document.sourceId.IsNull()) {
       return;
    }
    try {
-      std::optional<std::string> text = document.autosave.Read(source->id, document.path);
-      if (!text) {
-         return;
+      const bool isRecovered = document.autosave.Recover(document.sourceId, document.path, [&](const std::string& text) {
+         std::vector<Diagnostic> warnings;
+         const Graph recovered = DeserializeGraph(text, m_Registry, warnings, document.path.parent_path());
+         document.history.Record("Recover Unsaved Changes", recovered);
+         document.graph = recovered;
+         Validate(document);
+      });
+      if (isRecovered) {
+         m_Toasts.Show(std::format("Recovered unsaved changes to graph '{}'. Undo (Ctrl+Z) in its tab goes back to the graph as it was saved.", document.GetName()));
       }
-      std::vector<Diagnostic> warnings;
-      const Graph recovered = DeserializeGraph(*text, m_Registry, warnings, document.path.parent_path());
-      document.history.Record("Recover Unsaved Changes", recovered);
-      document.graph = recovered;
-      Validate(document);
-      document.autosave.Adopt(source->id, std::move(*text));
-      m_Toasts.Show(std::format("Recovered unsaved changes to graph '{}'. Undo (Ctrl+Z) in its tab goes back to the graph as it was saved.", document.GetName()));
    } catch (const std::exception& e) {
-      m_Toasts.Show(std::format("Unsaved changes to graph '{}' could not be recovered. {} The auto-saved copy is '{}'.", document.GetName(), e.what(), Filesystem::ToUtf8(document.autosave.GetPath(source->id))), ToastKind::Error);
+      m_Toasts.Show(std::format("Unsaved changes to graph '{}' could not be recovered. {} The auto-saved copy is '{}'.", document.GetName(), e.what(), Filesystem::ToUtf8(document.autosave.GetPath(document.sourceId))), ToastKind::Error);
    }
 }
 
@@ -1145,23 +1162,20 @@ GraphPanel::UpdateAutosave() {
       return;
    }
    for (const std::unique_ptr<Document>& document : m_Documents) {
-      if (document->history.IsSaved()) {
-         document->autosave.Remove();
-      } else {
-         WriteAutosave(*document);
-      }
+      UpdateAutosave(*document);
    }
 }
 
 
 void
-GraphPanel::WriteAutosave(Document& document) {
-   const AssetSource* source = FindSource(document);
-   if (source == nullptr) {
+GraphPanel::UpdateAutosave(Document& document) {
+   if (document.sourceId.IsNull()) {
       return;
    }
    try {
-      document.autosave.Write(source->id, SerializeGraph(document.graph, m_Registry, document.path.parent_path()));
+      document.autosave.Update(document.sourceId, document.path, document.HasUnsavedChanges(), [&] {
+         return SerializeGraph(document.graph, m_Registry, document.path.parent_path());
+      });
    } catch (const std::exception& e) {
       m_Toasts.Show(std::format("Graph '{}' could not be auto-saved. {}", document.GetName(), e.what()), ToastKind::Warning);
    }

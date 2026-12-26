@@ -8,6 +8,7 @@
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/EntityCommandControls.h"
+#include "PikzelEd/EntityEdits.h"
 #include "PikzelEd/FileChangeControls.h"
 #include "PikzelEd/HistoryControls.h"
 #include "PikzelEd/Toasts.h"
@@ -185,15 +186,13 @@ PrefabEditorPanel::RecoverAutosave() {
    EditorDocument& document = m_Contents->document;
    const std::string name = document.GetName();
    try {
-      std::optional<std::string> text = m_Autosave.Read(m_Prefab, document.path);
-      if (!text) {
-         return;
+      const bool isRecovered = m_Autosave.Recover(m_Prefab, document.path, [&](const std::string& text) {
+         ReplaceSceneContents(document.context, DeserializeScene(text, m_Services.components, document.path.parent_path()), "Recover Unsaved Changes");
+         m_Contents->renderer.LoadAssets(document.world.GetScene());
+      });
+      if (isRecovered) {
+         m_Toasts.Show(std::format("Recovered unsaved changes to prefab '{}'. Undo (Ctrl+Z) in the prefab editor goes back to the prefab as it was saved.", name));
       }
-      const Scene recovered = DeserializeScene(*text, m_Services.components, document.path.parent_path());
-      document.ReplaceContents(recovered, "Recover Unsaved Changes");
-      m_Contents->renderer.LoadAssets(document.world.GetScene());
-      m_Autosave.Adopt(m_Prefab, std::move(*text));
-      m_Toasts.Show(std::format("Recovered unsaved changes to prefab '{}'. Undo (Ctrl+Z) in the prefab editor goes back to the prefab as it was saved.", name));
    } catch (const std::exception& e) {
       m_Toasts.Show(std::format("Unsaved changes to prefab '{}' could not be recovered. {} The auto-saved copy is '{}'.", name, e.what(), Filesystem::ToUtf8(m_Autosave.GetPath(m_Prefab))), ToastKind::Error);
    }
@@ -202,13 +201,14 @@ PrefabEditorPanel::RecoverAutosave() {
 
 void
 PrefabEditorPanel::UpdateAutosave() {
-   if (!IsModified()) {
-      m_Autosave.Remove();
+   if (!m_Contents || m_Prefab.IsNull()) {
       return;
    }
    const EditorDocument& document = m_Contents->document;
    try {
-      m_Autosave.Write(m_Prefab, SerializeScene(document.world.GetScene(), m_Services.components, document.path.parent_path()));
+      m_Autosave.Update(m_Prefab, document.path, IsModified(), [&] {
+         return SerializeScene(document.world.GetScene(), m_Services.components, document.path.parent_path());
+      });
    } catch (const std::exception& e) {
       m_Toasts.Show(std::format("Prefab '{}' could not be auto-saved. {}", document.GetName(), e.what()), ToastKind::Warning);
    }
@@ -292,18 +292,14 @@ PrefabEditorPanel::CheckFile() {
    if (!m_Contents || m_Prefab.IsNull()) {
       return;
    }
-   const EditorDocument& document = m_Contents->document;
-   const FileChange previous = document.file.GetChange();
+   const FileChange previous = m_Contents->document.file.GetChange();
    const FileChange change = UpdateFromFile();
-   if (change == previous) {
-      return;
+   if (change != previous) {
+      const std::string name = GetPrefabName();
+      ShowFileChangeToast(m_Toasts, change, "prefab", {&name, 1});
    }
-   const std::string name = GetPrefabName();
-   ShowFileChangeToast(m_Toasts, change, "prefab", {&name, 1});
-   // Now older than the file, the recovery file would be ignored, so it is written again (see
-   // GraphPanel::CheckFiles).
-   if (!document.history.IsSaved() && (change == FileChange::Conflict || change == FileChange::Unreadable)) {
-      m_Autosave.Remove();
+   // As in GraphPanel::CheckFiles.
+   if (change == FileChange::Conflict || change == FileChange::Unreadable) {
       UpdateAutosave();
    }
 }
@@ -312,10 +308,6 @@ PrefabEditorPanel::CheckFile() {
 FileChange
 PrefabEditorPanel::UpdateFromFile() {
    EditorDocument& document = m_Contents->document;
-   // The source is found by id, so a file renamed or moved with its .meta is followed.
-   if (const AssetSource* source = m_Services.assetDatabase.FindSource(m_Prefab)) {
-      document.path = m_Services.assetDatabase.GetAssetsDirectory() / source->path;
-   }
    std::optional<Scene> loaded;
    // An edit still under way is not in the history yet.
    const FileChange change = document.CheckFile(!document.history.IsSaved() || IsEditUnderWay(), loaded);
@@ -330,7 +322,7 @@ PrefabEditorPanel::UpdateFromFile() {
 void
 PrefabEditorPanel::ReplacePrefab(const Scene& scene) {
    EditorDocument& document = m_Contents->document;
-   document.ReplaceContents(scene, "Reload File");
+   ReplaceSceneContents(document.context, scene, "Reload File");
    document.history.MarkSaved();
    m_Autosave.Remove();
    m_Contents->renderer.LoadAssets(document.world.GetScene());

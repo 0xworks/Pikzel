@@ -1,4 +1,5 @@
 #include "Pikzel/Core/Filesystem.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/DocumentFile.h"
 #include "TemporaryDirectory.h"
 
@@ -265,4 +266,84 @@ TEST_CASE("A failed save still leaves the file to be compared with what was save
    CHECK(document.Check() == pk::FileChange::None);
    std::filesystem::remove(temporary);
    CHECK(document.Save());
+}
+
+
+TEST_CASE("An open document follows its file when it is moved", "[Editor][DocumentFile]") {
+   const TemporaryDirectory directory("FollowMovedFile");
+   const std::filesystem::path assets = directory.GetPath() / "Assets";
+   std::filesystem::create_directories(assets / "Moved");
+   const auto write = [](const std::filesystem::path& file) {
+      pk::Filesystem::WriteFile(file, std::as_bytes(std::span(std::string_view("{}"))));
+   };
+   const std::filesystem::path original = assets / "Walk.pkgraph";
+   const std::filesystem::path moved = assets / "Moved" / "Stroll.pkgraph";
+   write(original);
+   write(assets / "Run.pkgraph");
+   pk::AssetDatabase database(directory.GetPath());
+   database.Refresh();
+   const pk::AssetId id = database.ReadOrCreateSourceId(original);
+   std::filesystem::path path = original;
+   const auto move = [&] {
+      std::filesystem::rename(original, moved);
+      std::filesystem::rename(assets / "Walk.pkgraph.meta", assets / "Moved" / "Stroll.pkgraph.meta");
+   };
+
+   SECTION("Not moved, it stays") {
+      pk::FollowMovedFile(database, id, path);
+      CHECK(path == original);
+   }
+
+   SECTION("Moved, and found by a refresh") {
+      move();
+      database.Refresh();
+      pk::FollowMovedFile(database, id, path);
+      CHECK(path == moved);
+   }
+
+   SECTION("Moved, but not refreshed yet") {
+      move();
+      pk::FollowMovedFile(database, id, path);
+      CHECK(path == moved);
+      CHECK(database.FindSourceFile(id) == moved);
+   }
+
+   SECTION("Moved, and the editor was told, but not refreshed yet") {
+      move();
+      path = moved;
+      pk::FollowMovedFile(database, id, path);
+      CHECK(path == moved);
+   }
+
+   SECTION("Moved without its .meta, it is not known to be the same file") {
+      std::filesystem::rename(original, moved);
+      pk::FollowMovedFile(database, id, path);
+      CHECK(path == original);
+      database.Refresh();
+      pk::FollowMovedFile(database, id, path);
+      CHECK(path == original);
+   }
+
+   SECTION("Deleted, it is written again where it was") {
+      std::filesystem::remove(original);
+      pk::FollowMovedFile(database, id, path);
+      CHECK(path == original);
+   }
+
+   SECTION("Copied with its .meta, the document stays with the original") {
+      // The copy comes first by name, so the refresh leaves the id with it.
+      const std::filesystem::path copy = assets / "Copy of Walk.pkgraph";
+      std::filesystem::copy_file(original, copy);
+      std::filesystem::copy_file(assets / "Walk.pkgraph.meta", assets / "Copy of Walk.pkgraph.meta");
+      database.Refresh();
+      REQUIRE(database.FindSourceFile(id) == copy);
+      pk::FollowMovedFile(database, id, path);
+      CHECK(path == original);
+   }
+
+   SECTION("A document never saved has nothing to follow") {
+      path.clear();
+      pk::FollowMovedFile(database, {}, path);
+      CHECK(path.empty());
+   }
 }

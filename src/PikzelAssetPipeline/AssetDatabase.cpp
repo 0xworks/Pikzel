@@ -1611,6 +1611,35 @@ AssetDatabase::FindSource(const std::filesystem::path& path) const {
 }
 
 
+std::optional<std::filesystem::path>
+AssetDatabase::FindSourceFile(const AssetId sourceId) const {
+   const AssetSource* source = FindSource(sourceId);
+   if (source == nullptr) {
+      return std::nullopt;
+   }
+   std::error_code error;
+   if (std::filesystem::path path = m_AssetsDirectory / source->path; std::filesystem::exists(path, error)) {
+      return path;
+   }
+   // Stepped by hand, as a range-based for would throw if a folder went as it was being read.
+   for (auto it = std::filesystem::recursive_directory_iterator(m_AssetsDirectory, std::filesystem::directory_options::skip_permission_denied, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
+      const std::filesystem::path& path = it->path();
+      if (path.extension() != source->path.extension()) {
+         continue;
+      }
+      try {
+         if (ReadMeta(ReadTextFile(GetMetaPath(path)), source->importer).id == sourceId) {
+            return path;
+         }
+      } catch (const std::exception&) {
+         // It has no .meta that can be read, so it is not known to be this source.
+         continue;
+      }
+   }
+   return std::nullopt;
+}
+
+
 AssetId
 AssetDatabase::ReadOrCreateSourceId(const std::filesystem::path& path) const {
    const std::optional<std::filesystem::path> relative = GetAssetsRelativePath(path.is_absolute() ? path : m_AssetsDirectory / path);

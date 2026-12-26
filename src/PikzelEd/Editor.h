@@ -281,8 +281,8 @@ private:
    void RunLeaveSceneRequest();
 
    // Auto-save (see "Auto-save" above).
-   // Called once a frame, between frames: every s_AutosaveInterval, has each document with unsaved
-   // changes write its recovery file, and each without remove it. Waits while an edit is under way.
+   // Called once a frame, between frames: when auto-save is due (see AutosaveTimer), has each document
+   // with unsaved changes write its recovery file, and each without remove it.
    void UpdateAutosave();
    // The scene's part of that, which waits while playing.
    void AutosaveScene();
@@ -295,8 +295,8 @@ private:
    void RecoverAutosave();
    // When the project opens: opens the prefab and graphs that have recovery files, which recovers
    // them (see PrefabEditorPanel and GraphPanel).
-   void RecoverOtherDocuments();
-   // Makes the scene match contents as one undoable step (see EditorDocument::ReplaceContents),
+   void RecoverOtherDocuments(const DocumentsToRecover& documents);
+   // Makes the scene match contents as one undoable step (see Pikzel::ReplaceSceneContents),
    // and loads the assets it uses.
    void ReplaceSceneContents(const Scene& contents, std::string description);
    // Loads the scene's file again, as an undoable step (see ReplaceSceneContents), and counts it
@@ -509,10 +509,7 @@ private:
    // panel keep track of their documents' own.
    Autosave m_Autosave;
    AutosaveCopy m_SceneAutosave;
-   std::chrono::steady_clock::time_point m_LastAutosave = std::chrono::steady_clock::now();
-   // A couple of minutes, as Blender does by default: little enough work to lose, and writing a
-   // scene that often costs nothing noticeable.
-   static constexpr std::chrono::seconds s_AutosaveInterval{120};
+   AutosaveTimer m_AutosaveTimer{std::chrono::steady_clock::now()};
    // How often a minimised editor looks at what is going on in the background.
    static constexpr std::chrono::milliseconds s_MinimizedUpdateInterval{100};
 

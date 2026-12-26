@@ -352,6 +352,12 @@ public:
    // Refresh: a file saved since has none yet (see ReadOrCreateSourceId).
    const AssetSource* FindSource(const std::filesystem::path& path) const;
 
+   // The full path of the file of the source with id sourceId as it is now, or nothing if it is not
+   // in the project. Normally that is where the last Refresh found it. If it has been moved with
+   // its .meta since, it is looked for by that .meta, which means reading the .meta files of every
+   // source of its kind. For saving an open document while a compile puts off the next Refresh.
+   std::optional<std::filesystem::path> FindSourceFile(AssetId sourceId) const;
+
    // The id of the source file at path (absolute, or relative to the Assets folder), read from its
    // .meta file, which is created first if it has none, as Refresh would. For a file saved since
    // the last Refresh, whose id is wanted now, such as a scene just saved for the first time

@@ -68,11 +68,8 @@ AssetFileEditorPanel::CheckFile() {
 
 FileChange
 AssetFileEditorPanel::UpdateFromFile() {
-   // The source is found by id, so a file renamed or moved with its .meta is followed.
-   if (const AssetSource* source = m_Database.FindSource(m_Source)) {
-      m_Path = m_Database.GetAssetsDirectory() / source->path;
-      m_Name = Filesystem::ToUtf8(source->path.stem());
-   }
+   FollowMovedFile(m_Database, m_Source, m_Path);
+   m_Name = Filesystem::ToUtf8(m_Path.stem());
    std::function<void()> reload;
    const FileChange change = m_File.Check(m_Path, HasEdits(), [&](const std::string& text) {
       reload = PrepareReload(text);
@@ -169,8 +166,8 @@ AssetFileEditorPanel::GetAssetName() const {
 
 
 void
-AssetFileEditorPanel::SaveEdits(const AssetSource& source) {
-   m_File.Write(m_Database.GetAssetsDirectory() / source.path, WriteEdits());
+AssetFileEditorPanel::SaveEdits(const AssetSource&) {
+   m_File.Write(m_Path, WriteEdits());
    MarkApplied();
 }
 

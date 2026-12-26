@@ -1,11 +1,15 @@
 #pragma once
 
+#include "Pikzel/Asset/AssetId.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
 
 namespace Pikzel {
+
+class AssetDatabase;
 
 // What has become of an open document's file since the document was last loaded from it or saved
 // to it, and so what the editor should do.
@@ -64,5 +68,14 @@ private:
    FileChange m_Change = FileChange::None;
    std::string m_Problem;
 };
+
+// Changes path, the file of an open document, to where the file now is, if it has been moved with
+// its .meta file, which holds the document's source id. Every document does this before it checks its
+// file: otherwise the file would be taken for deleted, and saving would write a second copy where it
+// used to be.
+//
+// A document whose file is still there keeps it, whatever the database says of the id: if the file
+// was copied along with its .meta, the id may now be the copy's (see AssetDatabase::Refresh).
+void FollowMovedFile(const AssetDatabase& database, AssetId sourceId, std::filesystem::path& path);
 
 }

@@ -1,6 +1,9 @@
 #include "PikzelEd/Autosave.h"
+#include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Log.h"
+#include "Pikzel/Graph/GraphSerializer.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -15,6 +18,18 @@ namespace Pikzel {
 namespace {
 
 constexpr std::string_view s_UntitledName = "Untitled";
+
+
+// Whether file was changed after the recovery file copy was written, which makes the copy out of
+// date. Not if either is missing, or cannot be looked at.
+bool
+IsNewerThanCopy(const std::filesystem::path& file, const std::filesystem::path& copy) {
+   std::error_code fileError;
+   std::error_code copyError;
+   const auto fileTime = std::filesystem::last_write_time(file, fileError);
+   const auto copyTime = std::filesystem::last_write_time(copy, copyError);
+   return !fileError && !copyError && fileTime > copyTime;
+}
 
 }
 
@@ -53,21 +68,38 @@ Autosave::Remove(const AssetId sourceId, const std::string_view extension) const
 }
 
 
+void
+Autosave::SetAside(const AssetId sourceId, const std::string_view extension) const {
+   const std::filesystem::path path = GetPath(sourceId, extension);
+   std::error_code error;
+   if (!std::filesystem::exists(path, error)) {
+      return;
+   }
+   std::filesystem::path kept;
+   for (int number = 1; kept.empty() || std::filesystem::exists(kept, error); ++number) {
+      kept = m_Directory / path.stem();
+      kept += std::format(" (kept {}){}", number, extension);
+   }
+   std::filesystem::rename(path, kept, error);
+   if (error) {
+      throw std::runtime_error(std::format("The auto-saved copy '{}', which was not recovered, could not be set aside: {}", Filesystem::ToUtf8(path), error.message()));
+   }
+   PKZL_LOG_WARN("An auto-saved copy that was not recovered is kept as '{}'", Filesystem::ToUtf8(kept));
+}
+
+
 std::optional<std::string>
 Autosave::Read(const AssetId sourceId, const std::string_view extension, const std::filesystem::path& file) const {
    const std::filesystem::path path = GetPath(sourceId, extension);
    std::error_code error;
-   const auto writeTime = std::filesystem::last_write_time(path, error);
-   if (error) {
+   if (!std::filesystem::exists(path, error)) {
       return std::nullopt;
    }
-   if (!sourceId.IsNull()) {
-      // A file that cannot be read is left for opening it to report; its copy is kept.
-      if (const auto fileWriteTime = std::filesystem::last_write_time(file, error); !error && fileWriteTime > writeTime) {
-         PKZL_LOG_INFO("Ignored the auto-saved copy of '{}', which is older than the file", Filesystem::ToUtf8(file.filename()));
-         Remove(sourceId, extension);
-         return std::nullopt;
-      }
+   // A file that cannot be read is left for opening it to report; its copy is kept.
+   if (!sourceId.IsNull() && IsNewerThanCopy(file, path)) {
+      PKZL_LOG_INFO("Ignored the auto-saved copy of '{}', which is older than the file", Filesystem::ToUtf8(file.filename()));
+      Remove(sourceId, extension);
+      return std::nullopt;
    }
    const std::vector<std::byte> contents = Filesystem::ReadBinaryFile(path);
    return std::string(reinterpret_cast<const char*>(contents.data()), contents.size());
@@ -107,9 +139,28 @@ AutosaveCopy::AutosaveCopy(const Autosave& autosave, const std::string_view exte
 
 
 void
+AutosaveCopy::Update(const AssetId sourceId, const std::filesystem::path& file, const bool isModified, const std::function<std::string()>& serialize) {
+   if (!isModified) {
+      Remove();
+      return;
+   }
+   std::string text = serialize();
+   if (m_SourceId == sourceId && !sourceId.IsNull() && IsNewerThanCopy(file, GetPath(sourceId))) {
+      m_Autosave.Write(sourceId, m_Extension, text);
+      m_Text = std::move(text);
+      return;
+   }
+   Write(sourceId, std::move(text));
+}
+
+
+void
 AutosaveCopy::Write(const AssetId sourceId, std::string text) {
    if (m_SourceId == sourceId && text == m_Text) {
       return;
+   }
+   if (m_SourceId != sourceId) {
+      m_Autosave.SetAside(sourceId, m_Extension);
    }
    m_Autosave.Write(sourceId, m_Extension, text);
    // Only once the new file is written, so that failing to write it does not lose the old one.
@@ -130,22 +181,61 @@ AutosaveCopy::Remove() {
 }
 
 
-std::optional<std::string>
-AutosaveCopy::Read(const AssetId sourceId, const std::filesystem::path& file) const {
-   return m_Autosave.Read(sourceId, m_Extension, file);
-}
-
-
-void
-AutosaveCopy::Adopt(const AssetId sourceId, std::string text) {
+bool
+AutosaveCopy::Recover(const AssetId sourceId, const std::filesystem::path& file, const std::function<void(const std::string& text)>& apply) {
+   std::optional<std::string> text = m_Autosave.Read(sourceId, m_Extension, file);
+   if (!text) {
+      return false;
+   }
+   apply(*text);
    m_SourceId = sourceId;
-   m_Text = std::move(text);
+   m_Text = std::move(*text);
+   return true;
 }
 
 
 std::filesystem::path
 AutosaveCopy::GetPath(const AssetId sourceId) const {
    return m_Autosave.GetPath(sourceId, m_Extension);
+}
+
+
+AutosaveTimer::AutosaveTimer(const TimePoint now)
+: m_Last(now) {}
+
+
+bool
+AutosaveTimer::IsDue(const TimePoint now, const bool isEditUnderWay) {
+   if (now - m_Last < Interval || isEditUnderWay) {
+      return false;
+   }
+   m_Last = now;
+   return true;
+}
+
+
+DocumentsToRecover
+FindDocumentsToRecover(const Autosave& autosave, const AssetDatabase& database) {
+   DocumentsToRecover documents;
+   for (const AssetId scene : autosave.Find(SceneFileExtension)) {
+      if (scene.IsNull() || database.FindSource(scene) != nullptr) {
+         documents.scene = scene;
+         break;
+      }
+   }
+   // Only scenes are auto-saved before they have been saved, so a null id is no prefab or graph.
+   for (const AssetId prefab : autosave.Find(PrefabFileExtension)) {
+      if (!prefab.IsNull() && database.FindSource(prefab) != nullptr) {
+         documents.prefab = prefab;
+         break;
+      }
+   }
+   for (const AssetId graph : autosave.Find(GraphFileExtension)) {
+      if (!graph.IsNull() && database.FindSource(graph) != nullptr) {
+         documents.graphs.push_back(graph);
+      }
+   }
+   return documents;
 }
 
 }

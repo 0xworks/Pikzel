@@ -401,22 +401,20 @@ Editor::Editor(const EditorSettings& settings)
    //
    // With no scene asked for, the scene being worked on when the editor last stopped without
    // closing normally comes first: it has the newest recovery file, and opening it recovers it
-   // (see "Auto-save" in Editor.h). A scene since deleted is passed over.
-   const std::vector<AssetId> sceneAutosaves = m_Autosave.Find(SceneFileExtension);
-   const std::optional<AssetId> latestAutosave = settings.scenePath.empty() && !sceneAutosaves.empty() ? std::optional(sceneAutosaves.front()) : std::nullopt;
-   const AssetSource* autosavedScene = latestAutosave && !latestAutosave->IsNull() ? m_AssetDatabase.FindSource(*latestAutosave) : nullptr;
+   // (see "Auto-save" in Editor.h).
+   const DocumentsToRecover toRecover = FindDocumentsToRecover(m_Autosave, m_AssetDatabase);
    if (!settings.scenePath.empty()) {
       // A prefab opens in the prefab editor, beside a new scene.
       if (settings.scenePath.extension() == PrefabFileExtension) {
          NewScene();
       }
       OpenScene(settings.scenePath);
-   } else if (latestAutosave && latestAutosave->IsNull()) {
+   } else if (toRecover.scene && toRecover.scene->IsNull()) {
       NewScene();
       RecoverAutosave();
-   } else if (autosavedScene != nullptr) {
+   } else if (toRecover.scene) {
       try {
-         OpenScene(m_AssetDatabase.GetAssetsDirectory() / autosavedScene->path);
+         OpenScene(m_AssetDatabase.GetAssetsDirectory() / m_AssetDatabase.FindSource(*toRecover.scene)->path);
       } catch (const std::exception& e) {
          m_Toasts.Show(std::format("The scene with unsaved changes could not be opened. {}", e.what()), ToastKind::Error);
          NewScene();
@@ -435,7 +433,7 @@ Editor::Editor(const EditorSettings& settings)
    } else {
       NewScene();
    }
-   RecoverOtherDocuments();
+   RecoverOtherDocuments(toRecover);
 }
 
 
@@ -823,11 +821,9 @@ Editor::RunLeaveSceneRequest() {
 // AutosaveCopy), only if it changed since the last one.
 void
 Editor::UpdateAutosave() {
-   const auto now = std::chrono::steady_clock::now();
-   if (now - m_LastAutosave < s_AutosaveInterval || IsEditUnderWay()) {
+   if (!m_AutosaveTimer.IsDue(std::chrono::steady_clock::now(), IsEditUnderWay())) {
       return;
    }
-   m_LastAutosave = now;
    // While playing, the scene is not the one being edited; Stop restores it, and the next check
    // after that writes it. The prefab editor and graphs are edited as usual meanwhile.
    if (!IsPlaying()) {
@@ -840,21 +836,18 @@ Editor::UpdateAutosave() {
 
 void
 Editor::AutosaveScene() {
-   if (!IsSceneModified()) {
-      // Undone back to what was saved: there is nothing to recover.
-      RemoveAutosave();
-      return;
-   }
    // A saved scene whose .meta could not be read has no id to name its copy by.
    const AssetId sceneId = m_SceneDocument.sourceId;
    if (!m_SceneDocument.path.empty() && sceneId.IsNull()) {
       return;
    }
    try {
-      // As when saving: what instances have changed is saved with them, or recovering would
-      // update them back to their prefabs.
-      RecordAllPrefabOverrides(m_SceneDocument.context);
-      m_SceneAutosave.Write(sceneId, SerializeScene(m_SceneDocument.world.GetScene(), m_Components, GetSceneBaseDirectory()));
+      m_SceneAutosave.Update(sceneId, m_SceneDocument.path, IsSceneModified(), [this] {
+         // As when saving: what instances have changed is saved with them, or recovering would
+         // update them back to their prefabs.
+         RecordAllPrefabOverrides(m_SceneDocument.context);
+         return SerializeScene(m_SceneDocument.world.GetScene(), m_Components, GetSceneBaseDirectory());
+      });
    } catch (const std::exception& e) {
       m_Toasts.Show(std::format("The scene could not be auto-saved. {}", e.what()), ToastKind::Warning);
    }
@@ -879,15 +872,14 @@ Editor::RecoverAutosave() {
    }
    const std::string name = m_SceneDocument.GetName();
    try {
-      std::optional<std::string> text = m_SceneAutosave.Read(sceneId, m_SceneDocument.path);
-      if (!text) {
-         return;
+      const bool isRecovered = m_SceneAutosave.Recover(sceneId, m_SceneDocument.path, [this](const std::string& text) {
+         Scene recovered = DeserializeScene(text, m_Components, GetSceneBaseDirectory());
+         UpdateLoadedPrefabInstances(m_SceneDocument.context, recovered);
+         ReplaceSceneContents(recovered, "Recover Unsaved Changes");
+      });
+      if (isRecovered) {
+         m_Toasts.Show(std::format("Recovered unsaved changes to '{}'. Undo (Ctrl+Z) goes back to {}.", name, m_SceneDocument.path.empty() ? "a new scene" : "the scene as it was saved"));
       }
-      Scene recovered = DeserializeScene(*text, m_Components, GetSceneBaseDirectory());
-      UpdateLoadedPrefabInstances(m_SceneDocument.context, recovered);
-      ReplaceSceneContents(recovered, "Recover Unsaved Changes");
-      m_SceneAutosave.Adopt(sceneId, std::move(*text));
-      m_Toasts.Show(std::format("Recovered unsaved changes to '{}'. Undo (Ctrl+Z) goes back to {}.", name, m_SceneDocument.path.empty() ? "a new scene" : "the scene as it was saved"));
    } catch (const std::exception& e) {
       m_Toasts.Show(std::format("Unsaved changes to '{}' could not be recovered. {} The auto-saved copy is '{}'.", name, e.what(), Filesystem::ToUtf8(m_SceneAutosave.GetPath(sceneId))), ToastKind::Error);
    }
@@ -896,7 +888,7 @@ Editor::RecoverAutosave() {
 
 void
 Editor::ReplaceSceneContents(const Scene& contents, std::string description) {
-   m_SceneDocument.ReplaceContents(contents, std::move(description));
+   Pikzel::ReplaceSceneContents(m_SceneDocument.context, contents, std::move(description));
    m_SceneRenderer.LoadAssets(m_SceneDocument.world.GetScene());
    UpdateTitle();
 }
@@ -930,10 +922,6 @@ Editor::CheckSceneFile() {
    if (IsPlaying() || m_SceneDocument.path.empty()) {
       return FileChange::None;
    }
-   // The source is found by id, so a scene moved with its .meta is followed.
-   if (const AssetSource* source = m_SceneDocument.sourceId.IsNull() ? nullptr : m_AssetDatabase.FindSource(m_SceneDocument.sourceId)) {
-      m_SceneDocument.path = m_AssetDatabase.GetAssetsDirectory() / source->path;
-   }
    const FileChange previous = m_SceneDocument.file.GetChange();
    std::optional<Scene> loaded;
    // An edit still under way is not in the history yet.
@@ -947,12 +935,10 @@ Editor::CheckSceneFile() {
    if (change != previous) {
       const std::string name = m_SceneDocument.GetName();
       ShowFileChangeToast(m_Toasts, change, "scene", {&name, 1});
-      // Now older than the file, the recovery file would be ignored, so it is written again (see
-      // GraphPanel::CheckFiles).
-      if (hasUnsavedEdits && (change == FileChange::Conflict || change == FileChange::Unreadable)) {
-         RemoveAutosave();
-         AutosaveScene();
-      }
+   }
+   // As in GraphPanel::CheckFiles.
+   if (change == FileChange::Conflict || change == FileChange::Unreadable) {
+      AutosaveScene();
    }
    return change;
 }
@@ -978,21 +964,15 @@ Editor::DrawSceneFileQuestion() {
 }
 
 
-// The prefab editor holds one prefab, so it opens the one changed last; any others are recovered
-// when they are opened. Every graph with changes opens, each in a tab of its own. An untitled
-// graph has no copy (see GraphPanel), and a source since deleted is passed over.
+// The prefab editor holds one prefab, so any others with recovery files are recovered when they are
+// opened. Every graph opens in a tab of its own.
 void
-Editor::RecoverOtherDocuments() {
-   for (const AssetId prefab : m_Autosave.Find(PrefabFileExtension)) {
-      if (!prefab.IsNull() && m_AssetDatabase.FindSource(prefab) != nullptr) {
-         m_PrefabEditor->Open(prefab);
-         break;
-      }
+Editor::RecoverOtherDocuments(const DocumentsToRecover& documents) {
+   if (documents.prefab) {
+      m_PrefabEditor->Open(*documents.prefab);
    }
-   for (const AssetId graph : m_Autosave.Find(GraphFileExtension)) {
-      if (const AssetSource* source = graph.IsNull() ? nullptr : m_AssetDatabase.FindSource(graph)) {
-         m_GraphPanel->Open(m_AssetDatabase.GetAssetsDirectory() / source->path);
-      }
+   for (const AssetId graph : documents.graphs) {
+      m_GraphPanel->Open(m_AssetDatabase.GetAssetsDirectory() / m_AssetDatabase.FindSource(graph)->path);
    }
 }
 

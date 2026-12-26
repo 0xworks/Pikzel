@@ -26,7 +26,7 @@ GetId(const EntityChange& change) {
 //
 // The changes are normally in an order that has parents first on both sides, and one time round
 // the loop restores them all. No order does when a parent and child swapped places, as they can
-// in a step that replaces the whole scene (see EditorDocument::ReplaceContents), so an entity
+// in a step that replaces the whole scene (see ReplaceSceneContents), so an entity
 // whose parent is still waiting to be restored is left for the next time round. A side is a tree,
 // so every time round restores something.
 std::vector<Entity>

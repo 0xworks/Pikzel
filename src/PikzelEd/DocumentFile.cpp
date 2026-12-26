@@ -1,9 +1,11 @@
 #include "PikzelEd/DocumentFile.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "PikzelAssetPipeline/AssetDatabase.h"
 
 #include <cstddef>
 #include <exception>
 #include <format>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <system_error>
@@ -88,6 +90,20 @@ DocumentFile::GetChange() const {
 const std::string&
 DocumentFile::GetProblem() const {
    return m_Problem;
+}
+
+
+void
+FollowMovedFile(const AssetDatabase& database, const AssetId sourceId, std::filesystem::path& path) {
+   const std::optional<std::filesystem::path> found = database.FindSourceFile(sourceId);
+   if (!found) {
+      return;
+   }
+   // Equivalent if only the case of its name was changed, where case does not matter.
+   std::error_code error;
+   if (!std::filesystem::exists(path, error) || std::filesystem::equivalent(path, *found, error)) {
+      path = *found;
+   }
 }
 
 }

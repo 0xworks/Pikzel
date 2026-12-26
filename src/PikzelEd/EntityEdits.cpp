@@ -450,6 +450,20 @@ RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<
 }
 
 
+// The step's before is the whole scene as it was, so undoing it puts everything back, whatever
+// contents changed.
+void
+ReplaceSceneContents(EditorContext& context, const Scene& contents, std::string description) {
+   Scene& scene = context.scene;
+   std::vector<EntitySnapshot> before = CaptureScene(scene, context.components);
+   std::vector<EntitySnapshot> after = CaptureScene(contents, context.components);
+   RestoreScene(scene, context.components, after);
+   scene.UpdateWorldTransforms();
+   RecordEntitiesEdit(context, std::move(description), std::move(before), std::move(after));
+   context.selection.RemoveInvalid(scene);
+}
+
+
 // All the subtrees are copied together, so that references from one to another are found and pointed
 // at the copies. InstantiateCopies puts them all under one parent, so they are made as roots and
 // then moved under their own, which leaves their Transforms alone.

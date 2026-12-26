@@ -551,7 +551,7 @@ TEST_CASE("Recovering or reverting a whole scene can be undone when a parent and
    std::vector<pk::EntitySnapshot> before = pk::CaptureScene(scene, editor.components);
 
    // Two edits by hand, but one step when the scene is recovered from its auto-saved copy, or
-   // reverted to its file (see EditorDocument::ReplaceContents). New entities come between the
+   // reverted to its file (see ReplaceSceneContents). New entities come between the
    // two that swapped, so they have to be made in the middle.
    const pk::Entity between = scene.CreateEntity("Between", b);
    scene.SetParent(b, {});

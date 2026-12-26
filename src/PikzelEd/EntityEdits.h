@@ -70,6 +70,12 @@ void RevertPrefabChanges(EditorContext& context, Entity instanceRoot);
 // both) count once.
 void RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<EntitySnapshot> before, std::vector<EntitySnapshot> after);
 
+// Makes the context's scene match contents as one step: for recovering a document's unsaved changes
+// from its auto-saved copy, and for reverting it to its file, either of which can then be undone. The
+// scene is changed in place (see RestoreScene), as stopping play does, so entities in both keep their
+// handles, and the selection with them.
+void ReplaceSceneContents(EditorContext& context, const Scene& contents, std::string description);
+
 // Copies entities and all of their descendants (see InstantiateCopies), each as the last child of its
 // original's parent, selects the copies, the active entity's copy active, and records the step.
 // References within the copied set point at the copies, including from one of entities to another;

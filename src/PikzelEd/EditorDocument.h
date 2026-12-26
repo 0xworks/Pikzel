@@ -67,14 +67,9 @@ struct EditorDocument {
    // World::SetScene). Whoever renders the document loads its assets.
    void Replace(Scene scene, std::filesystem::path path);
 
-   // Makes the scene match contents as one undoable step, with description for the Edit menu: for
-   // recovering a document's unsaved changes from its auto-saved copy, and reverting it to its
-   // file, either of which then can be undone. Keeps the file, source id and the history before
-   // the step. Whoever renders the document loads any assets the new contents use.
-   void ReplaceContents(const Scene& contents, std::string description);
-
-   // Looks for changes made to the document's file outside the editor (see DocumentFile). After
-   // FileChange::Reload, loaded is the scene in the file, for the caller to replace the contents with.
+   // Looks for changes made to the document's file outside the editor (see DocumentFile), following
+   // it if it has been moved. After FileChange::Reload, loaded is the scene in the file, for the
+   // caller to replace the contents with.
    FileChange CheckFile(bool hasUnsavedEdits, std::optional<Scene>& loaded);
 
    // Undo or redo the latest step, and select the entities it changed. Ignored in the middle of an
