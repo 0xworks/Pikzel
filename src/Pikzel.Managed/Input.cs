@@ -11,6 +11,8 @@ namespace Pikzel {
 //
 //  - IsDown: held now. IsPressed: went down this frame. IsReleased: went up this frame. A key
 //    tapped within one frame is down for that frame and released in the next, so no tap is missed.
+//    Read presses and releases in OnUpdate: a frame may run no OnFixedUpdate, or several, which
+//    would miss them or see them twice (see "Fixed steps" in docs/Scripting.md).
 //  - GetAxis: a value from -1 to 1 (0 or 1 for a button). GetAxis2D: a vector no longer than 1,
 //    such as a stick's direction. Delta actions (such as "Look") give this frame's amount.
 //

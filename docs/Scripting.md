@@ -292,6 +292,25 @@ The frame's lists are kept by the system and reused, so a steady frame allocates
 
 What that means for a script: `OnFixedUpdate` is for state the script owns. Rigid bodies are not stepped between two `OnFixedUpdate` calls, and a force applied with `RigidBody.ApplyForce` is gathered until the frame's physics step and applied through every physics step of the frame, so applying it in each of two fixed steps doubles it: continuous forces belong in `OnUpdate`, once a frame.
 
+**Input** is updated once a frame too, so every step in a frame reads the same, and a frame with no step due reads nothing. In `OnFixedUpdate`, `Input.IsPressed` therefore misses a press in a frame without a step, which at 120 frames a second and 60 steps is every other frame, and sees a press twice in a frame with two steps. Read presses, releases and delta actions in `OnUpdate`, and keep them until a step uses them:
+
+```csharp
+private bool _isJumpRequested;
+
+protected override void OnUpdate(float deltaTime) {
+   _isJumpRequested |= Input.IsPressed("Jump");
+}
+
+protected override void OnFixedUpdate(float fixedDeltaTime) {
+   if (_isJumpRequested) {
+      _isJumpRequested = false;
+      // Jump.
+   }
+}
+```
+
+As a frame's steps come before its `OnUpdate`, the press is acted on in the next frame that has a step. What is held, `IsDown` or `GetAxis`, can be read in `OnFixedUpdate` directly.
+
 **The rate** is the project's, `fixedUpdateRate` in its `Project.json`, in steps a second, between 1 and 1000 (see `Asset/ProjectSettings.h`); the editor and `PikzelRun` give it to the world (`World::SetFixedDeltaTime`). It is left out of the file while it is the default. There is no editor field for it yet. Scripts read it as `Time.FixedDeltaTime`, the length of a step in seconds, which is also `OnFixedUpdate`'s argument. Steps are not scaled by the time scale: a slower game takes fewer steps, of the same length, so a simulation behaves the same in slow motion, only slower.
 
 **Drawing between steps.** Something a script moves in `OnFixedUpdate` moves in jumps: two steps in one frame, none in the next. `Time.FixedStepFraction` is how far the clock is into the next step, from 0 to 1, once the frame's steps are done, and a script that keeps the last two positions draws smoothly by placing what it moves between them, by that fraction, in `OnUpdate`, as physics does for dynamic bodies.
@@ -400,7 +419,7 @@ All in namespace `Pikzel`:
 
 - **`Entity`**: `IsValid`, `IsNull`, `Name`, `Destroy()`, `GetScript<T>()`, `TryGetScript<T>(out T)` and `HasScript<T>()` (see [Finding other scripts](#finding-other-scripts)), and `Entity.FindByName(name)`, which returns the first entity with that `Name`, or `Entity.Null`. Finding by name is a linear search over named entities: something to do once, in `OnCreate`, not every frame. `Destroy` is deferred to the end of the current batch (see [Destroying entities](#destroying-entities)).
 - **Transform**, on `Entity`: `Translation`, `Rotation`, `Scale` (local, relative to the parent) and `WorldTranslation`, `WorldRotation`, `WorldScale`, each get and set. World values are worked out when read, from the entity's and its ancestors' current transforms (`Scene::ComputeWorldTransform`), so they reflect changes made earlier in the same frame; setting one stores the local transform that gives it (`RelativeTransform`). Each property is a call to the engine, which reads or writes the whole transform, so a script that works with several parts reads them into locals first.
-- **`Input`**: `IsDown`, `IsPressed`, `IsReleased`, `GetAxis` and `GetAxis2D` of an action by name, the same queries as the engine's `InputMap` (see [Input.md](Input.md)). The name is encoded to UTF-8 on the stack, so reading input every frame does not allocate.
+- **`Input`**: `IsDown`, `IsPressed`, `IsReleased`, `GetAxis` and `GetAxis2D` of an action by name, the same queries as the engine's `InputMap` (see [Input.md](Input.md)), as of the current frame, so presses are read in `OnUpdate` rather than `OnFixedUpdate` (see [Fixed steps](#fixed-steps)). The name is encoded to UTF-8 on the stack, so reading input every frame does not allocate.
 - **`Time`**: `DeltaTime`, as passed to `OnUpdate`, `UnscaledDeltaTime`, `ElapsedTime` since play started, `FixedDeltaTime` and `FixedStepFraction` (see [Fixed steps](#fixed-steps)), and `TimeScale`, which scripts also set (see [Time scale](#time-scale)). All are part of the frame's batch, so reading them costs no call; setting the scale is one.
 - **`Cameras`**: `Active`, the camera the scene is seen from, and `Push(camera)` and `Remove(camera)`, the engine's camera stack (see `Scene/CameraSystem.h`): the most recently pushed camera still pushed is active, or the scene's primary camera when none is. A character steers by `Cameras.Active` rather than by a camera it was given, so it keeps working when a cutscene or a vehicle takes the view; a cutscene pushes its camera and removes it when it ends, without knowing what was active before. Removal is by entity, so requests can end in any order. It is a static class, beside `Time` and `Input`, rather than static members of the generated `Camera` struct: `Camera` is one entity's component, its lens and exposure, while the stack belongs to the world. Pushing an entity without a `Camera` is allowed, as in C++, where the stack passes over it until it has one, but is logged, since it is more often a mistake. Play stopping clears the stack.
 - **`Log`**: `Info`, `Warn` and `Error`, to the engine's log and the editor's console.

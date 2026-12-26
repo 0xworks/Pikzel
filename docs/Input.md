@@ -64,6 +64,10 @@ Opposite keys tapped in the same frame cancel out, as they do when held.
 
 A control let go of and pressed again within one frame, having been held before it, presses its action again without releasing it, as in `InputState`. It does not if another of the action's bindings held it down throughout, since the action never came up. Nor is it a press when one control takes over from another in the same frame. Taps are found only for keys and mouse buttons: gamepads are polled, so there are none to find.
 
+### Fixed steps
+
+Actions are updated once a frame, and scripts' `OnFixedUpdate` (see [Scripting.md](Scripting.md#fixed-steps)) runs none, one or several times a frame, reading the same values each time. So `IsPressed` and `IsReleased` are not reliable there: a press in a frame with no step due is never seen, and one in a frame with two steps is seen twice. The same goes for a tap read with `IsDown`, and for the amount a delta action gives, which is one frame's. A held `IsDown` or `GetAxis` is fine. Read presses in `OnUpdate`, and leave them in a field for the next step to act on (the same section has an example).
+
 ### Dead zones
 
 Sticks never rest exactly at zero. Without a dead zone a character creeps. Each axis action has a `deadZone` (0.2 by default), and two choices in how it is applied are worth explaining:
