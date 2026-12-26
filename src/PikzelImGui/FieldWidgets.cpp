@@ -1,5 +1,6 @@
 #include "PikzelImGui/FieldWidgets.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
+#include "Pikzel/Core/EulerAngles.h"
 #include "Pikzel/Core/Reflection.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelImGui/AssetDragDrop.h"
@@ -9,7 +10,6 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -26,41 +26,6 @@ namespace Pikzel {
 namespace {
 
 constexpr float s_DegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
-
-
-// Euler angles
-// ------------
-// A rotation is stored as a quaternion, but edited as three angles, about the X, Y and Z axes,
-// which people can reason about. The editor's convention: rotate about X first, then Y, then
-// Z, each about the fixed world axes. As quaternions that is q = qz * qy * qx (the rightmost
-// applies first). RTM's quat_mul(a, b) means "a, then b", so it is written
-// quat_mul(quat_mul(qx, qy), qz).
-//
-// Going back from a quaternion to angles is the standard roll-pitch-yaw extraction for that
-// order. It is ambiguous at the poles (Y at +-90 degrees, "gimbal lock"), where X and Z rotate
-// about the same axis and only their sum is determined, and in general several sets of
-// angles give the same rotation. See RotationEditor for why that matters.
-rtm::quatf
-FromEulerDegrees(const std::array<float, 3>& degrees) {
-   const rtm::quatf x = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), degrees[0] / s_DegreesPerRadian);
-   const rtm::quatf y = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 1.0f, 0.0f), degrees[1] / s_DegreesPerRadian);
-   const rtm::quatf z = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), degrees[2] / s_DegreesPerRadian);
-   return rtm::quat_normalize(rtm::quat_mul(rtm::quat_mul(x, y), z));
-}
-
-
-std::array<float, 3>
-ToEulerDegrees(const rtm::quatf& rotation) {
-   const float x = rtm::quat_get_x(rotation);
-   const float y = rtm::quat_get_y(rotation);
-   const float z = rtm::quat_get_z(rotation);
-   const float w = rtm::quat_get_w(rotation);
-   const float angleX = std::atan2(2.0f * (w * x + y * z), 1.0f - 2.0f * (x * x + y * y));
-   // Rounding can push the sine just past +-1 near the poles.
-   const float angleY = std::asin(std::clamp(2.0f * (w * y - z * x), -1.0f, 1.0f));
-   const float angleZ = std::atan2(2.0f * (w * z + x * y), 1.0f - 2.0f * (y * y + z * z));
-   return {angleX * s_DegreesPerRadian, angleY * s_DegreesPerRadian, angleZ * s_DegreesPerRadian};
-}
 
 
 // rtm::quatf and rtm::vector4f can be the same SIMD type, so this cannot overload ToArray.
@@ -122,15 +87,24 @@ RotationEditor::Edit(const char* label, rtm::quatf& rotation) {
 
 EditResult
 RotationEditor::EditValue(rtm::quatf& rotation) {
-   if (&rotation != m_Source || QuatToArray(rotation) != m_Rotation) {
-      m_Source = &rotation;
-      m_Rotation = QuatToArray(rotation);
-      m_Degrees = ToEulerDegrees(rotation);
+   const ImGuiID row = ImGui::GetID("Rotation");
+   const bool isRemembered = &rotation == m_Source && row == m_Row;
+   std::array<float, 3> degrees = m_Degrees;
+   if (!isRemembered) {
+      degrees = ToEulerDegrees(rotation);
+   } else if (QuatToArray(rotation) != m_Rotation) {
+      degrees = ToEulerDegrees(rotation, m_Degrees);
    }
-   const EditResult result = Widgets::Vec3Value(m_Degrees, 0.0f, {.speed = 0.5f, .format = "%.1f\xC2\xB0"});
+   const EditResult result = Widgets::Vec3Value(degrees, 0.0f, {.speed = 0.5f, .format = "%.1f\xC2\xB0"});
    if (result) {
-      rotation = FromEulerDegrees(m_Degrees);
+      rotation = FromEulerDegrees(degrees);
+   }
+   // Rotations that are only shown must not take the place of the one being edited.
+   if (result || isRemembered) {
+      m_Source = &rotation;
+      m_Row = row;
       m_Rotation = QuatToArray(rotation);
+      m_Degrees = degrees;
    }
    return result;
 }

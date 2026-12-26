@@ -33,10 +33,11 @@ std::string MakeNumberFormat(std::string_view number, std::string_view unit);
 // frame. Because several sets of angles describe the same rotation, converting the edited
 // angles to a quaternion and back can give a different set: drag Y past 90 degrees and X and
 // Z would jump by 180. So the angles are only worked out afresh when the rotation was changed
-// by something other than this editor, or a different rotation is shown.
+// by something other than this editor, staying close to those shown before, or when a different
+// rotation is shown.
 //
 // One RotationEditor can serve any number of rotations, as only one is edited at a time: it
-// remembers the last one it showed. Keep it alive for as long as the user interface that uses
+// remembers the last one it edited. Keep it alive for as long as the user interface that uses
 // it, typically as a member of a panel.
 class RotationEditor {
 public:
@@ -45,10 +46,12 @@ public:
    EditResult EditValue(rtm::quatf& rotation);
 
 private:
-   // Which quaternion the angles were last shown for (by address), its value (x, y, z, w) then,
-   // and the angles. The value is kept as plain floats: it is only compared, and rtm::quatf's
-   // SIMD alignment would pad the editor for nothing.
+   // Which quaternion was last edited (by address, and by the ImGui id of its row, as copies being
+   // edited can share an address), its value (x, y, z, w) when last shown, and its angles. The value
+   // is kept as plain floats: it is only compared, and rtm::quatf's SIMD alignment would pad the
+   // editor for nothing.
    const rtm::quatf* m_Source = nullptr;
+   unsigned int m_Row = 0;
    std::array<float, 4> m_Rotation = {0.0f, 0.0f, 0.0f, 1.0f};
    std::array<float, 3> m_Degrees = {};
 };

@@ -94,6 +94,8 @@ target_sources(
       Core/Async.h
       Core/BinaryStream.h
       Core/BinaryStream.cpp
+      Core/EulerAngles.h
+      Core/EulerAngles.cpp
       Core/FieldSerialization.h
       Core/FieldSerialization.cpp
       Core/Filesystem.h

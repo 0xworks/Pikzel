@@ -53,6 +53,7 @@ target_sources(
       Audio/SpatialisationTests.cpp
       Audio/WavFile.h
       Core/AssertTests.cpp
+      Core/EulerAnglesTests.cpp
       Core/FilesystemTests.cpp
       Core/FieldSerializationTests.cpp
       Core/GuidTests.cpp
