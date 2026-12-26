@@ -1,6 +1,6 @@
 <div align="right">
   
-[![Windows](https://github.com/0xworks/Pikzel/actions/workflows/windows.yml/badge.svg)](https://github.com/0xworks/Pikzel/actions/workflows/windows.yml)
+[![Windows](https://github.com/0xworks/Pikzel/actions/workflows/windows.yml/badge.svg)](https://github.com/0xworks/Pikzel/actions/workflows/windows.yml) [![Linux](https://github.com/0xworks/Pikzel/actions/workflows/linux.yml/badge.svg)](https://github.com/0xworks/Pikzel/actions/workflows/linux.yml)
 </div>
 <h1>
   <picture>
