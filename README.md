@@ -1,3 +1,7 @@
+<div align="right">
+  
+[![Windows](https://github.com/0xworks/Pikzel/actions/workflows/windows.yml/badge.svg)](https://github.com/0xworks/Pikzel/actions/workflows/windows.yml)
+</div>
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/branding/wordmark-inverse.svg">
