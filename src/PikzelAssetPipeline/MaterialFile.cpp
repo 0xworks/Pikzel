@@ -1,6 +1,7 @@
 #include "PikzelAssetPipeline/MaterialFile.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JsonNumbers.h"
+#include "Pikzel/Core/JsonText.h"
 
 #include <nlohmann/json.hpp>
 
@@ -277,7 +278,7 @@ WriteMaterialSource(const MaterialAsset& material) {
       // then not load. Such a field is left out instead, and so reads back as its default.
       field = replaced.empty() || IsReadable(field.key(), *field) ? std::next(field) : json.erase(field);
    }
-   return json.dump(3) + "\n";
+   return WriteJsonText(json);
 }
 
 

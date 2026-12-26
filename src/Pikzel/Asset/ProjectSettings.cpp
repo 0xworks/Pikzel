@@ -3,6 +3,7 @@
 #include "Pikzel/Core/Guid.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/JsonNumbers.h"
+#include "Pikzel/Core/JsonText.h"
 #include "Pikzel/Input/InputSerialization.h"
 
 #include <algorithm>
@@ -245,7 +246,7 @@ SaveProjectSettings(const std::filesystem::path& projectDirectory, const Project
       json["window"] = WriteGameWindow(settings.window);
    }
    WarnReplacedNumbers("Project settings", ReplaceNonFinite(json));
-   const std::string text = json.dump(3) + "\n";
+   const std::string text = WriteJsonText(json);
    Filesystem::WriteFile(projectDirectory / ProjectSettingsFileName, std::as_bytes(std::span(text)));
 }
 

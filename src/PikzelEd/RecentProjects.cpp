@@ -1,5 +1,6 @@
 #include "PikzelEd/RecentProjects.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JsonText.h"
 #include "Pikzel/Core/Log.h"
 
 #include <nlohmann/json.hpp>
@@ -116,7 +117,7 @@ RecentProjects::Save() const {
       {"version", s_Version},
       {"projects", std::move(projects)},
    };
-   const std::string text = json.dump(3) + "\n";
+   const std::string text = WriteJsonText(json);
    try {
       Filesystem::WriteFile(m_File, std::as_bytes(std::span(text)));
    } catch (const std::exception& e) {

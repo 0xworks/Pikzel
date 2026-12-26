@@ -57,7 +57,7 @@ Scene files are JSON, with the extension `.pkscene`:
 }
 ```
 
-(The engine writes each array element on its own line; it is compacted here to fit.)
+(The engine also gives each component and field a line of its own; the components are compacted here to fit. An array of numbers, such as a position, is on one line in the file too: see `Core/JsonText.h`.)
 
 **Why JSON.** A text format can be read, diffed and merged under version control, and in an emergency fixed by hand, which matters for files people keep their work in. JSON was chosen over YAML, the other common choice for engine scene files, for its far simpler specification (YAML has many ways to write the same thing, and some surprising implicit conversions) and its universal tooling. A binary format would load faster, and is what a shipping game should eventually load; it belongs in the asset compiler, which can convert scene files into a runtime form, not in the format people edit.
 

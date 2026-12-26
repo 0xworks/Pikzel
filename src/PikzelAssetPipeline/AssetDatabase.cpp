@@ -8,9 +8,10 @@
 #include "Pikzel/Audio/Mixer.h"
 #include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Filesystem.h"
-#include "Pikzel/Core/JsonNumbers.h"
 #include "Pikzel/Core/JobGroup.h"
 #include "Pikzel/Core/JobPool.h"
+#include "Pikzel/Core/JsonNumbers.h"
+#include "Pikzel/Core/JsonText.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
 #include "Pikzel/Graph/GraphSerializer.h"
@@ -532,7 +533,7 @@ WriteMeta(const MetaFile& meta) {
       };
    }
    WarnReplacedNumbers(".meta file", ReplaceNonFinite(json));
-   return json.dump(3) + "\n";
+   return WriteJsonText(json);
 }
 
 
@@ -700,7 +701,7 @@ WriteRecord(const ImportRecord& record) {
    if (!record.error.empty()) {
       json["error"] = record.error;
    }
-   return json.dump(3) + "\n";
+   return WriteJsonText(json);
 }
 
 

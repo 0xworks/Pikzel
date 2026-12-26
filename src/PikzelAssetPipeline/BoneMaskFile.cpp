@@ -1,5 +1,6 @@
 #include "PikzelAssetPipeline/BoneMaskFile.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JsonText.h"
 
 #include <nlohmann/json.hpp>
 
@@ -37,7 +38,7 @@ WriteBoneMaskSource(const BoneMaskSource& source) {
       {"skeleton", source.skeleton.IsNull() ? std::string() : std::format("{}", source.skeleton)},
       {"weights", std::move(weights)},
    };
-   return json.dump(3) + "\n";
+   return WriteJsonText(json);
 }
 
 

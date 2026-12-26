@@ -57,6 +57,7 @@ target_sources(
       Core/FieldSerializationTests.cpp
       Core/GuidTests.cpp
       Core/JobPoolTests.cpp
+      Core/JsonTextTests.cpp
       Core/PackFileTests.cpp
       Game/GameFilesTests.cpp
       Game/GamePackageTests.cpp

@@ -1,6 +1,7 @@
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JsonText.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
@@ -234,9 +235,7 @@ SerializeScene(const Scene& scene, const ComponentRegistry& registry, const std:
       {"version", s_FormatVersion},
       {"entities", std::move(entities)},
    };
-   // Three spaces, as in the engine's source. The file ends with a newline, as text files
-   // conventionally do.
-   return document.dump(3) + "\n";
+   return WriteJsonText(document);
 }
 
 

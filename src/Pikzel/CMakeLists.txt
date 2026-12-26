@@ -106,6 +106,8 @@ target_sources(
       Core/JobPool.cpp
       Core/JsonNumbers.h
       Core/JsonNumbers.cpp
+      Core/JsonText.h
+      Core/JsonText.cpp
       Core/Log.h
       Core/Log.cpp
       Core/MappedFile.h

@@ -1,6 +1,7 @@
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JsonText.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Graph/GraphMigration.h"
@@ -633,8 +634,7 @@ SerializeGraph(const Graph& graph, const NodeRegistry& registry, const std::file
    for (auto& [key, value] : WriteGraph(graph, registry, baseDirectory, true).items()) {
       document[key] = std::move(value);
    }
-   // Three spaces, as in the engine's source, and a final newline, as in scene files.
-   return document.dump(3) + "\n";
+   return WriteJsonText(document);
 }
 
 

@@ -1,5 +1,6 @@
 #include "PikzelAssetPipeline/RagdollFile.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JsonText.h"
 
 #include <nlohmann/json.hpp>
 
@@ -282,7 +283,7 @@ WriteRagdollSource(const RagdollSource& source) {
       {"poweredDampingRatio", ToJsonNumber(source.ragdoll.poweredDampingRatio)},
       {"bones", std::move(bones)},
    };
-   return json.dump(3) + "\n";
+   return WriteJsonText(json);
 }
 
 

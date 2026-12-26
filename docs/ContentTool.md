@@ -65,7 +65,7 @@ PikzelContent edit MyGame/Assets/Level.pkscene lamp.txt
 - **Prefab instances keep their changes.** What an instance changes only outlasts the next change to its prefab if it is recorded as an override (see [Prefabs](Scene.md#prefabs)). The tool brings the instance up to date before changing it, and records the overrides after, as the editor does.
 - **No reference is left dangling.** Removing an entity that something else refers to is refused.
 
-A file written by hand or by another program may differ in more than the change the first time it is saved, as numbers are written in the engine's own way and fields at their defaults are written out. After that, only the changes differ.
+A file written by hand or by another program may differ in more than the change the first time it is saved, as numbers and the layout are written in the engine's own way and fields at their defaults are written out. After that, only the changes differ.
 
 Only values can be changed in a graph. Adding nodes and links means laying them out too, which is what the graph editor is for.
 

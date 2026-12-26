@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/ProjectSettings.h"
 #include "Pikzel/Core/FieldSerialization.h"
 #include "Pikzel/Core/Filesystem.h"
+#include "Pikzel/Core/JsonText.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Scripting/ScriptBuilder.h"
 
@@ -191,7 +192,7 @@ SaveGameManifest(const std::filesystem::path& gameDirectory, const GameManifest&
    if (!manifest.scriptAssembly.empty()) {
       json["scriptAssembly"] = Filesystem::ToUtf8(manifest.scriptAssembly.generic_u8string());
    }
-   const std::string text = json.dump(3) + "\n";
+   const std::string text = WriteJsonText(json);
    Filesystem::WriteFile(gameDirectory / GameManifestFileName, std::as_bytes(std::span(text)));
 }
 
