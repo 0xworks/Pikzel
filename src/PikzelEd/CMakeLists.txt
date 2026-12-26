@@ -58,6 +58,8 @@ target_sources(
       Editor.cpp
       EditorDocument.h
       EditorDocument.cpp
+      EditorSettingsFile.h
+      EditorSettingsFile.cpp
       EditorCamera.h
       EditorCamera.cpp
       EntityCommandControls.h

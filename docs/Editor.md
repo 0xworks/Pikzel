@@ -66,6 +66,7 @@ Within `src/PikzelEd`, the code that changes a document but draws nothing is a s
 | `InputPanel` | `PikzelEd/Panels/InputPanel.h` | Shows the game's input actions and devices live (see [Input.md](Input.md#in-the-editor)). |
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the active entity's components. |
 | `EditorCamera` | `PikzelEd/EditorCamera.h` | The viewport camera, which orbits or flies; independent of ImGui. |
+| `EditorSettingsFile` | `PikzelEd/EditorSettingsFile.h` | What the editor saves in `PikzelEd.ini` beside ImGui's layout: which panels are open, the viewport's exposure and the code editor. |
 | `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open, save and folder dialogs. |
 | `GamePackaging` | `PikzelEd/GamePackaging.h` | File > Package Game: asking where, waiting for the assets and scripts to catch up, and showing the progress and outcome (see [Packaging](Player.md#packaging)). |
 | `ProjectLauncher` | `PikzelEd/ProjectLauncher.h` | The window for choosing a project when none is given: recent, new, or browsed for. |

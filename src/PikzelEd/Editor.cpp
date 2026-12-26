@@ -60,7 +60,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <exception>
@@ -70,8 +69,6 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <string_view>
-#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -375,9 +372,7 @@ Editor::Editor(const EditorSettings& settings)
    );
    m_ScriptsPanel = scriptsPanel.get();
    m_Panels.push_back(std::move(scriptsPanel));
-   AddPanelSettingsHandler();
-   AddCodeEditorSettingsHandler();
-   AddViewportSettingsHandler();
+   m_SettingsFile.AddHandlers(m_Panels, *m_Viewport);
 
    // The project opens with the default settings if its own cannot be read: a mistake in one of them
    // should not keep the user from everything else in the project.
@@ -439,9 +434,10 @@ Editor::Editor(const EditorSettings& settings)
 
    // Exposed for the sun, as a photographer with an incident light meter would. Scenes lit by
    // their own lights may need the exposure adjusting in the viewport. Only a default: an
-   // exposure saved from an earlier run replaces it (see AddViewportSettingsHandler).
-   m_SavedViewportExposure.ev100 = ComputeMeteredEv100(SunIlluminance);
-   m_Viewport->SetExposure(m_SavedViewportExposure);
+   // exposure saved from an earlier run replaces it (see EditorSettingsFile).
+   ViewportExposure exposure = m_SettingsFile.GetViewportExposure();
+   exposure.ev100 = ComputeMeteredEv100(SunIlluminance);
+   m_SettingsFile.SetViewportExposure(exposure);
 }
 
 
@@ -1237,7 +1233,7 @@ Editor::EnsureScriptsBuilt() {
 void
 Editor::OpenInCodeEditor(const SourceLocation& location) {
    TryFileAction([&] {
-      Pikzel::OpenInCodeEditor(m_CodeEditor, location);
+      Pikzel::OpenInCodeEditor(m_SettingsFile.GetCodeEditor(), location);
    });
 }
 
@@ -1256,7 +1252,7 @@ void
 Editor::OpenScriptProject() {
    TryFileAction([&] {
       const std::filesystem::path solution = m_ScriptProject.PrepareSolution();
-      OpenProjectInCodeEditor(m_CodeEditor, {.folder = m_ScriptProject.GetScriptsDirectory(), .projectFile = m_ScriptProject.FindProjectFile(), .solutionFile = solution});
+      OpenProjectInCodeEditor(m_SettingsFile.GetCodeEditor(), {.folder = m_ScriptProject.GetScriptsDirectory(), .projectFile = m_ScriptProject.FindProjectFile(), .solutionFile = solution});
    });
 }
 
@@ -1831,177 +1827,6 @@ Editor::DockNewPanel(const Panel& panel) {
 }
 
 
-// ImGui saves where each panel is docked, but not whether it is open: a closed window keeps
-// its place in the layout, ready to come back to, and its owner decides whether to draw it.
-// The editor saves that itself, in a section of ImGui's settings file of its own, so that it
-// opens with the panels it was closed with:
-//
-//    [Panel][Graph]
-//    Open=0
-//
-// The handler is added before the first frame, which is when ImGuiLayer reads the file. A
-// panel the file does not mention (one new to the editor) keeps the state it was created with.
-void
-Editor::AddPanelSettingsHandler() {
-   ImGuiSettingsHandler handler;
-   handler.TypeName = "Panel";
-   handler.TypeHash = ImHashStr(handler.TypeName);
-   handler.UserData = this;
-   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, const char* name) -> void* {
-      Editor& editor = *static_cast<Editor*>(handler->UserData);
-      return &editor.m_SavedPanelStates.try_emplace(name, true).first->second;
-   };
-   handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
-      const std::string_view setting = line;
-      if (setting == "Open=0" || setting == "Open=1") {
-         *static_cast<bool*>(entry) = setting.back() == '1';
-      }
-   };
-   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler) {
-      const Editor& editor = *static_cast<Editor*>(handler->UserData);
-      for (const std::unique_ptr<Panel>& panel : editor.m_Panels) {
-         if (const auto saved = editor.m_SavedPanelStates.find(panel->GetName()); saved != editor.m_SavedPanelStates.end()) {
-            panel->SetOpen(saved->second);
-         }
-      }
-   };
-   // Writes from m_SavedPanelStates alone, not the panels: the last save happens as m_ImGui is
-   // destroyed, when the panels already have been.
-   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-      const Editor& editor = *static_cast<Editor*>(handler->UserData);
-      for (const auto& [name, isOpen] : editor.m_SavedPanelStates) {
-         out->appendf("[%s][%s]\nOpen=%d\n\n", handler->TypeName, name.c_str(), isOpen ? 1 : 0);
-      }
-   };
-   ImGui::AddSettingsHandler(&handler);
-}
-
-
-// The code editor is the user's choice for the machine, like the layout, so it is saved in the
-// same file, in a section of its own:
-//
-//    [CodeEditor][Settings]
-//    Kind=Custom
-//    Program=C:\Program Files\JetBrains\JetBrains Rider 2026.2\bin\rider64.exe
-//    FileArguments=--line {line} --column {column} {file}
-//    ProjectArguments={project}
-void
-Editor::AddCodeEditorSettingsHandler() {
-   ImGuiSettingsHandler handler;
-   handler.TypeName = "CodeEditor";
-   handler.TypeHash = ImHashStr(handler.TypeName);
-   handler.UserData = this;
-   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, const char*) -> void* {
-      return &static_cast<Editor*>(handler->UserData)->m_CodeEditor;
-   };
-   handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
-      CodeEditorSettings& settings = *static_cast<CodeEditorSettings*>(entry);
-      const std::string_view setting = line;
-      const size_t equals = setting.find('=');
-      if (equals == std::string_view::npos) {
-         return;
-      }
-      const std::string_view key = setting.substr(0, equals);
-      const std::string_view value = setting.substr(equals + 1);
-      if (key == "Kind") {
-         settings.kind = FindCodeEditorKind(value).value_or(CodeEditorKind::SystemDefault);
-      } else if (key == "Program") {
-         settings.program = value;
-      } else if (key == "FileArguments") {
-         settings.fileArguments = value;
-      } else if (key == "ProjectArguments") {
-         settings.projectArguments = value;
-      }
-   };
-   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-      const CodeEditorSettings& settings = static_cast<const Editor*>(handler->UserData)->m_CodeEditor;
-      out->appendf("[%s][Settings]\n", handler->TypeName);
-      out->appendf("Kind=%s\n", GetCodeEditorKindName(settings.kind));
-      out->appendf("Program=%s\n", settings.program.c_str());
-      out->appendf("FileArguments=%s\n", settings.fileArguments.c_str());
-      out->appendf("ProjectArguments=%s\n\n", settings.projectArguments.c_str());
-   };
-   ImGui::AddSettingsHandler(&handler);
-}
-
-
-// The editor camera's exposure is a choice about how to look at scenes, not part of any scene, so
-// it is saved with the layout too, in a section of its own:
-//
-//    [ViewportExposure][Settings]
-//    Ev100=15
-//    Automatic=1
-//    Compensation=0
-void
-Editor::AddViewportSettingsHandler() {
-   ImGuiSettingsHandler handler;
-   handler.TypeName = "ViewportExposure";
-   handler.TypeHash = ImHashStr(handler.TypeName);
-   handler.UserData = this;
-   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, const char*) -> void* {
-      return &static_cast<Editor*>(handler->UserData)->m_SavedViewportExposure;
-   };
-   handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
-      ViewportExposure& exposure = *static_cast<ViewportExposure*>(entry);
-      const std::string_view setting = line;
-      const size_t equals = setting.find('=');
-      if (equals == std::string_view::npos) {
-         return;
-      }
-      const std::string_view key = setting.substr(0, equals);
-      const std::string_view text = setting.substr(equals + 1);
-      float value = 0.0f;
-      if (std::from_chars(text.data(), text.data() + text.size(), value).ec != std::errc() || !std::isfinite(value)) {
-         return;
-      }
-      if (key == "Ev100") {
-         exposure.ev100 = value;
-      } else if (key == "Automatic") {
-         exposure.isAutomatic = value != 0.0f;
-      } else if (key == "Compensation") {
-         exposure.compensation = value;
-      }
-   };
-   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler) {
-      const Editor& editor = *static_cast<Editor*>(handler->UserData);
-      editor.m_Viewport->SetExposure(editor.m_SavedViewportExposure);
-   };
-   // Not from the viewport, which has gone by the last save, as the other panels have.
-   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-      const ViewportExposure& exposure = static_cast<const Editor*>(handler->UserData)->m_SavedViewportExposure;
-      out->append(std::format("[{}][Settings]\nEv100={}\nAutomatic={}\nCompensation={}\n\n", handler->TypeName, exposure.ev100, exposure.isAutomatic ? 1 : 0, exposure.compensation).c_str());
-   };
-   ImGui::AddSettingsHandler(&handler);
-}
-
-
-// Records which panels are open, after they have drawn: closing one from its tab or the View
-// menu, or a panel opening itself to show something, all change it. A change marks ImGui's
-// settings as needing saving, as moving a panel does.
-void
-Editor::SavePanelStates() {
-   for (const std::unique_ptr<Panel>& panel : m_Panels) {
-      const bool isOpen = panel->IsOpen();
-      const auto [saved, isNew] = m_SavedPanelStates.try_emplace(panel->GetName(), isOpen);
-      if (isNew || saved->second != isOpen) {
-         saved->second = isOpen;
-         ImGui::MarkIniSettingsDirty();
-      }
-   }
-}
-
-
-// Records the viewport's exposure when its toolbar has changed it, as SavePanelStates does for
-// the panels.
-void
-Editor::SaveViewportExposure() {
-   if (m_Viewport->GetExposure() != m_SavedViewportExposure) {
-      m_SavedViewportExposure = m_Viewport->GetExposure();
-      ImGui::MarkIniSettingsDirty();
-   }
-}
-
-
 void
 Editor::DrawUi() {
    PKZL_PROFILE_FUNCTION();
@@ -2042,8 +1867,7 @@ Editor::DrawUi() {
       ImGui::ShowDemoWindow(&m_IsDemoWindowOpen);
    }
 
-   SavePanelStates();
-   SaveViewportExposure();
+   m_SettingsFile.Update();
 }
 
 
@@ -2305,8 +2129,7 @@ Editor::DrawMenuBar() {
 
 
 // Making and opening scripts, and choosing the code editor that opens them. A custom editor's
-// program and arguments are typed into the menu itself. Changing the choice marks ImGui's
-// settings as needing saving, which saves it (see AddCodeEditorSettingsHandler).
+// program and arguments are typed into the menu itself.
 void
 Editor::DrawScriptsMenu() {
    if (!BeginMenuBarMenu("Scripts")) {
@@ -2326,33 +2149,34 @@ Editor::DrawScriptsMenu() {
    ImGui::Separator();
 
    if (ImGui::BeginMenu(PKZL_ICON_CODE " Code Editor")) {
+      CodeEditorSettings codeEditor = m_SettingsFile.GetCodeEditor();
+      bool isChanged = false;
       for (const CodeEditorKind kind : AllCodeEditorKinds) {
 #ifndef _WIN32
          if (kind == CodeEditorKind::VisualStudio) {
             continue;
          }
 #endif
-         if (ImGui::MenuItem(GetCodeEditorKindName(kind), nullptr, m_CodeEditor.kind == kind)) {
-            m_CodeEditor.kind = kind;
-            ImGui::MarkIniSettingsDirty();
+         if (ImGui::MenuItem(GetCodeEditorKindName(kind), nullptr, codeEditor.kind == kind)) {
+            codeEditor.kind = kind;
+            isChanged = true;
          }
       }
-      if (m_CodeEditor.kind == CodeEditorKind::Custom) {
+      if (codeEditor.kind == CodeEditorKind::Custom) {
          ImGui::Separator();
          ImGui::TextDisabled("Placeholders: {file} {line} {column} {folder} {project} {solution}");
          const float width = ImGui::GetFontSize() * 28.0f;
-         bool isChanged = false;
          ImGui::SetNextItemWidth(width);
-         isChanged |= Widgets::TextValue("Program", m_CodeEditor.program, "Path to the editor's executable").isChanged;
+         isChanged |= Widgets::TextValue("Program", codeEditor.program, "Path to the editor's executable").isChanged;
          ImGui::SetNextItemWidth(width);
-         isChanged |= Widgets::TextValue("File Arguments", m_CodeEditor.fileArguments).isChanged;
+         isChanged |= Widgets::TextValue("File Arguments", codeEditor.fileArguments).isChanged;
          ImGui::SetItemTooltip("For opening a file, such as: --line {line} {file}");
          ImGui::SetNextItemWidth(width);
-         isChanged |= Widgets::TextValue("Project Arguments", m_CodeEditor.projectArguments).isChanged;
+         isChanged |= Widgets::TextValue("Project Arguments", codeEditor.projectArguments).isChanged;
          ImGui::SetItemTooltip("For opening the scripts' project: {folder} for the Scripts folder, {project} for its .csproj, or {solution} for a solution in Library that keeps the IDE's files out of Scripts");
-         if (isChanged) {
-            ImGui::MarkIniSettingsDirty();
-         }
+      }
+      if (isChanged) {
+         m_SettingsFile.SetCodeEditor(std::move(codeEditor));
       }
       ImGui::EndMenu();
    }

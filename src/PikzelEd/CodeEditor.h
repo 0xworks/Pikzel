@@ -34,7 +34,7 @@ enum class CodeEditorKind {
 };
 
 // The user's choice of code editor, which the editor saves with its own settings (see
-// Editor::AddCodeEditorSettingsHandler): it belongs to the machine, not to the project.
+// EditorSettingsFile): it belongs to the machine, not to the project.
 //
 // The custom arguments are split into arguments at spaces (except within double quotes), and
 // then each has these replaced: {file}, {line} and {column} for the file being opened, and
