@@ -13,6 +13,7 @@
 // Run a release build for meaningful timings. In a profiling build (PKZL_ENABLE_PROFILING), Tracy
 // shows each worker thread and the zones below on whichever thread ran them.
 
+#include "Pikzel/Core/Async.h"
 #include "Pikzel/Core/JobGroup.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
@@ -248,7 +249,7 @@ DemoTwoPools() {
    pk::JobPool backgroundPool({.name = "Background worker", .threadCount = 1});
 
    const auto start = Clock::now();
-   std::future<uint32_t> primes = backgroundPool.Async([] {
+   std::future<uint32_t> primes = pk::Async(backgroundPool, [] {
       return CountPrimes(4'000'000);
    });
 
@@ -296,7 +297,7 @@ DemoExceptions() {
    }
 
    // Async keeps the exception in its future, which rethrows it from get.
-   std::future<int> future = pool.Async([]() -> int {
+   std::future<int> future = pk::Async(pool, []() -> int {
       throw std::runtime_error("no result");
    });
    try {

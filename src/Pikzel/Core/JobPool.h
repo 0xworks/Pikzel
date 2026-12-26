@@ -5,14 +5,11 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
-#include <future>
 #include <memory>
 #include <mutex>
 #include <stop_token>
 #include <string>
 #include <thread>
-#include <type_traits>
-#include <utility>
 #include <vector>
 
 // A pool of worker threads that run jobs (see docs/JobSystem.md).
@@ -24,8 +21,8 @@
 // may block on I/O and must not hold up a frame.
 //
 // Jobs are not handed to the pool on their own. They are run through a JobGroup (JobGroup.h),
-// which waits for them, through ParallelFor (ParallelFor.h), or through Async, whose future
-// carries the result. That way, something always knows when a job is done.
+// which waits for them, through ParallelFor (ParallelFor.h), or through Async (Async.h),
+// whose future carries the result. That way, something always knows when a job is done.
 //
 // Work stealing
 // -------------
@@ -91,14 +88,13 @@ public:
    // thread waiting. How many pieces to split work into.
    uint32_t GetConcurrency() const;
 
-   // Runs function (callable with no arguments) on a worker, and returns a future for what it
-   // returns, or what it throws. For background work whose result is collected later, such as a
-   // compile. A pool with no workers runs it straight away, on the calling thread.
-   template<typename Function>
-   auto Async(Function function) -> std::future<std::invoke_result_t<Function&>>;
-
 private:
    friend class JobGroup;
+
+   // Defined in Async.h, so that only code that calls it includes <future>, which is slow to
+   // compile. The return type is left as auto because naming it here would need <future> too.
+   template<typename Function>
+   friend auto Async(JobPool& pool, Function function);
 
    struct Worker {
       std::mutex mutex;
@@ -150,20 +146,5 @@ private:
    // Last, so that the threads are stopped and joined before anything they use is destroyed.
    std::vector<std::jthread> m_Threads;
 };
-
-
-template<typename Function>
-auto
-JobPool::Async(Function function) -> std::future<std::invoke_result_t<Function&>> {
-   // A packaged_task keeps the function's result, or its exception, for the future.
-   std::packaged_task<std::invoke_result_t<Function&>()> task(std::move(function));
-   auto future = task.get_future();
-   if (m_ThreadCount == 0) {
-      task();
-   } else {
-      Submit(std::move(task));
-   }
-   return future;
-}
 
 }

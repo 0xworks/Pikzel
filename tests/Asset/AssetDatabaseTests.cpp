@@ -2,6 +2,7 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Audio/Mixer.h"
+#include "Pikzel/Core/Async.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Graph/GraphSerializer.h"
@@ -139,7 +140,7 @@ struct TestProject {
 class WorkerBlocker {
 public:
    explicit WorkerBlocker(pk::JobPool& jobs)
-   : m_Blocker(jobs.Async([this] {
+   : m_Blocker(pk::Async(jobs, [this] {
       m_IsBlocking = true;
       m_IsBlocking.notify_one();
       m_IsReleased.wait(false);

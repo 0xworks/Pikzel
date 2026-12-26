@@ -1,6 +1,6 @@
 # Job System
 
-The job system spreads work across the machine's cores. A system with work that splits into independent pieces, such as posing many characters, hands the pieces to a pool of worker threads as *jobs*, and the thread that handed them over helps run them until they are done. The code is in `src/Pikzel/Core/`: `JobPool.h`, `JobGroup.h` and `ParallelFor.h`.
+The job system spreads work across the machine's cores. A system with work that splits into independent pieces, such as posing many characters, hands the pieces to a pool of worker threads as *jobs*, and the thread that handed them over helps run them until they are done. The code is in `src/Pikzel/Core/`: `JobPool.h`, `JobGroup.h`, `ParallelFor.h` and `Async.h`.
 
 Box3D's stepping and animation use the frame pool (see [Threading](Physics.md#threading) in Physics.md and [Threading](Animation.md#threading) in Animation.md); asset loading and compiling use the background pool (see [Threading](AssetSystem.md#threading) and [Compiling in parallel](AssetSystem.md#compiling-in-parallel) in AssetSystem.md). [Design decisions](#design-decisions) explains why the design is what it is rather than a library or fibers.
 
@@ -8,9 +8,10 @@ Box3D's stepping and animation use the frame pool (see [Threading](Physics.md#th
 
 | | What it is | For |
 |---|---|---|
-| `JobPool` | A set of worker threads, each with its own deque of jobs | Owning the threads; `Async` |
+| `JobPool` | A set of worker threads, each with its own deque of jobs | Owning the threads |
 | `JobGroup` | A count of unfinished jobs plus the first exception any threw | Fork/join: run jobs, wait for all of them |
 | `ParallelFor` | A function over `[0, count)` in ranges | The common case: the same work on many items |
+| `Async` | One function, run on a worker, with a `std::future` for its result | Background work collected later |
 | `Job` | `std::move_only_function<void()>` | One piece of work |
 
 ```cpp
@@ -28,7 +29,7 @@ group.Run([&] { BuildB(b); });
 group.Wait();
 
 // Background work with a result, collected later.
-std::future<CompileResult> result = backgroundPool.Async([sources] { return CompileAll(sources); });
+std::future<CompileResult> result = pk::Async(backgroundPool, [sources] { return CompileAll(sources); });
 ```
 
 ## Ownership

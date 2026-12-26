@@ -1,5 +1,6 @@
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetManager.h"
+#include "Pikzel/Core/Async.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/PackFile.h"
 #include "TemporaryDirectory.h"
@@ -154,7 +155,7 @@ TEST_CASE("A manager destroyed with loads queued fails them rather than leaving 
    // Keeps the pool's one worker busy, so that every load stays queued.
    std::atomic<bool> isBlocking = false;
    std::atomic<bool> isReleased = false;
-   std::future<void> blocker = backgroundJobs.Async([&] {
+   std::future<void> blocker = pk::Async(backgroundJobs, [&] {
       isBlocking = true;
       isBlocking.notify_one();
       isReleased.wait(false);

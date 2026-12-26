@@ -91,6 +91,7 @@ target_sources(
 
       Core/Assert.h
       Core/Assert.cpp
+      Core/Async.h
       Core/BinaryStream.h
       Core/BinaryStream.cpp
       Core/FieldSerialization.h

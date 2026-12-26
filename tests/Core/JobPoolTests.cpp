@@ -1,3 +1,4 @@
+#include "Pikzel/Core/Async.h"
 #include "Pikzel/Core/JobGroup.h"
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/ParallelFor.h"
@@ -248,19 +249,19 @@ TEST_CASE("Async returns a future for the result or the exception", "[core][jobs
    CAPTURE(threadCount);
    pk::JobPool pool({.threadCount = threadCount});
 
-   std::future<int> answer = pool.Async([] {
+   std::future<int> answer = pk::Async(pool, [] {
       return 42;
    });
    CHECK(answer.get() == 42);
 
    // Move-only results and captures.
    auto owned = std::make_unique<int>(7);
-   std::future<std::unique_ptr<int>> moved = pool.Async([owned = std::move(owned)]() mutable {
+   std::future<std::unique_ptr<int>> moved = pk::Async(pool, [owned = std::move(owned)]() mutable {
       return std::move(owned);
    });
    CHECK(*moved.get() == 7);
 
-   std::future<void> failed = pool.Async([] {
+   std::future<void> failed = pk::Async(pool, [] {
       throw std::runtime_error("background work failed");
    });
    CHECK_THROWS_AS(failed.get(), std::runtime_error);
@@ -271,7 +272,7 @@ TEST_CASE("Destroying a pool abandons queued background jobs", "[core][jobs]") {
    auto pool = std::make_unique<pk::JobPool>(pk::JobPoolSettings{.threadCount = 1});
    std::atomic<bool> isStarted = false;
    std::atomic<bool> isReleased = false;
-   std::future<void> running = pool->Async([&] {
+   std::future<void> running = pk::Async(*pool, [&] {
       isStarted = true;
       while (!isReleased) {
          std::this_thread::yield();
@@ -281,7 +282,7 @@ TEST_CASE("Destroying a pool abandons queued background jobs", "[core][jobs]") {
       std::this_thread::yield();
    }
    // Queued behind the running job, on the only worker.
-   std::future<int> queued = pool->Async([] {
+   std::future<int> queued = pk::Async(*pool, [] {
       return 1;
    });
 

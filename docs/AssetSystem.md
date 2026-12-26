@@ -247,7 +247,7 @@ if (const std::optional<Pikzel::CompileResult> result = database.FinishCompile()
 
 `StartCompile` takes a copy of each source on the calling thread, runs an import job for each in a `JobGroup` the database holds, and returns. `FinishCompile` returns nothing until the group is done (`JobGroup::IsDone`), and then commits every import in the database's order, exactly as a blocking compile does. In fact the blocking compiles are built on it: `CompileStale` is `StartCompileStale` followed by `WaitForCompile`, which waits on the group, helping with its imports, and commits. There is one way of compiling, with two ways of collecting it, rather than a blocking path and an asynchronous one to keep in step. `GetCompileProgress` counts the imports done, for a progress bar; nothing is committed until all are.
 
-The database could have handed back a `std::future` (from `JobPool::Async`) for the caller to hold, but the outcomes are the database's own private type, and the caller would have had to give the future back to be committed. Holding the compile itself keeps the half-done state where it is enforced.
+The database could have handed back a `std::future` (from `Async`) for the caller to hold, but the outcomes are the database's own private type, and the caller would have had to give the future back to be committed. Holding the compile itself keeps the half-done state where it is enforced.
 
 **What a compile running in the background allows.** Only the commit changes the database, on the thread that calls `FinishCompile`, so the database is still used from one thread. But while the imports run, other threads are reading the compile's sources and their `.meta` files and writing their compiled files, and the commit will index into the database's list of sources. So:
 
@@ -294,7 +294,7 @@ Loads are independent, so they simply run in parallel. The cache is guarded by a
 
 A load's job holds the slot's `weak_ptr`, the directory and a stop token, all by value. A load whose handles were all dropped before its job ran finds the slot expired and is skipped.
 
-With a pool of no workers, `Load` reads the file straight away, on the calling thread, as `JobPool::Async` does: there is no thread to run the job later, and a handle's `Wait` would block forever on a load that only a waiting `JobGroup` would ever run.
+With a pool of no workers, `Load` reads the file straight away, on the calling thread, as `Async` does: there is no thread to run the job later, and a handle's `Wait` would block forever on a load that only a waiting `JobGroup` would ever run.
 
 **Shutdown.** The manager's loads are a `JobGroup`, and it owns a `std::stop_source`. Its destructor requests the stop, then the group's destructor waits: a load already running finishes, and the queued loads, which the destroying thread helps run, see the stop and fail their slots instead of reading their files. They are failed rather than left loading because handles can outlive the manager, and `Wait` on a slot left loading would never return. Cancelling is the manager's own business, through its stop token, rather than a feature of the pool, which knows nothing of slots.
 
