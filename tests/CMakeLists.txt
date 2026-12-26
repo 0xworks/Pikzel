@@ -154,7 +154,7 @@ target_sources(
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/TestNodes.h"
 )
 
-# The editor's undo, entity edits and auto-save, which need no window (see PikzelEdCore in
+# The editor's undo, entity and prefab edits, and auto-save, which need no window (see PikzelEdCore in
 # src/PikzelEd/CMakeLists.txt). Left out when the editor is not built.
 if(TARGET Pikzel::PikzelEdCore)
    target_sources(
@@ -167,6 +167,7 @@ if(TARGET Pikzel::PikzelEdCore)
          Editor/EntityEditsTests.cpp
          Editor/EntitySelectionTests.cpp
          Editor/GroupTransformTests.cpp
+         Editor/PrefabEditsTests.cpp
          Editor/SnapshotHistoryTests.cpp
          Editor/UndoHistoryTests.cpp
    )

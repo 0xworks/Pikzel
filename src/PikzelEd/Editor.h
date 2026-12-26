@@ -196,13 +196,8 @@ struct EditorSettings {
 // docked beside the viewport, so the scene stays open while the prefab is edited. Saving the
 // prefab compiles it, and when a compile changes a prefab the scene's instances follow it, keeping
 // what each changed. Apply makes an instance the prefab, and updates the other instances at once;
-// the prefab editor, if it has that prefab open, loads it again.
-//
-// What an instance changed is found against the prefab as the instance last followed it, which
-// the scene document's PrefabLibrary keeps: by the time a new version is compiled, the asset
-// manager has only that one. So each update records the instances' overrides against the old
-// version first, then loads the new one, and saving the scene records them against the version
-// followed.
+// the prefab editor, if it has that prefab open, loads it again. The edits themselves are in
+// PrefabEdits.h.
 //
 // Auto-save
 // ---------
@@ -415,18 +410,13 @@ private:
    void ReloadCompiledAssets(const CompileResult& result);
 
    // Prefabs (see "Prefabs" above).
-   // Brings the prefab instances of a scene just read from text, and not yet the scene document's,
-   // up to date with their prefabs as compiled now, which may have changed since it was written.
-   void UpdateLoadedPrefabInstances(Scene& scene);
-   // Brings the scene's instances of the given prefabs, which were compiled again, up to date as
-   // one undoable step, keeping their overrides.
+   // Brings the scene's instances of the given prefabs, which were compiled again, up to date (see
+   // UpdateChangedPrefabInstances), and says so in a toast.
    void UpdateChangedPrefabs(std::span<const AssetId> prefabs);
-   // Has every instance in the scene record its overrides, before the scene is saved. Returns how
-   // many failed to, which are logged.
-   std::size_t RecordAllPrefabOverrides();
    // Carries out what a panel asked for in the scene document's prefabRequest, after the panels
    // are drawn.
    void RunPrefabRequest();
+   // Make the edit (see PrefabEdits.h), then compile the prefab.
    void CreatePrefab(Entity entity);
    void ApplyPrefab(Entity instanceRoot);
    void OpenPrefab(Entity instanceRoot);

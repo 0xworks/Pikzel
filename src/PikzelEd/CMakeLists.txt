@@ -4,10 +4,9 @@
 # not depend on it, or on Dear ImGui. Editor sources live under src/PikzelEd and are included
 # by their path from src, e.g. "PikzelImGui/Theme.h", like the engine's.
 
-# PikzelEdCore: the editing code that needs no window, GPU or ImGui. Code inside an executable
-# cannot be linked by another program, so this is a library, for the unit tests to link as well as
-# the editor: a mistake here can lose a user's work. It links only the engine, which keeps ImGui
-# out of it.
+# PikzelEdCore: the editing code that needs no window, GPU or ImGui, and is thus amenable to unit testing.
+# This library is linked by the editor and by the unit tests. It, in turn, links only the engine and the asset
+# pipeline, which keeps ImGui out of it.
 add_library(PikzelEdCore STATIC)
 add_library(Pikzel::PikzelEdCore ALIAS PikzelEdCore)
 
@@ -29,13 +28,15 @@ target_sources(
       EntitySelection.cpp
       GroupTransform.h
       GroupTransform.cpp
+      PrefabEdits.h
+      PrefabEdits.cpp
       SnapshotHistory.h
       UndoHistory.h
       UndoHistory.cpp
 )
 
 target_include_directories(PikzelEdCore PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(PikzelEdCore PUBLIC Pikzel::Pikzel)
+target_link_libraries(PikzelEdCore PUBLIC Pikzel::Pikzel Pikzel::PikzelAssetPipeline)
 pikzel_set_compile_options(PikzelEdCore)
 set_target_properties(PikzelEdCore PROPERTIES FOLDER "Editor")
 

@@ -38,6 +38,7 @@
 #include "PikzelEd/Panels/RagdollEditorPanel.h"
 #include "PikzelEd/Panels/ScriptsPanel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
+#include "PikzelEd/PrefabEdits.h"
 #include "PikzelEd/SunLight.h"
 #include "PikzelEd/TransformGizmo.h"
 #include "PikzelEd/ViewportDebugLines.h"
@@ -603,7 +604,7 @@ Editor::SaveScene(const std::filesystem::path& path) {
    }
    // What each instance has changed is found now, against the prefab it follows, so that it is
    // saved with the scene.
-   if (const std::size_t failedCount = RecordAllPrefabOverrides(); failedCount > 0) {
+   if (const std::size_t failedCount = RecordAllPrefabOverrides(m_SceneDocument.context); failedCount > 0) {
       m_Toasts.Show(std::format("The latest changes to {} prefab instance{} could not be recorded with the scene: see the console.", failedCount, failedCount == 1 ? "" : "s"), ToastKind::Error);
    }
    m_SceneDocument.file.Write(absolutePath, SerializeScene(m_SceneDocument.world.GetScene(), m_Components, absolutePath.parent_path()));
@@ -857,7 +858,7 @@ Editor::AutosaveScene() {
    try {
       // As when saving: what instances have changed is saved with them, or recovering would
       // update them back to their prefabs.
-      RecordAllPrefabOverrides();
+      RecordAllPrefabOverrides(m_SceneDocument.context);
       m_SceneAutosave.Write(sceneId, SerializeScene(m_SceneDocument.world.GetScene(), m_Components, GetSceneBaseDirectory()));
    } catch (const std::exception& e) {
       m_Toasts.Show(std::format("The scene could not be auto-saved. {}", e.what()), ToastKind::Warning);
@@ -888,7 +889,7 @@ Editor::RecoverAutosave() {
          return;
       }
       Scene recovered = DeserializeScene(*text, m_Components, GetSceneBaseDirectory());
-      UpdateLoadedPrefabInstances(recovered);
+      UpdateLoadedPrefabInstances(m_SceneDocument.context, recovered);
       ReplaceSceneContents(recovered, "Recover Unsaved Changes");
       m_SceneAutosave.Adopt(sceneId, std::move(*text));
       m_Toasts.Show(std::format("Recovered unsaved changes to '{}'. Undo (Ctrl+Z) goes back to {}.", name, m_SceneDocument.path.empty() ? "a new scene" : "the scene as it was saved"));
@@ -920,7 +921,7 @@ Editor::RevertScene() {
 
 void
 Editor::ReplaceSceneFromFile(Scene loaded, std::string description) {
-   UpdateLoadedPrefabInstances(loaded);
+   UpdateLoadedPrefabInstances(m_SceneDocument.context, loaded);
    ReplaceSceneContents(loaded, std::move(description));
    m_SceneDocument.history.MarkSaved();
    RemoveAutosave();
@@ -1083,7 +1084,7 @@ Editor::SetScene(Scene scene, std::filesystem::path path) {
    // The prefabs the scene's instances follow are loaded afresh for the new scene.
    m_SceneDocument.prefabs.Clear();
    m_PendingPrefabUpdates.clear();
-   UpdateLoadedPrefabInstances(scene);
+   UpdateLoadedPrefabInstances(m_SceneDocument.context, scene);
    m_SceneDocument.Replace(std::move(scene), std::move(path));
    m_SceneRenderer.LoadAssets(m_SceneDocument.world.GetScene());
    if (const std::optional<BoundingBox> bounds = m_SceneRenderer.ComputeBounds(m_SceneDocument.world.GetScene())) {
@@ -1712,23 +1713,6 @@ Editor::ReloadCompiledAssets(const CompileResult& result) {
 
 
 void
-Editor::UpdateLoadedPrefabInstances(Scene& scene) {
-   const auto findPrefab = [&](const AssetId id) {
-      return m_SceneDocument.prefabs.Find(id);
-   };
-   if (UpdatePrefabInstances(scene, m_Components, findPrefab) > 0) {
-      scene.UpdateWorldTransforms();
-   }
-}
-
-
-// The "Prefabs" section of the editor's description (see Editor.h) explains the overall flow; the
-// work itself is in Scene/Prefab.h.
-//
-// Each instance's overrides are found against the version of the prefab it last followed, which
-// the library still holds, before the new version is loaded: once loaded, there would be nothing
-// left to tell what the instance changed from what the prefab did.
-void
 Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
    // A checkout may have changed the scene along with its prefabs. Its file is looked at first, as
    // updating its instances is an edit, after which it could not be loaded without asking. Loaded
@@ -1736,84 +1720,12 @@ Editor::UpdateChangedPrefabs(const std::span<const AssetId> prefabs) {
    if (CheckSceneFile() == FileChange::Reload) {
       return;
    }
-   Scene& scene = m_SceneDocument.world.GetScene();
-   std::vector<Entity> roots;
-   for (const AssetId prefab : prefabs) {
-      std::ranges::copy(FindPrefabInstances(scene, prefab), std::back_inserter(roots));
-   }
-   if (roots.empty()) {
-      // Nothing follows them, but a version held is out of date now.
-      for (const AssetId prefab : prefabs) {
-         m_SceneDocument.prefabs.Take(prefab);
-      }
-      return;
-   }
-
-   std::vector<EntitySnapshot> before;
-   for (const Entity root : roots) {
-      std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(before));
-   }
-   std::size_t updatedCount = 0;
-   std::size_t failedCount = 0;
-   for (const AssetId prefab : prefabs) {
-      const std::vector<Entity> instances = FindPrefabInstances(scene, prefab);
-      if (const std::optional<Scene> old = m_SceneDocument.prefabs.Take(prefab)) {
-         for (const Entity root : instances) {
-            try {
-               RecordPrefabOverrides(scene, m_Components, root, *old);
-            } catch (const std::exception& e) {
-               PKZL_LOG_WARN("What instance '{}' of a prefab changes could not be recorded: {}", GetEntityLabel(scene, root), e.what());
-            }
-         }
-      }
-      const Scene* current = m_SceneDocument.prefabs.Find(prefab);
-      if (current == nullptr) {
-         continue;
-      }
-      for (const Entity root : instances) {
-         try {
-            UpdatePrefabInstance(scene, m_Components, root, *current);
-            ++updatedCount;
-         } catch (const std::exception& e) {
-            ++failedCount;
-            PKZL_LOG_WARN("Instance '{}' of a prefab was not updated: {}", GetEntityLabel(scene, root), e.what());
-         }
-      }
-   }
-   scene.UpdateWorldTransforms();
-   std::vector<EntitySnapshot> after;
-   for (const Entity root : roots) {
-      if (scene.IsValid(root)) {
-         std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(after));
-      }
-   }
-   // An undoable step, so that undoing earlier edits does not skip over the update.
-   RecordEntitiesEdit(m_SceneDocument.context, "Update Prefab Instances", std::move(before), std::move(after));
-   m_SceneDocument.context.selection.RemoveInvalid(scene);
+   const auto [updatedCount, failedCount] = UpdateChangedPrefabInstances(m_SceneDocument.context, prefabs);
    if (failedCount > 0) {
       m_Toasts.Show(std::format("Updated {} prefab instance{} to follow the prefab. {} could not be updated: see the console.", updatedCount, updatedCount == 1 ? "" : "s", failedCount), ToastKind::Warning);
    } else if (updatedCount > 0) {
       m_Toasts.Show(std::format("Updated {} prefab instance{} to follow the prefab", updatedCount, updatedCount == 1 ? "" : "s"));
    }
-}
-
-
-// Instances whose prefab cannot be loaded keep the overrides they were loaded with.
-std::size_t
-Editor::RecordAllPrefabOverrides() {
-   std::size_t failedCount = 0;
-   Scene& scene = m_SceneDocument.world.GetScene();
-   for (const Entity root : FindPrefabInstances(scene)) {
-      if (const Scene* prefab = m_SceneDocument.prefabs.Find(scene.Get<const PrefabInstance>(root).Prefab)) {
-         try {
-            RecordPrefabOverrides(scene, m_Components, root, *prefab);
-         } catch (const std::exception& e) {
-            ++failedCount;
-            PKZL_LOG_ERROR("What instance '{}' of a prefab changes could not be recorded: {}", GetEntityLabel(scene, root), e.what());
-         }
-      }
-   }
-   return failedCount;
 }
 
 
@@ -1845,114 +1757,35 @@ Editor::RunPrefabRequest() {
 }
 
 
-// The prefab is written to Assets/Prefabs, named after the entity, and the entity and its
-// descendants become an instance of it in the same step. The library is given the prefab as made,
-// so the compile that follows finds the new instance already up to date.
 void
 Editor::CreatePrefab(const Entity entity) {
-   Scene& scene = m_SceneDocument.world.GetScene();
-   MadePrefab made = MakePrefab(scene, m_Components, entity);
-
-   // A name that is a valid file name on every platform, and not yet taken.
-   std::string name = GetEntityLabel(scene, entity);
-   const auto isInvalid = [](const char c) {
-      return std::string_view(R"(<>:"/\|?*)").contains(c) || static_cast<unsigned char>(c) < 32;
-   };
-   std::ranges::replace_if(name, isInvalid, '_');
-   const std::filesystem::path directory = m_AssetDatabase.GetAssetsDirectory() / "Prefabs";
-   std::filesystem::create_directories(directory);
-   std::filesystem::path path = directory / Filesystem::FromUtf8(name + std::string(PrefabFileExtension));
-   for (int number = 2; std::filesystem::exists(path); ++number) {
-      path = directory / Filesystem::FromUtf8(std::format("{} {}{}", name, number, PrefabFileExtension));
-   }
-   Pikzel::SaveScene(made.prefab, m_Components, path);
-   const AssetId prefabId = m_AssetDatabase.ReadOrCreateSourceId(path);
-
-   std::vector<EntitySnapshot> before = CaptureSubtree(scene, m_Components, entity);
-   ConvertToPrefabInstance(scene, entity, made, prefabId);
-   RecordEntitiesEdit(m_SceneDocument.context, std::format("Create Prefab {}", name), std::move(before), CaptureSubtree(scene, m_Components, entity));
-   m_SceneDocument.prefabs.Set(prefabId, std::move(made.prefab));
-   PKZL_LOG_INFO("Created prefab '{}'", Filesystem::ToUtf8(path));
-   if (made.unpackedInstanceCount > 0) {
-      m_Toasts.Show(std::format("{} prefab instance{} inside '{}' became plain entities: prefabs cannot hold other prefabs yet", made.unpackedInstanceCount, made.unpackedInstanceCount == 1 ? "" : "s", name), ToastKind::Warning);
+   const CreatedPrefab created = CreatePrefabFromEntity(m_SceneDocument.context, entity);
+   if (created.unpackedInstanceCount > 0) {
+      m_Toasts.Show(std::format("{} prefab instance{} inside '{}' became plain entities: prefabs cannot hold other prefabs yet", created.unpackedInstanceCount, created.unpackedInstanceCount == 1 ? "" : "s", created.name), ToastKind::Warning);
    }
    CompileChangedAssets();
-   CompileAssets({&prefabId, 1});
+   CompileAssets({&created.id, 1});
 }
 
 
-// The instance becomes the prefab. Other instances are updated at once, keeping their own
-// overrides, rather than when the prefab has been compiled, so the scene is never left showing
-// some instances from before and the edited one from after. The prefab's file is written, but
-// undoing the step only puts the scene back: the file keeps what was applied.
-//
 // The prefab editor, if it has the prefab open, loads the file again. If it has unsaved edits to
 // it, nothing is applied: one or the other would be lost.
-//
-// The same goes for a file that something else has changed since the version the instance follows.
-// The user need not choose between the two, though: once the new version is compiled, the instance
-// follows it with its own changes kept, and applying it then loses nothing.
 void
 Editor::ApplyPrefab(const Entity instanceRoot) {
-   Scene& scene = m_SceneDocument.world.GetScene();
+   const Scene& scene = m_SceneDocument.world.GetScene();
    const AssetId prefabId = scene.Get<const PrefabInstance>(instanceRoot).Prefab;
-   const AssetSource* source = m_AssetDatabase.FindSource(prefabId);
-   const Scene* old = m_SceneDocument.prefabs.Find(prefabId);
-   if (source == nullptr || old == nullptr) {
-      throw std::runtime_error(std::format("Cannot apply '{}': its prefab cannot be found", GetEntityLabel(scene, instanceRoot)));
-   }
    const bool isOpenInPrefabEditor = m_PrefabEditor->GetPrefab() == prefabId;
    if (isOpenInPrefabEditor && m_PrefabEditor->IsModified()) {
       throw std::runtime_error(std::format("Cannot apply '{}': the prefab editor has unsaved changes to its prefab. Save or revert them first.", GetEntityLabel(scene, instanceRoot)));
    }
-   const std::filesystem::path path = m_AssetDatabase.GetAssetsDirectory() / source->path;
-   // Compared as scenes written out again, not as text, so that only what they hold matters: a file
-   // written by hand, or by an older version of the engine, may say the same thing differently.
-   std::string saved;
-   try {
-      saved = SerializeScene(LoadScene(path, m_Components), m_Components, path.parent_path());
-   } catch (const std::exception& e) {
-      throw std::runtime_error(std::format("Cannot apply '{}': its prefab's file cannot be read, and applying would replace it. {}", GetEntityLabel(scene, instanceRoot), e.what()));
-   }
-   if (saved != SerializeScene(*old, m_Components, {})) {
+   const PrefabApplyResult result = ApplyInstanceToPrefab(m_SceneDocument.context, instanceRoot);
+   if (!result.isApplied) {
       CompileChangedAssets();
       throw std::runtime_error(std::format("'{}' was not applied, as its prefab's file was changed outside the editor. Apply it again once it has been updated to follow the prefab.", GetEntityLabel(scene, instanceRoot)));
    }
-   const std::vector<Entity> instances = FindPrefabInstances(scene, prefabId);
-
-   std::vector<EntitySnapshot> before;
-   for (const Entity root : instances) {
-      std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(before));
-      if (root != instanceRoot) {
-         RecordPrefabOverrides(scene, m_Components, root, *old);
-      }
+   if (result.failedCount > 0) {
+      m_Toasts.Show(std::format("{} other instance{} of the prefab could not be updated: see the console.", result.failedCount, result.failedCount == 1 ? "" : "s"), ToastKind::Error);
    }
-   Scene applied = ApplyPrefabInstance(scene, m_Components, instanceRoot, *old);
-   // Written before anything else changes, so a file that cannot be written leaves the other
-   // instances as they were.
-   Pikzel::SaveScene(applied, m_Components, path);
-   std::size_t failedCount = 0;
-   for (const Entity root : instances) {
-      if (root != instanceRoot) {
-         try {
-            UpdatePrefabInstance(scene, m_Components, root, applied);
-         } catch (const std::exception& e) {
-            ++failedCount;
-            PKZL_LOG_ERROR("Instance '{}' of a prefab was not updated: {}", GetEntityLabel(scene, root), e.what());
-         }
-      }
-   }
-   if (failedCount > 0) {
-      m_Toasts.Show(std::format("{} other instance{} of the prefab could not be updated: see the console.", failedCount, failedCount == 1 ? "" : "s"), ToastKind::Error);
-   }
-   scene.UpdateWorldTransforms();
-   std::vector<EntitySnapshot> after;
-   for (const Entity root : instances) {
-      std::ranges::move(CaptureSubtree(scene, m_Components, root), std::back_inserter(after));
-   }
-   RecordEntitiesEdit(m_SceneDocument.context, std::format("Apply {} to Prefab", GetEntityLabel(scene, instanceRoot)), std::move(before), std::move(after));
-   m_SceneDocument.prefabs.Set(prefabId, std::move(applied));
-   PKZL_LOG_INFO("Applied '{}' to prefab '{}'", GetEntityLabel(scene, instanceRoot), Filesystem::ToUtf8(source->path.generic_u8string()));
    if (isOpenInPrefabEditor) {
       m_PrefabEditor->Reload();
    }
@@ -2063,7 +1896,7 @@ Editor::LoadRequestedPlayScene() {
          throw std::runtime_error(std::format("There is no scene with id {} in the project: it may have been deleted, or moved without its .meta file.", id));
       }
       Scene scene = LoadScene(m_AssetDatabase.GetAssetsDirectory() / source->path, m_Components);
-      UpdateLoadedPrefabInstances(scene);
+      UpdateLoadedPrefabInstances(m_SceneDocument.context, scene);
       world.SetScene(std::move(scene));
       m_SceneRenderer.RequestMaterials(ListScriptMaterials(world.GetScene()));
       m_SceneRenderer.LoadAssets(world.GetScene());

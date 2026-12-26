@@ -26,7 +26,8 @@ struct EditorFixture {
    TemporaryDirectory directory{"Editor"};
    Pikzel::ComponentRegistry components = MakeComponents();
    Pikzel::JobPool jobs{{.name = "Editor test worker", .threadCount = 1}};
-   Pikzel::AssetManager assets{{}, jobs};
+   // Loads from where the project's compiled assets go (AssetDatabase::GetCompiledDirectory).
+   Pikzel::AssetManager assets{{.directory = directory.GetPath() / "Library" / "Assets"}, jobs};
    Pikzel::AssetDatabase database{MakeProject(directory)};
    Pikzel::PrefabLibrary prefabs{assets, components};
    Pikzel::EntityClipboard clipboard;
