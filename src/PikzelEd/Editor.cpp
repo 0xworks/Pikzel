@@ -181,7 +181,8 @@ Editor::Editor(const EditorSettings& settings)
 , m_SceneDocument(m_Services, m_ProjectSettings.inputActions)
 , m_Autosave(m_AssetDatabase.GetProjectDirectory())
 , m_SceneAutosave(m_Autosave, SceneFileExtension)
-, m_FileDialogs(m_Window) {
+, m_FileDialogs(m_Window)
+, m_Packaging(m_AssetDatabase, m_ProjectSettings, m_AssetCompiles, m_ScriptProject, m_FileDialogs, m_Toasts) {
    AddPrimitiveAssets(m_AssetManager);
    // Without it the game's text is not drawn, but nothing else is wrong, so the editor goes on.
    try {
@@ -485,7 +486,7 @@ Editor::Run() {
       UpdateAssetCompile();
       UpdateOpenFiles();
       UpdateScripts();
-      UpdatePackaging();
+      m_Packaging.Update();
       UpdateAutosave();
 
       if (m_Window.IsMinimized()) {
@@ -1153,7 +1154,7 @@ Editor::SetAudioMix(const AudioMix& mix, const bool isFinished) {
 void
 Editor::StartScriptBuild() {
    ScriptBuilder& builder = m_ScriptProject.GetBuilder();
-   if (m_ScriptHost && builder.HasScripts() && !builder.IsBuilding() && !m_PackageJob.IsRunning()) {
+   if (m_ScriptHost && builder.HasScripts() && !builder.IsBuilding() && !m_Packaging.IsJobRunning()) {
       builder.StartBuild();
    }
 }
@@ -1171,7 +1172,7 @@ Editor::UpdateScripts() {
    }
    // A change saved during a build is built once that build has been dealt with, and one saved
    // while the game is packaged once that is done, as the two builds would share files.
-   if (!builder.IsBuilding() && !m_PackageJob.IsRunning() && builder.PollForChanges()) {
+   if (!builder.IsBuilding() && !m_Packaging.IsJobRunning() && builder.PollForChanges()) {
       builder.StartBuild();
    }
 }
@@ -1219,9 +1220,7 @@ Editor::EnsureScriptsBuilt() {
    if (!m_ScriptHost || !builder.HasScripts()) {
       return true;
    }
-   if (m_PackageJob.IsRunning()) {
-      FinishPackaging(m_PackageJob.Wait());
-   }
+   m_Packaging.WaitForJob();
    if (builder.IsBuilding()) {
       FinishScriptBuild(builder.WaitForResult());
    }
@@ -1259,167 +1258,6 @@ Editor::OpenScriptProject() {
       const std::filesystem::path solution = m_ScriptProject.PrepareSolution();
       OpenProjectInCodeEditor(m_CodeEditor, {.folder = m_ScriptProject.GetScriptsDirectory(), .projectFile = m_ScriptProject.FindProjectFile(), .solutionFile = solution});
    });
-}
-
-
-void
-Editor::AskToPackage() {
-   if (m_ProjectSettings.startupScene.IsNull()) {
-      m_Toasts.Show("Choose a startup scene before packaging the game: open the scene, then File > Startup Scene.", ToastKind::Warning);
-      return;
-   }
-   const std::filesystem::path& projectDirectory = m_AssetDatabase.GetProjectDirectory();
-   const std::filesystem::path start = m_LastPackageParent.empty() ? projectDirectory : m_LastPackageParent;
-   const std::optional<std::filesystem::path> picked = m_FileDialogs.PickFolder(start);
-   if (!picked) {
-      return;
-   }
-   m_LastPackageParent = *picked;
-   // Into a folder of the game's own, so that choosing the desktop or a builds folder works, or
-   // into the folder chosen if it is an earlier package, so that choosing that replaces it.
-   const std::string name = Filesystem::ToUtf8(projectDirectory.filename());
-   // A folder that cannot be looked in is not taken for an earlier package, and packaging into it
-   // reports why it cannot be used.
-   std::error_code error;
-   if (std::filesystem::exists(*picked / PackagedGameDirectoryName / GameManifestFileName, error)) {
-      m_PackageRequest = *picked;
-      m_LastPackageParent = picked->parent_path();
-   } else {
-      m_PackageRequest = *picked / MakeGameExecutableName(name, {});
-   }
-   if (IsSceneModified()) {
-      m_Toasts.Show("The scene has unsaved changes, which the package will not have. It is made from the files as saved.", ToastKind::Warning);
-   }
-   m_PackageDirectory = *m_PackageRequest;
-   m_PackageStartTime = std::chrono::steady_clock::now();
-   // The package is made from what is compiled, so whatever changed on disk is compiled first.
-   CompileChangedAssets();
-   PKZL_LOG_INFO("Packaging the game into '{}'", Filesystem::ToUtf8(*m_PackageRequest));
-}
-
-
-void
-Editor::UpdatePackaging() {
-   if (std::optional<PackageOutcome> outcome = m_PackageJob.TakeResult()) {
-      FinishPackaging(*outcome);
-   }
-   // Waits for the compile the request queued, and any running, and for a script build, which
-   // would share files with the Release build.
-   const bool isCaughtUp = m_AssetCompiles.IsIdle() && !m_ScriptProject.GetBuilder().IsBuilding();
-   if (!m_PackageRequest || !isCaughtUp) {
-      return;
-   }
-   std::filesystem::path outputDirectory = *std::exchange(m_PackageRequest, std::nullopt);
-   const std::filesystem::path& projectDirectory = m_AssetDatabase.GetProjectDirectory();
-   GamePackageContents contents{
-      .name = Filesystem::ToUtf8(projectDirectory.filename()),
-      .projectDirectory = projectDirectory,
-      .compiledAssetsDirectory = m_AssetDatabase.GetCompiledDirectory(),
-   // The one built with the editor, beside it.
-#if defined(_WIN32)
-      .playerExecutable = Filesystem::GetExecutableDirectory() / "PikzelPlayer.exe",
-#else
-      .playerExecutable = Filesystem::GetExecutableDirectory() / "PikzelPlayer",
-#endif
-   };
-   try {
-      contents.assets = CollectPackageAssets(m_AssetDatabase, m_ProjectSettings.startupScene);
-      // Here, on the main thread, where the editor's own .NET is hosted: hostfxr resolves the
-      // runtime the player would run on, which is the one the editor runs on too.
-      contents.dotnetRuntime = FindDotnetRuntime({.assemblyDirectory = contents.playerExecutable.parent_path() / "Managed"});
-   } catch (const std::exception& e) {
-      FinishPackaging({.error = e.what()});
-      return;
-   }
-   m_PackageJob.Start(std::move(contents), m_ScriptProject.GetBuilder(), std::move(outputDirectory));
-}
-
-
-void
-Editor::FinishPackaging(const PackageOutcome& outcome) {
-   if (outcome.scriptBuild) {
-      LogScriptBuildResult(*outcome.scriptBuild);
-   }
-   if (!outcome.isSuccess) {
-      PKZL_LOG_ERROR("{}", outcome.error);
-      m_Toasts.Show("The game could not be packaged. See the console.", ToastKind::Error, false);
-      return;
-   }
-   const std::filesystem::path directory = outcome.package.executable.parent_path();
-   PKZL_LOG_INFO("Packaged the game: {} files, {:.1f} MB, in '{}'", outcome.package.fileCount, static_cast<double>(outcome.package.byteCount) / (1024.0 * 1024.0), Filesystem::ToUtf8(directory));
-   m_Toasts.Show(std::format("Packaged the game into {}. Start it with {}.", Filesystem::ToUtf8(directory), Filesystem::ToUtf8(outcome.package.executable.filename())), ToastKind::Info, false);
-}
-
-
-bool
-Editor::IsPackaging() const {
-   return m_PackageRequest.has_value() || m_PackageJob.IsRunning();
-}
-
-
-// A card in the bottom-right corner of the editor, above the panels, naming the step under way
-// with a bar for it. Only compiling the assets can be counted; the Release build is a dotnet
-// process that reports nothing until it finishes, and writing the package is mostly one pack, so
-// those bars only move to show that something is happening, with the elapsed time beside them.
-//
-// It takes no input, so the editor can be used, and clicked, through and around it.
-void
-Editor::DrawPackagingProgress() {
-   if (!IsPackaging()) {
-      return;
-   }
-   const bool hasScripts = m_ScriptProject.GetBuilder().HasScripts();
-   const int stepCount = hasScripts ? 3 : 2;
-   int step = 1;
-   const char* label = "Compiling the assets";
-   // Negative for a bar that moves without measuring anything (ImGui's indeterminate bar).
-   float fraction = -static_cast<float>(ImGui::GetTime());
-   std::string overlay;
-   if (m_PackageJob.IsRunning()) {
-      if (m_PackageJob.GetStage() == PackageStage::BuildingScripts) {
-         step = 2;
-         label = "Building the scripts in Release";
-      } else {
-         step = stepCount;
-         label = "Writing the package";
-      }
-   } else if (m_AssetDatabase.IsCompiling()) {
-      const CompileProgress progress = m_AssetDatabase.GetCompileProgress();
-      if (progress.sourceCount > 0) {
-         fraction = static_cast<float>(progress.importedCount) / static_cast<float>(progress.sourceCount);
-         overlay = std::format("{} of {} sources", progress.importedCount, progress.sourceCount);
-      }
-   } else if (m_ScriptProject.GetBuilder().IsBuilding()) {
-      label = "Waiting for the scripts' build to finish";
-   }
-
-   const ImGuiViewport* viewport = ImGui::GetMainViewport();
-   const float margin = 16_lp;
-   ImGui::SetNextWindowViewport(viewport->ID);
-   ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - margin, viewport->WorkPos.y + viewport->WorkSize.y - margin), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-   const float width = 360_lp;
-   ImGui::SetNextWindowSize(ImVec2(width, 0.0f));
-   const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize;
-   const ScopedStyle padding(ImGuiStyleVar_WindowPadding, ImVec2(12_lp, 10_lp));
-   if (ImGui::Begin("Packaging Progress", nullptr, flags)) {
-      // Drawn after the panels, but a floating panel clicked since would otherwise cover it.
-      ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-      ImGui::TextUnformatted(std::format("Packaging {}", Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory().filename())).c_str());
-      {
-         const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-         ImGui::TextUnformatted(std::format("Step {} of {}: {}", step, stepCount, label).c_str());
-      }
-      {
-         const ScopedColor bar(ImGuiCol_PlotHistogram, Theme::Accent);
-         ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0.0f), overlay.c_str());
-      }
-      const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - m_PackageStartTime).count();
-      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-      ImGui::PushTextWrapPos(0.0f);
-      ImGui::TextWrapped("%d:%02d  %s", static_cast<int>(seconds / 60), static_cast<int>(seconds % 60), Filesystem::ToUtf8(m_PackageDirectory).c_str());
-      ImGui::PopTextWrapPos();
-   }
-   ImGui::End();
 }
 
 
@@ -1477,9 +1315,7 @@ Editor::ReportAssetProblem(const AssetProblem& problem) {
       m_Toasts.Show(problem.message, ToastKind::Error);
    }
    // A game packaged now would hold assets that are out of date.
-   if (std::exchange(m_PackageRequest, std::nullopt)) {
-      FinishPackaging({.error = "The game was not packaged, as its assets are not up to date."});
-   }
+   m_Packaging.CancelRequest("The game was not packaged, as its assets are not up to date.");
 }
 
 
@@ -2186,7 +2022,7 @@ Editor::DrawUi() {
       panel->Draw(m_SceneDocument.context);
    }
    RunPrefabRequest();
-   DrawPackagingProgress();
+   m_Packaging.DrawProgress();
    DrawUnsavedChangesPopup();
    DrawSceneFileQuestion();
    // The viewport shows the toasts, unless another panel's tab hides it or it is closed.
@@ -2308,7 +2144,7 @@ Editor::DrawMenuBar() {
          m_ThumbnailCapture.Request();
       }
       ImGui::SetItemTooltip("Saves the viewport's view as the picture the launcher shows for this project");
-      if (ImGui::MenuItem(PKZL_ICON_PACKAGE " Package Game...", nullptr, false, !IsPackaging())) {
+      if (ImGui::MenuItem(PKZL_ICON_PACKAGE " Package Game...", nullptr, false, !m_Packaging.IsPackaging())) {
          m_FileAction = FileAction::Package;
       }
       ImGui::SetItemTooltip("Writes the project as a game that runs without the editor, into a folder of its own");
@@ -2574,7 +2410,7 @@ Editor::DrawStatus(const float leftX, const float rightX) {
       const CompileProgress progress = m_AssetDatabase.GetCompileProgress();
       statuses.push_back({std::format("Compiling assets {}/{}...", progress.importedCount, progress.sourceCount), Theme::TextMuted, "Sources are being compiled in the background. The assets they produce replace the ones in use once every source is done."});
    }
-   if (IsPackaging()) {
+   if (m_Packaging.IsPackaging()) {
       statuses.push_back({"Packaging game...", Theme::TextMuted, "The game is being packaged: its assets compiled, its scripts built in Release, and its files copied. A toast says where it is when it is done."});
    }
    const bool isBuilding = m_ScriptProject.GetBuilder().IsBuilding();
@@ -2667,7 +2503,7 @@ Editor::RunFileAction() {
                SaveSceneAs();
                break;
             case FileAction::Package:
-               AskToPackage();
+               m_Packaging.Ask(IsSceneModified());
                break;
             case FileAction::None:
                break;

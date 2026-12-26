@@ -66,6 +66,8 @@ target_sources(
       FileChangeControls.cpp
       FileDialogs.h
       FileDialogs.cpp
+      GamePackaging.h
+      GamePackaging.cpp
       PhysicsDebugLines.h
       PhysicsDebugLines.cpp
       ProjectLauncher.h

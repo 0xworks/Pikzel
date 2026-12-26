@@ -22,7 +22,7 @@
 #include "PikzelEd/EditorDocument.h"
 #include "PikzelEd/EntityClipboard.h"
 #include "PikzelEd/FileDialogs.h"
-#include "PikzelEd/PackageJob.h"
+#include "PikzelEd/GamePackaging.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/Panels/ViewportPanel.h"
 #include "PikzelEd/ProjectThumbnail.h"
@@ -162,20 +162,6 @@ struct EditorSettings {
 // (see CodeEditor.h), chosen in Scripts > Code Editor and saved with the editor's settings. The
 // scripts panel lists them and makes new ones, the Script component's Edit Script opens its
 // class, and a compiler error in the console opens its file at the error.
-//
-// Packaging
-// ---------
-// File > Package Game writes the project as a game that runs without the editor, as
-// PikzelPackager does (see PikzelAssetPipeline/GamePackage.h and "Packaging" in docs/Player.md). It asks for a
-// folder, and writes the package into a folder named after the game inside it, or into the folder
-// itself if that holds an earlier package, so that packaging again replaces it. The package is
-// made from what the editor compiles and builds anyway, once that has caught up: the request
-// waits (UpdatePackaging) until the assets have been refreshed and compiled and no script build
-// is running. The Release build of the scripts and the copying then run in the background
-// (PackageJob). A card over the bottom of the editor shows each step as it happens, and a toast
-// says where the package is once it is done. The folder is not opened: that would take the user
-// out of the editor, which they can carry on using all the while. The editor starts no script
-// builds while it runs, and play waits for it.
 //
 // Documents
 // ---------
@@ -375,15 +361,6 @@ private:
    // or load failed, which has been reported. True, with nothing done, for a project without
    // scripts or if .NET is unavailable.
    bool EnsureScriptsBuilt();
-   // File > Package Game (see "Packaging" above). AskToPackage asks where, and queues the
-   // request; UpdatePackaging, between frames, starts it once the assets and scripts have caught
-   // up, and reports the outcome; FinishPackaging reports one.
-   void AskToPackage();
-   void UpdatePackaging();
-   void FinishPackaging(const PackageOutcome& outcome);
-   bool IsPackaging() const;
-   // The card showing packaging's progress, drawn over the editor while it runs.
-   void DrawPackagingProgress();
    // Open a file, a script class's source, or the scripts' whole C# project, in the code editor.
    // Failures, such as a code editor that cannot be found, are shown in a toast.
    void OpenInCodeEditor(const SourceLocation& location);
@@ -523,16 +500,6 @@ private:
    bool m_AreScriptsLoaded = false;
    // Whether the latest build, or the load of what it built, failed.
    bool m_HasScriptBuildFailed = false;
-   // A package asked for, by the directory to write it to, waiting for the assets and scripts to
-   // catch up (see "Packaging" above).
-   std::optional<std::filesystem::path> m_PackageRequest;
-   // The directory the last package was asked for in, where the next one's dialog starts.
-   std::filesystem::path m_LastPackageParent;
-   // Where the package under way is being written, and when it was asked for, for its progress.
-   std::filesystem::path m_PackageDirectory;
-   std::chrono::steady_clock::time_point m_PackageStartTime;
-   // After the script project, as it uses its builder.
-   PackageJob m_PackageJob;
    // Owned by the world. Null if .NET could not be started.
    ScriptSystem* m_ScriptSystem = nullptr;
    // What every document's context shares (see EditorDocument.h). Before the documents.
@@ -601,6 +568,9 @@ private:
    GraphPanel* m_GraphPanel = nullptr;
 
    FileDialogs m_FileDialogs;
+   // File > Package Game. After the script project, whose builder it uses, and the toasts and
+   // dialogs, which it shows.
+   GamePackaging m_Packaging;
    FileAction m_FileAction = FileAction::None;
    // A scene the asset browser asked to open, opened with the file actions (see RunFileAction).
    std::optional<std::filesystem::path> m_SceneOpenRequest;

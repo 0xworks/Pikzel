@@ -16,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -101,6 +102,24 @@ TEST_CASE("A game's executable is named after it, as any platform allows", "[gam
    CHECK(pk::MakeGameExecutableName("The End...", "PikzelPlayer.exe") == "The End.exe");
    CHECK(pk::MakeGameExecutableName("", "PikzelPlayer.exe") == "Game.exe");
    CHECK(pk::MakeGameExecutableName("???", "PikzelPlayer.exe") == "Game.exe");
+}
+
+
+TEST_CASE("A package goes into a folder of its own, or replaces an earlier one", "[game][package]") {
+   const TemporaryDirectory directory("PackageChoice");
+   const std::filesystem::path builds = directory.GetPath() / "Builds";
+   std::filesystem::create_directories(builds);
+   CHECK(pk::ChoosePackageDirectory(builds, "My Game") == builds / "My Game");
+   CHECK(pk::ChoosePackageDirectory(builds, "Cats: Part 2?") == builds / "Cats_ Part 2_");
+   // Not there yet, such as a folder on a drive since unplugged.
+   CHECK(pk::ChoosePackageDirectory(directory.GetPath() / "Missing", "My Game") == directory.GetPath() / "Missing" / "My Game");
+
+   // An earlier package, known by its manifest, whatever its folder is called.
+   const std::filesystem::path game = builds / "Release Candidate" / pk::PackagedGameDirectoryName;
+   std::filesystem::create_directories(game);
+   CHECK(pk::ChoosePackageDirectory(builds / "Release Candidate", "My Game") == builds / "Release Candidate" / "My Game");
+   std::ofstream(game / pk::GameManifestFileName) << "{}";
+   CHECK(pk::ChoosePackageDirectory(builds / "Release Candidate", "My Game") == builds / "Release Candidate");
 }
 
 

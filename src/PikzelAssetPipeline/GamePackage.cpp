@@ -251,6 +251,18 @@ MakeGameExecutableName(const std::string_view name, const std::filesystem::path&
 }
 
 
+std::filesystem::path
+ChoosePackageDirectory(const std::filesystem::path& picked, const std::string_view name) {
+   // A folder that cannot be looked in is not taken for an earlier package, and packaging into it
+   // reports why it cannot be used.
+   std::error_code error;
+   if (std::filesystem::exists(picked / PackagedGameDirectoryName / GameManifestFileName, error)) {
+      return picked;
+   }
+   return picked / MakeGameExecutableName(name, {});
+}
+
+
 GamePackageResult
 WriteGamePackage(const GamePackageContents& contents, const std::filesystem::path& outputDirectory) {
    if (!std::filesystem::is_regular_file(contents.playerExecutable)) {

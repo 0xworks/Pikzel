@@ -67,6 +67,7 @@ Within `src/PikzelEd`, the code that changes a document but draws nothing is a s
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the active entity's components. |
 | `EditorCamera` | `PikzelEd/EditorCamera.h` | The viewport camera, which orbits or flies; independent of ImGui. |
 | `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open, save and folder dialogs. |
+| `GamePackaging` | `PikzelEd/GamePackaging.h` | File > Package Game: asking where, waiting for the assets and scripts to catch up, and showing the progress and outcome (see [Packaging](Player.md#packaging)). |
 | `ProjectLauncher` | `PikzelEd/ProjectLauncher.h` | The window for choosing a project when none is given: recent, new, or browsed for. |
 | `ProjectThumbnailCapture` | `PikzelEd/ProjectThumbnail.h` | Captures the project's thumbnail, `Thumbnail.png`, from the viewport; the launcher reads it back. |
 | `RecentProjects` | `PikzelEd/RecentProjects.h` | The projects opened lately, kept in `RecentProjects.json` next to the executable. |

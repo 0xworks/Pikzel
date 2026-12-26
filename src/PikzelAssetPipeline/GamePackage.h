@@ -134,6 +134,11 @@ inline constexpr std::string_view PlayerFileListName = "PikzelPlayerFiles.txt";
 // (".exe" on Windows). "Game" for a name with nothing left.
 std::filesystem::path MakeGameExecutableName(std::string_view name, const std::filesystem::path& playerExecutable);
 
+// Where to write the package of the game called name when the user chose the folder picked: a folder
+// of the game's own inside it, so that choosing the desktop or a builds folder works, or picked
+// itself if it is an earlier package, so that choosing that replaces it.
+std::filesystem::path ChoosePackageDirectory(const std::filesystem::path& picked, std::string_view name);
+
 // Writes the package into outputDirectory, which is created if it does not exist. A directory
 // that holds an earlier package (with a Game/Game.json) is emptied first; any other directory
 // must be empty, so that nothing but a package is ever deleted. Throws std::runtime_error, with
