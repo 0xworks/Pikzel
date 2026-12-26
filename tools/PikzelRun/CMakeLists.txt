@@ -13,6 +13,8 @@ target_sources(PikzelRun
       ScreenshotRenderer.h
       StateTrace.cpp
       StateTrace.h
+      ../Shared/ProjectBuild.cpp
+      ../Shared/ProjectBuild.h
 )
 
 # Its own headers are included as "PikzelRun/InputScript.h".

@@ -78,6 +78,7 @@
 #include "PikzelRun/InputScript.h"
 #include "PikzelRun/ScreenshotRenderer.h"
 #include "PikzelRun/StateTrace.h"
+#include "Shared/ProjectBuild.h"
 
 #include <rtm/vector4f.h>
 
@@ -97,7 +98,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -325,43 +325,6 @@ FindCompiledScene(const pk::AssetDatabase& database, const std::filesystem::path
 }
 
 
-// Compiles what has changed among the project's assets, and builds its scripts. Throws
-// std::runtime_error, with the reasons logged, if any of it fails.
-void
-BuildProject(pk::AssetDatabase& database, pk::ScriptBuilder& builder) {
-   {
-      // Nothing else runs meanwhile, so the pool uses the whole machine.
-      pk::JobPool jobs({.name = "Compile worker", .threadCount = pk::JobPool::GetFrameThreadCount()});
-      const pk::CompileResult result = database.CompileStale(jobs);
-      PKZL_LOG_INFO("Compiled {} of {} sources", result.compiledCount, database.GetSources().size());
-   }
-   bool isSuccess = database.GetSourcesWithoutId().empty();
-   for (const pk::AssetSource& source : database.GetSources()) {
-      if (source.state == pk::AssetSourceState::Failed) {
-         PKZL_LOG_ERROR("'{}' failed to compile: {}", pk::Filesystem::ToUtf8(source.path.generic_u8string()), source.error);
-         isSuccess = false;
-      }
-   }
-   if (builder.HasScripts()) {
-      if (builder.StartBuild()) {
-         const pk::ScriptBuildResult result = builder.WaitForResult();
-         pk::LogScriptBuildResult(result);
-         isSuccess = isSuccess && result.isSuccess;
-         if (result.isSuccess) {
-            // The run loads the build itself, not the copy made for hot reloading.
-            std::error_code error;
-            std::filesystem::remove_all(result.assemblyPath.parent_path(), error);
-         }
-      } else {
-         isSuccess = false;
-      }
-   }
-   if (!isSuccess) {
-      throw std::runtime_error("The project did not build, so it was not played");
-   }
-}
-
-
 // Plays the scene, and returns whether everything asked for was done.
 bool
 Run(Arguments arguments) {
@@ -377,7 +340,9 @@ Run(Arguments arguments) {
    database.Refresh();
    pk::ScriptBuilder builder(database.GetProjectDirectory());
    if (arguments.isBuilding) {
-      BuildProject(database, builder);
+      if (!pk::BuildProject(database, builder)) {
+         throw std::runtime_error("The project did not build, so it was not played");
+      }
    }
    const pk::ProjectSettings settings = pk::LoadProjectSettings(database.GetProjectDirectory());
    // Before the world and the asset manager, which run jobs on them.

@@ -30,6 +30,9 @@ struct LogSettings {
    // becomes Player-prev.log), so that a run that went wrong can still be read after the program
    // has been started again.
    std::filesystem::path file;
+   // Whether the console log goes to standard error rather than standard output, for a command-line
+   // tool whose standard output is its result, to be read by another program.
+   bool isOnStandardError = false;
 };
 
 // Creates the loggers. Must be called before any logging macro is used. A log file that cannot be

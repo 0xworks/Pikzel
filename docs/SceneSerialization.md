@@ -122,6 +122,8 @@ Some of these, such as cycles and duplicate Ids, are assertions in `Scene`, beca
 
 The scene is built in a local variable and returned only when everything has succeeded. A failed load leaves nothing half-loaded behind, and the editor's current scene untouched.
 
+`PikzelContent validate` reports what is wrong in any of these ways, skipped or not, for a whole project (see [ContentTool.md](ContentTool.md)).
+
 ### Saving safely
 
 `SaveScene` writes through `Filesystem::WriteFile`, which writes to a temporary file next to the destination and then renames it over the original. A rename within a directory replaces the file in one step, so a crash or full disk part way through a save leaves the previous version intact rather than a truncated file.

@@ -82,9 +82,14 @@ void
 Init(const LogSettings& settings) {
    PKZL_CORE_ASSERT(!s_CoreLogger && !s_AppLogger, "Log::Init() called twice");
 
-   // Both loggers write to standard output through one shared sink, so that their
+   // Both loggers write to the console through one shared sink, so that their
    // messages interleave in the order they were logged, and likewise to the file.
-   const auto consoleSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+   spdlog::sink_ptr consoleSink;
+   if (settings.isOnStandardError) {
+      consoleSink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
+   } else {
+      consoleSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+   }
    consoleSink->set_pattern("%^[%T] %n: %v%$");
    std::vector<spdlog::sink_ptr> sinks{consoleSink};
 

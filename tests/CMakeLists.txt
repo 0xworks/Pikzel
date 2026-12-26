@@ -135,7 +135,10 @@ target_sources(
       Scripting/ScriptSaveDataTests.cpp
       Scripting/ScriptSystemTests.cpp
       Scripting/ScriptTestUtils.h
+      Tools/ContentTestUtils.h
+      Tools/ContentValidationTests.cpp
       Tools/InputScriptTests.cpp
+      Tools/SceneContentTests.cpp
       Tools/ScreenshotRendererTests.cpp
       Tools/StateTraceTests.cpp
       UI/FontTests.cpp
@@ -157,10 +160,22 @@ target_sources(
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/TestNodes.h"
 )
 
-# The parts of PikzelRun, which is a program, so the tests compile its files too.
+# The parts of PikzelContent and PikzelRun, which are programs, so the tests compile their files too.
 target_sources(
    PikzelTests
    PRIVATE
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/ContentLookup.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/ContentLookup.h"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/Description.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/Description.h"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/FieldPath.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/FieldPath.h"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/GraphContent.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/GraphContent.h"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/SceneContent.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/SceneContent.h"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/Validation.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/Validation.h"
       "${PROJECT_SOURCE_DIR}/tools/PikzelRun/InputScript.cpp"
       "${PROJECT_SOURCE_DIR}/tools/PikzelRun/InputScript.h"
       "${PROJECT_SOURCE_DIR}/tools/PikzelRun/ScreenshotRenderer.cpp"
