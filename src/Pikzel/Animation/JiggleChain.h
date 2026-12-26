@@ -128,7 +128,7 @@ struct JiggleChainState {
    // Each particle's target in the last substep, for its velocity (see "The model" above).
    std::vector<rtm::vector4f> targets;
    // The animated root and bones as of the last step, which the next interpolates from.
-   rtm::vector4f root;
+   rtm::vector4f root = {};
    std::vector<rtm::vector4f> bones;
 
    // Whether the state has been started for a chain of boneCount bones.

@@ -33,8 +33,10 @@ DescriptorSet::DescriptorSet(GraphicsDevice& device, const Pipeline& pipeline, c
       m_LayoutId = pipeline.GetLayoutId();
       m_DescriptorSet = device.GetDescriptorSetRecycler().Take(m_LayoutId, setIndex);
    }
-   if (!m_DescriptorSet) {
-      // The set's layout comes from the pipeline layout, which already describes it.
+   // A new set's layout comes from the pipeline layout, which already describes it.
+   if (!m_DescriptorSet && isRecycled) {
+      m_DescriptorSet = &device.AllocateDescriptorSet(pipeline.GetNriPipelineLayout(), setIndex);
+   } else if (!m_DescriptorSet) {
       CheckNri(device.GetNri().AllocateDescriptorSets(pool, pipeline.GetNriPipelineLayout(), setIndex, &m_DescriptorSet, 1, 0), "AllocateDescriptorSets");
    }
 }

@@ -71,8 +71,8 @@ struct SkinVertex {
 static_assert(sizeof(SkinVertex) == 24);
 
 struct BoundingBox {
-   rtm::vector4f min;
-   rtm::vector4f max;
+   rtm::vector4f min = {};
+   rtm::vector4f max = {};
 };
 
 // A run of triangles drawn with one material: a glTF "primitive".

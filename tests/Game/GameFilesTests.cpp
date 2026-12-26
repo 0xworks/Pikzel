@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pk = Pikzel;
 
@@ -120,7 +121,12 @@ TEST_CASE("A game manifest is refused if it is not one, or points outside its ga
    WriteText(game / pk::GameManifestFileName, R"({"format": "Pikzel Game", "version": 1, "name": "Old"})");
    CHECK_THROWS_AS(pk::LoadGameManifest(game), std::runtime_error);
 
-   for (const std::string_view escaping : {"../Elsewhere.dll", "Scripts/../../Elsewhere.dll", "C:/Windows/Elsewhere.dll", "/Elsewhere.dll"}) {
+   std::vector<std::string_view> escapingPaths = {"../Elsewhere.dll", "Scripts/../../Elsewhere.dll", "/Elsewhere.dll"};
+#if defined(_WIN32)
+   // Elsewhere, "C:" is an ordinary folder name, so this stays inside the game.
+   escapingPaths.push_back("C:/Windows/Elsewhere.dll");
+#endif
+   for (const std::string_view escaping : escapingPaths) {
       WriteText(game / pk::GameManifestFileName, std::format(R"({{"format": "Pikzel Game", "version": 2, "name": "Escaping", "scriptAssembly": "{}"}})", escaping));
       CAPTURE(escaping);
       CHECK_THROWS_AS(pk::LoadGameManifest(game), std::runtime_error);

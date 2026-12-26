@@ -5,8 +5,8 @@
 #
 # With MSVC, warnings are errors, so that they are fixed as they appear rather than piling up.
 # To build in spite of them, such as with a newer compiler that warns about more, configure with
-# --compile-no-warning-as-error. GCC and Clang are left to warn: the Linux build is not checked
-# regularly, and they warn about different things, so it would break without anyone noticing why.
+# --compile-no-warning-as-error. GCC and Clang are left to warn: they warn about different
+# things, which would break the Linux build for changes that build cleanly on Windows.
 
 function(pikzel_set_compile_options target)
    target_compile_features(${target} PUBLIC cxx_std_23)

@@ -39,7 +39,7 @@ Requirements:
 
 - CMake 3.30 or later
 - Ninja
-- A C++23 compiler (currently developed with MSVC from Visual Studio 2026)
+- A C++23 compiler: MSVC from Visual Studio 2026 (used for development), or GCC 15 or later on Linux
 - A GPU and driver with Vulkan support, to run the rendering examples (or D3D12 support, see below)
 - The [.NET 10 SDK](https://dotnet.microsoft.com/download) or later, for C# scripting (programs need the .NET 10 runtime or later to run)
 - Optionally, the [Vulkan SDK](https://vulkan.lunarg.com/), for the Vulkan validation layers used in debug builds
@@ -56,7 +56,11 @@ cmake --preset windows-x64-debug
 cmake --build --preset windows-x64-debug
 ```
 
-Linux presets (`linux-debug`, `linux-release`) are also defined. Building the editor on Linux needs the D-Bus development package (`libdbus-1-dev` or your distribution's equivalent), which its file dialogs use to talk to the desktop.
+On Linux, use the `linux-debug` or `linux-release` preset. The windowing library and the editor's file dialogs need some development packages. On Ubuntu 26.04 these, with the compiler and tools, are:
+
+```bash
+sudo apt install g++ cmake ninja-build git dotnet-sdk-10.0 libdbus-1-dev libwayland-dev wayland-protocols libxkbcommon-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+```
 
 
 #### D3D12 (optional, Windows only)
@@ -111,7 +115,7 @@ ctest --preset windows-x64-debug
 
 #### Continuous integration
 
-Pushes to `dev` that change more than Markdown files start a clean Debug build and test run on GitHub Actions (see [`.github/workflows/windows.yml`](.github/workflows/windows.yml)). It can also be started by hand from the repository's Actions page. The runner has no GPU, so the rendering tests skip there: run the tests locally after changing the renderer. Release, D3D12 and Linux builds are not covered.
+Pushes to `dev` that change more than Markdown files start clean Debug builds and test runs on Windows and Linux on GitHub Actions (see [`.github/workflows/`](.github/workflows/)). They can also be started by hand from the repository's Actions page. The runners have no GPU. On Linux the rendering tests run on Mesa's software Vulkan driver instead, but on Windows they skip, so still run the tests locally after changing the renderer. Release and D3D12 builds are not covered.
 
 
 ### Repository Layout

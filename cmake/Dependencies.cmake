@@ -443,6 +443,8 @@ if(PKZL_BUILD_EDITOR OR PKZL_BUILD_EXAMPLES)
    add_library(imgui::imgui ALIAS imgui)
    target_include_directories(imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends" "${imgui_SOURCE_DIR}/misc/cpp")
    target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+   # Stops GLFW's header including OpenGL's, which a Linux machine may not have and nothing uses.
+   target_compile_definitions(imgui PRIVATE GLFW_INCLUDE_NONE)
    target_link_libraries(imgui PRIVATE glfw)
 
    # imgui-node-editor (thedmd): presentation of node graphs, for PikzelImGui's graph editor.
@@ -492,10 +494,13 @@ if(PKZL_BUILD_EDITOR)
    # On Linux it uses the XDG desktop portal (over D-Bus) rather than GTK. GTK would link a
    # whole second UI toolkit into the editor, and its main loop can conflict with GLFW's; the
    # portal asks the desktop environment to show its own dialog, which also matches the
-   # desktop the user has chosen. Building needs the D-Bus development package (libdbus-1-dev).
+   # desktop the user has chosen. Building needs the D-Bus development package (libdbus-1-dev),
+   # and the Wayland ones (libwayland-dev and wayland-protocols).
    set(NFD_BUILD_TESTS OFF)
    set(NFD_INSTALL OFF)
-   set(NFD_PORTAL ON)
+   # A cache variable, unlike the others: NFDe declares this option inside a directory whose CMake
+   # version requirement is old enough for option() to discard a normal variable (policy CMP0077).
+   set(NFD_PORTAL ON CACHE BOOL "Use the XDG desktop portal for file dialogs on Linux" FORCE)
 
    FetchContent_Declare(
       nfd
@@ -505,6 +510,15 @@ if(PKZL_BUILD_EDITOR)
       SYSTEM
    )
    FetchContent_MakeAvailable(nfd)
+
+   # On Linux, NFDe generates code from a Wayland protocol file that its repository holds in a
+   # submodule, which GitHub's archives leave out. The system's wayland-protocols package has it.
+   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      find_package(PkgConfig REQUIRED)
+      pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
+      pkg_get_variable(waylandProtocolsDirectory wayland-protocols pkgdatadir)
+      file(COPY "${waylandProtocolsDirectory}/unstable/xdg-foreign" DESTINATION "${nfd_SOURCE_DIR}/3ps/wayland-protocols/unstable")
+   endif()
 
    # ImGuizmo: the viewport's transform gizmo (arrows, rings and boxes for moving, turning and
    # scaling the selected entity).

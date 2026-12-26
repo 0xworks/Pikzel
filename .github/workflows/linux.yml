@@ -1,0 +1,42 @@
+# Builds the engine from a clean checkout and runs the tests (see "Continuous integration" in
+# README.md). Unlike on Windows the rendering tests run too, on Mesa's software Vulkan driver.
+name: Linux
+
+on:
+   push:
+      branches: [dev]
+      paths-ignore: ["**.md"]
+   workflow_dispatch: # the "Run workflow" button on the Actions page
+
+permissions:
+   contents: read
+
+# A newer push makes the run before it pointless, so stop that one rather than pay for both.
+concurrency:
+   group: ${{ github.workflow }}-${{ github.ref }}
+   cancel-in-progress: true
+
+jobs:
+   debug:
+      name: Debug build and tests
+      runs-on: ubuntu-26.04 # the first with GCC 15, whose library has the C++23 features used
+      timeout-minutes: 45 # a run that hangs would otherwise use up the month's allowance
+      env:
+         CC: gcc-15
+         CXX: g++-15
+      steps:
+         - uses: actions/checkout@v7
+
+         - name: Install libraries
+           run: |
+              sudo apt-get update
+              sudo apt-get install --yes --no-install-recommends libdbus-1-dev libwayland-dev wayland-protocols libxkbcommon-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libvulkan1 mesa-vulkan-drivers
+
+         - name: Configure
+           run: cmake --preset linux-debug
+
+         - name: Build
+           run: cmake --build --preset linux-debug
+
+         - name: Test
+           run: ctest --preset linux-debug --parallel 2

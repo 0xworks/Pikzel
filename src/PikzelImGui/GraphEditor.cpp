@@ -696,6 +696,9 @@ GraphEditor::Draw(const char* id, Graph& root, const NodeRegistry& registry, con
    // feeds has one, so that a node feeding something the host says nothing about is drawn as
    // usual. A node whose links are choices (see linkWeights) keeps what the host gave it.
    std::unordered_map<NodeId, std::optional<float>> weights;
+   // Not called directly by getWeight, as GCC 15 crashes on a call to a member function from a lambda
+   // with an explicit object parameter.
+   const auto findNodeDebug = [&](const NodeId nodeId) { return FindNodeDebug(debug, nodeId); };
    const auto getWeight = [&](this const auto& self, const NodeId nodeId) -> std::optional<float> {
       if (const auto found = weights.find(nodeId); found != weights.end()) {
          return found->second;
@@ -703,7 +706,7 @@ GraphEditor::Draw(const char* id, Graph& root, const NodeRegistry& registry, con
       // Unknown while its consumers are visited, which ends a cycle.
       weights[nodeId] = std::nullopt;
       std::optional<float> weight;
-      const NodeDebugState* nodeDebug = FindNodeDebug(debug, nodeId);
+      const NodeDebugState* nodeDebug = findNodeDebug(nodeId);
       if (nodeDebug != nullptr && (nodeDebug->weight || nodeDebug->linkWeights)) {
          weight = nodeDebug->weight;
       } else if (!debug.empty()) {

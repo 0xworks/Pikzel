@@ -12,6 +12,10 @@ namespace Pikzel {
 
 namespace {
 
+// How many descriptor sets the device's pool holds.
+constexpr uint32_t s_MaxDescriptorSets = 4096;
+
+
 nri::GraphicsAPI
 ToNri(const GraphicsApi api) {
    switch (api) {
@@ -188,7 +192,7 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
       // sets, constant buffers and samplers are sized for a few thousand, and storage textures
       // for a dozen or so views. Descriptors are small, so the generous counts cost little memory.
       nri::DescriptorPoolDesc poolDesc = {};
-      poolDesc.descriptorSetMaxNum = 4096;
+      poolDesc.descriptorSetMaxNum = s_MaxDescriptorSets;
       poolDesc.constantBufferMaxNum = 4096;
       // Each material's set holds 17 textures (see GetMaterialSetLayout), so this leaves room for
       // over 900 materials besides the renderers' own sets. That is for every SceneRenderer
@@ -241,6 +245,26 @@ GraphicsDevice::GetGraphicsQueue() const {
 nri::DescriptorPool&
 GraphicsDevice::GetDescriptorPool() const {
    return *m_DescriptorPool;
+}
+
+
+nri::DescriptorSet&
+GraphicsDevice::AllocateDescriptorSet(const nri::PipelineLayout& pipelineLayout, const uint32_t setIndex) {
+   // Counted here because Vulkan does not require a driver to refuse sets beyond the pool's size.
+   // Some allow them (Mesa's software driver, for one), and NRI, which has room for only as many
+   // as the pool was made for, would then write past the end of its array.
+   if (m_DescriptorSetCount.fetch_add(1) >= s_MaxDescriptorSets) {
+      m_DescriptorSetCount.fetch_sub(1);
+      throw std::runtime_error(std::format("The graphics device's descriptor pool is full: all {} sets are in use", s_MaxDescriptorSets));
+   }
+   nri::DescriptorSet* set = nullptr;
+   try {
+      CheckNri(m_Nri->AllocateDescriptorSets(*m_DescriptorPool, pipelineLayout, setIndex, &set, 1, 0), "AllocateDescriptorSets");
+   } catch (...) {
+      m_DescriptorSetCount.fetch_sub(1);
+      throw;
+   }
+   return *set;
 }
 
 

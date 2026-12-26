@@ -4,6 +4,7 @@
 #include "Pikzel/Renderer/DescriptorSetRecycler.h"
 #include "Pikzel/Renderer/Format.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -13,7 +14,9 @@
 
 namespace nri {
 struct DescriptorPool;
+struct DescriptorSet;
 struct Device;
+struct PipelineLayout;
 struct Queue;
 }
 
@@ -157,6 +160,9 @@ public:
    nri::Device& GetDevice() const;
    nri::Queue& GetGraphicsQueue() const;
    nri::DescriptorPool& GetDescriptorPool() const;
+   // Allocates set number setIndex of a pipeline layout from the device's pool. Throws if the pool
+   // is full.
+   nri::DescriptorSet& AllocateDescriptorSet(const nri::PipelineLayout& pipelineLayout, uint32_t setIndex);
    DescriptorSetRecycler& GetDescriptorSetRecycler();
 
 private:
@@ -165,6 +171,9 @@ private:
    nri::Device* m_Device = nullptr;
    nri::Queue* m_GraphicsQueue = nullptr;
    nri::DescriptorPool* m_DescriptorPool = nullptr;
+   // How many sets have been allocated from the pool. It only grows, as sets are recycled rather
+   // than freed.
+   std::atomic<uint32_t> m_DescriptorSetCount = 0;
    DescriptorSetRecycler m_DescriptorSetRecycler;
    GraphicsApi m_Api = GraphicsApi::Vulkan;
 };

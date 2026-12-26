@@ -51,6 +51,16 @@ endif()
 set(dotnetRid "${dotnetOs}-${dotnetArch}")
 
 file(GLOB hostPackVersions LIST_DIRECTORIES true "${PKZL_DOTNET_ROOT}/packs/Microsoft.NETCore.App.Host.${dotnetRid}/*")
+if(NOT hostPackVersions AND dotnetOs STREQUAL "linux")
+   # Linux distributions that build .NET themselves name the pack after the distribution, such as
+   # ubuntu.26.04-x64, rather than linux-x64.
+   file(GLOB distributionPacks LIST_DIRECTORIES true "${PKZL_DOTNET_ROOT}/packs/Microsoft.NETCore.App.Host.*-${dotnetArch}")
+   if(distributionPacks)
+      list(GET distributionPacks 0 distributionPack)
+      string(REGEX REPLACE "^.*/Microsoft\\.NETCore\\.App\\.Host\\." "" dotnetRid "${distributionPack}")
+      file(GLOB hostPackVersions LIST_DIRECTORIES true "${distributionPack}/*")
+   endif()
+endif()
 list(SORT hostPackVersions COMPARE NATURAL ORDER DESCENDING)
 list(LENGTH hostPackVersions hostPackCount)
 if(hostPackCount EQUAL 0)
