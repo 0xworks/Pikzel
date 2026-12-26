@@ -641,10 +641,13 @@ protected virtual void OnJointBreak(JointBreak jointBreak); // joint entity, con
 
 ### Running a game headlessly
 
-`PikzelRun` (`tools/PikzelRun`) plays a project's scene with no window or graphics device, with keys held down from the command line:
+`PikzelRun` (`tools/PikzelRun`) plays a project's scene with no window, with input from the command line or a file, and records what happened:
 
 ```
-PikzelRun <project directory> <scene> [--frames N] [--hold Key:start-end]... [--watch]
+PikzelRun <project directory> <scene> [--build] [--frames N] [--hold Key:start-end]... [--input script.txt]
+          [--trace Entity:Component.field]... [--trace-file out.csv]
+          [--screenshot frame:out.png]... [--size WxH] [--camera x,y,z:x,y,z]
+          [--audio out.wav] [--watch]
 ```
 
 It loads the project's settings, compiled assets and built scripts as the editor's Play does, through a `GameSession` (see [The world](Scene.md#the-world-running-a-scene) in Scene.md), and runs N frames of 1/60 s. The scene is named by its path in the `Assets` folder, and loaded as a game would load it: the compiled scene asset, through the asset manager (see [Scenes](AssetSystem.md#scenes) in AssetSystem.md). A scene changed since it was compiled plays as it was compiled, with a warning. A small game written entirely in C# can be played through this way: say, a character walked and jumped by a `PlayerController`, coins collected through sensors, lava that respawns the player by teleporting it, a pressure plate that drives a hinged door's motor, and an exit that logs the win, laid out so that holding W walks straight through:
@@ -652,6 +655,42 @@ It loads the project's settings, compiled assets and built scripts as the editor
 ```
 PikzelRun MyProject Level.pkscene --frames 600 --hold W:0-600
 ```
+
+`--build` compiles the assets that have changed and builds the scripts first, so that one command goes from an edit to its result. If anything fails to build, nothing is played and the program exits with 1: a run of the version before would look like a run of this one. Without it, the assets and scripts are used as they were last built.
+
+**Input.** `--hold` holds a key. `--input` reads a file that can work every control, a line for each thing done, with the names a project's bindings have in `Project.json`:
+
+```
+# Frames   Control
+0-240      gamepadAxis LeftY 1
+60-90      mouseAxis MoveX 8
+120        key Space
+200        cursor 640 365
+201        mouseButton Left
+```
+
+A range does not include its last frame, and one number is that frame alone, which is a tap. `mouseAxis` is an amount every frame. `cursor` is in the view's pixels, for clicking on the game's UI, so it depends on `--size` (1280x720 unless given), which the UI is laid out in even when nothing is drawn. It has an effect only while the game shows the cursor, as in the player. The format is in `InputScript.h`. It drives devices rather than input actions, so that a project's bindings, dead zones and scales are tested too.
+
+**Tracing.** `--trace` records a value after every frame, and `--trace-file` says where the table goes, as CSV with a row for each frame. A value is named by its entity, component and field, as the scene file names them:
+
+| `--trace` | Records |
+|---|---|
+| `Player:Transform.translation` | A component's field |
+| `Player:WorldTransform.translation` | Where the entity is in the world (or its `rotation` or `scale`) |
+| `Player:Animator.inputs.Speed` | One entry of a field that holds values by name |
+| `Player:Script.Health` | A field the entity's script exposes, as it is now |
+
+It answers what a temporary `Log.Info` in a script would, without changing the script. An entity may be named by its id instead, for one of several with the same name. It is looked for every frame, so it may be spawned part way through, or be in a scene the game changes to; its cells are empty meanwhile. A value that never appears in the whole run is most likely a mistake in a name, so it makes the program exit with 1. A script's private fields cannot be traced unless they are marked `[SerializeField]`.
+
+**Screenshots.** `--screenshot 120:out.png` saves what the player would show after frame 120, with the game's UI: the same moment as the trace's row for that frame. `--camera 0,60,-10:0,0,-10` looks from the first point at the second instead of through the game's camera, such as straight down for a plan of a level. Pictures need a GPU, but no window; a run without them uses no graphics device. Two things differ from the player, so that a picture depends only on the frame it is of (see `ScreenshotRenderer.h`): everything is loaded before it is drawn, rather than streamed in, and automatic exposure is measured for each picture, rather than adapting from the frames before.
+
+For example, to change a jump and see what it did:
+
+```
+PikzelRun MyProject Level.pkscene --build --frames 180 --hold W:0-180 --hold Space:60-62 --trace Player:WorldTransform.translation --trace-file jump.csv --screenshot 75:jump.png
+```
+
+`--audio` records the sound (see [Audio.md](Audio.md#headless-and-tests)).
 
 `--watch` plays in real time, 60 frames a second, and watches and rebuilds the scripts as the editor does, hot reloading them between frames: a way to see a reload, and its log, without the editor.
 

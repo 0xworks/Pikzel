@@ -1,9 +1,22 @@
-# PikzelRun plays a project's scene without the editor (see Main.cpp). It needs no window or
-# graphics device, so it can check on a build machine that a game still plays through.
+# PikzelRun plays a project's scene without the editor (see Main.cpp). It needs no window, and no
+# graphics device unless asked for a screenshot, so it can check on a build machine that a game still
+# plays through.
 
 add_executable(PikzelRun)
 
-target_sources(PikzelRun PRIVATE Main.cpp)
+target_sources(PikzelRun
+   PRIVATE
+      InputScript.cpp
+      InputScript.h
+      Main.cpp
+      ScreenshotRenderer.cpp
+      ScreenshotRenderer.h
+      StateTrace.cpp
+      StateTrace.h
+)
+
+# Its own headers are included as "PikzelRun/InputScript.h".
+target_include_directories(PikzelRun PRIVATE "${PROJECT_SOURCE_DIR}/tools")
 
 target_link_libraries(PikzelRun PRIVATE Pikzel::PikzelAssetPipeline)
 

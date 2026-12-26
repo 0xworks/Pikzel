@@ -135,6 +135,9 @@ target_sources(
       Scripting/ScriptSaveDataTests.cpp
       Scripting/ScriptSystemTests.cpp
       Scripting/ScriptTestUtils.h
+      Tools/InputScriptTests.cpp
+      Tools/ScreenshotRendererTests.cpp
+      Tools/StateTraceTests.cpp
       UI/FontTests.cpp
       UI/TestFont.h
       UI/TextLayoutTests.cpp
@@ -153,6 +156,19 @@ target_sources(
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/MathNodes.cpp"
       "${PROJECT_SOURCE_DIR}/examples/NodeGraph/TestNodes.h"
 )
+
+# The parts of PikzelRun, which is a program, so the tests compile its files too.
+target_sources(
+   PikzelTests
+   PRIVATE
+      "${PROJECT_SOURCE_DIR}/tools/PikzelRun/InputScript.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelRun/InputScript.h"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelRun/ScreenshotRenderer.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelRun/ScreenshotRenderer.h"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelRun/StateTrace.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelRun/StateTrace.h"
+)
+target_include_directories(PikzelTests PRIVATE "${PROJECT_SOURCE_DIR}/tools")
 
 # The editor's undo, entity and prefab edits, compile queue and auto-save, which need no window (see PikzelEdCore in
 # src/PikzelEd/CMakeLists.txt). Left out when the editor is not built.
