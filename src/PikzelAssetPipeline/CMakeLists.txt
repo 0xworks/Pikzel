@@ -42,6 +42,8 @@ target_sources(
       MeshOptimization.cpp
       ModelSplitter.h
       ModelSplitter.cpp
+      ProjectGuide.h
+      ProjectGuide.cpp
       RagdollFile.h
       RagdollFile.cpp
       SceneDependencies.h

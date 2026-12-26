@@ -17,6 +17,8 @@ PikzelContent validate <project or file>...           look for mistakes
 
 It is for whoever works on a game without the editor: a script, a build machine, or an AI agent. It needs no window or GPU. [PikzelRun](Scripting.md#running-a-game-headlessly) is its companion: one makes a change, the other plays the game to see what the change did.
 
+A new project's `AGENTS.md` tells an agent about both, and how to use them together.
+
 ## Why not edit the text?
 
 Scene files are JSON, and can be edited as text. But loading is deliberately forgiving (see [Files that are wrong](SceneSerialization.md#files-that-are-wrong)): an unknown field is skipped with a warning, so that a file from a newer engine still opens. A misspelt field is then skipped too, and the light is as bright as it ever was. An asset id that is wrong by a digit is no error either, only a mesh that does not appear.

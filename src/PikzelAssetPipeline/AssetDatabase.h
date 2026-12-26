@@ -398,8 +398,8 @@ public:
    // Whether directory is a project: whether it has an Assets folder.
    static bool IsProjectDirectory(const std::filesystem::path& directory);
 
-   // Makes directory a new, empty project, creating it, its Assets folder and its settings
-   // file (see ProjectSettings.h). The directory must not exist yet, or be empty, so that an
+   // Makes directory a new, empty project, creating it, its Assets folder, its settings
+   // file (see ProjectSettings.h) and a guide to working on it (see ProjectGuide.h). The directory must not exist yet, or be empty, so that an
    // existing folder's files are never mixed into a project by accident. Throws
    // std::runtime_error otherwise, or if it cannot be created. Library is left for the
    // database to create when the project is first opened.

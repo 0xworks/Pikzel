@@ -22,6 +22,7 @@
 #include "PikzelAssetPipeline/GltfImporter.h"
 #include "PikzelAssetPipeline/MaterialFile.h"
 #include "PikzelAssetPipeline/MeshOptimization.h"
+#include "PikzelAssetPipeline/ProjectGuide.h"
 #include "PikzelAssetPipeline/RagdollFile.h"
 #include "PikzelAssetPipeline/ImageFile.h"
 
@@ -1049,6 +1050,7 @@ AssetDatabase::CreateProject(const std::filesystem::path& directory) {
       throw std::runtime_error(std::format("Cannot create a project at '{}': {}", Filesystem::ToUtf8(directory), error.message()));
    }
    SaveProjectSettings(directory, {});
+   WriteTextFile(directory / ProjectGuideFileName, GetProjectGuide());
 }
 
 

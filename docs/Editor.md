@@ -398,7 +398,7 @@ Undo and redo are ignored in the middle of an edit, which has not been recorded 
 
 Started without a project, PikzelEd shows a small launcher window instead of the editor. It shows the recent projects, newest first, as cards: each project's thumbnail, its folder's name and when it was last opened, with its path in a tooltip. Double-clicking one, or selecting it and choosing Open, opens it. The launcher can also:
 
-- **Create a new project**: a name and a parent folder (by default the folder holding the most recent project). `AssetDatabase::CreateProject` makes the folder, its empty `Assets` folder and its `Project.json`; it refuses a folder that exists and is not empty, so a project is never mixed into somebody else's files.
+- **Create a new project**: a name and a parent folder (by default the folder holding the most recent project). `AssetDatabase::CreateProject` makes the folder, its empty `Assets` folder, its `Project.json` and an `AGENTS.md`, a guide to working on the game without the editor (see [AssetSystem.md](AssetSystem.md#a-project-on-disk)); it refuses a folder that exists and is not empty, so a project is never mixed into somebody else's files.
 - **Open another project**, chosen in the operating system's folder dialog. A folder without an `Assets` folder is not a project, and the launcher says so.
 - **Remove a project from the list**, leaving its files alone, or **delete it**: the folder and everything in it, permanently, after a confirmation. Deleting skips the recycle bin, which has no portable API, and is only offered for folders that are still projects, so a stale entry that now names some other folder cannot be used to delete it.
 

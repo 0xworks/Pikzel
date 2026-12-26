@@ -938,6 +938,7 @@ TEST_CASE("Creating a project makes an empty Assets folder, and only in an empty
    pk::AssetDatabase::CreateProject(project);
    CHECK(pk::AssetDatabase::IsProjectDirectory(project));
    CHECK(std::filesystem::is_empty(project / "Assets"));
+   CHECK(ReadText(project / "AGENTS.md").starts_with("# AGENTS.md\n"));
 
    // An existing project, or any folder with files in it, is refused.
    CHECK_THROWS(pk::AssetDatabase::CreateProject(project));

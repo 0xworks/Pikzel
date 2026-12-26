@@ -40,6 +40,7 @@ MyGame/
       Scenes/Main.pkscene                a scene: a source too, and refers to assets by id
       Scenes/Main.pkscene.meta
    Project.json                          project settings, such as the startup scene
+   AGENTS.md                             how to work on the game without the editor (optional; see below)
    Thumbnail.png                         the picture the editor's launcher shows (optional)
    Icon.ico                              the packaged game's icon (optional; see Player.md)
    Package/                              files for the packaged game's root, such as a readme (optional; see Player.md)
@@ -49,7 +50,9 @@ MyGame/
       Imports/<source id>.json           what the last compile of each source read and produced
 ```
 
-Three representations are kept apart, as AGENTS.md asks:
+`AssetDatabase::CreateProject` gives a new project an `AGENTS.md`, the file AI agents read first. It says what the project's own files do not show: where the engine's tools are and how to check a change with them, which files are generated, how ids work, and which way the axes point. Its text is in `ProjectGuide.cpp`. From then on it is the game's own, to add to, and the engine never writes it again.
+
+Three representations are kept apart, as the engine's AGENTS.md asks:
 
 1. **Sources** in `Assets/`: whatever the authoring tools wrote.
 2. **The importer's intermediate form**, `ModelData` (see [AssetImport.md](AssetImport.md)): the engine's own model description, in memory, made while compiling and then thrown away.
