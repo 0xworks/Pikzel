@@ -743,18 +743,18 @@ Editor::DrawUnsavedChangesPopup() {
       ImGui::TextUnformatted("Saving stops play first, and saves the scene as it was before play.");
    }
    ImGui::Spacing();
-   const auto answer = [this](const LeaveSceneRequest::Answer answer) {
+   const auto giveAnswer = [this](const LeaveSceneRequest::Answer answer) {
       if (m_LeaveSceneRequest) {
          m_LeaveSceneRequest->answer = answer;
       }
       ImGui::CloseCurrentPopup();
    };
    if (ImGui::Button("Save")) {
-      answer(LeaveSceneRequest::Answer::Save);
+      giveAnswer(LeaveSceneRequest::Answer::Save);
    }
    ImGui::SameLine();
    if (ImGui::Button("Discard")) {
-      answer(LeaveSceneRequest::Answer::Discard);
+      giveAnswer(LeaveSceneRequest::Answer::Discard);
    }
    ImGui::SameLine();
    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {

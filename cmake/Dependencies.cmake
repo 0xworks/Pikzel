@@ -147,6 +147,15 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(fastgltf)
 
+# fastgltf builds the libraries it downloads with its own strict warnings, which they do not meet.
+if(NOT MSVC)
+   foreach(fastgltfLibrary IN ITEMS fastgltf_simdjson fastgltf_simdutf)
+      if(TARGET ${fastgltfLibrary})
+         target_compile_options(${fastgltfLibrary} PRIVATE -w)
+      endif()
+   endforeach()
+endif()
+
 # ufbx: FBX parsing.
 #
 # glTF is the engine's main format, but much of the character and animation content artists

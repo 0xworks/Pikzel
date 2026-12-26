@@ -654,8 +654,8 @@ constexpr uint32_t MaxStepWorkerCount = 8;
 
 // Box3D's tasks, run as jobs (see "Threading" in PhysicsWorld.h).
 struct PhysicsTasks {
-   explicit PhysicsTasks(JobPool& jobs)
-   : jobs(jobs) {}
+   explicit PhysicsTasks(JobPool& jobPool)
+   : jobs(jobPool) {}
 
    JobPool& jobs;
    // A group for each task Box3D enqueues in a step, so that each can be waited for on its own.

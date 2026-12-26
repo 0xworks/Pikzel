@@ -170,8 +170,8 @@ TEST_CASE("Both kinds of character run up stairs without slowing at each step", 
       fixture.AddGround();
       for (int i = 0; i < stepCount; ++i) {
          // Each step is solid from its riser to the top of the flight, and from the ground up.
-         const float start = firstRiser + i * tread;
-         const float height = (i + 1) * rise;
+         const float start = firstRiser + static_cast<float>(i) * tread;
+         const float height = static_cast<float>(i + 1) * rise;
          fixture.AddBox(rtm::vector_set((start + top + 1.0f) * 0.5f, height * 0.5f, 0.0f), rtm::vector_set((top + 1.0f - start) * 0.5f, height * 0.5f, 2.0f));
       }
       const pk::Entity character = AddCharacter(fixture, movement);

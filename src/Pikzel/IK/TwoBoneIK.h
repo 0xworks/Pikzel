@@ -18,8 +18,8 @@
 //
 //                B
 //               / \            a = |AB|, b = |BC|
-//            a /   \ b         d = |AT|, clamped to what the bones can span
-//             /     \
+//            a /   \ b
+//             /     \          d = |AT|, clamped to what the bones can span
 //            A-------T
 //                d
 //

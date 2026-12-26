@@ -616,7 +616,7 @@ GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstan
             case IKNodeStatus::NoChain:
                appendText(debug, "No chain on this skeleton");
                break;
-            case IKNodeStatus::NoTarget:
+            case IKNodeStatus::NoTargetValue:
                appendText(debug, "No target");
                break;
             case IKNodeStatus::Solved:

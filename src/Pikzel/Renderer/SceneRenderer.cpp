@@ -2406,8 +2406,8 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
 
    // Each shadow pass's constants go in its own buffer: the cascades in the first
    // s_CascadeCount, then the local lights' passes.
-   const auto writeShadowPass = [&](const uint32_t pass, const Float4x4& viewProjection) {
-      const ShadowPassConstants constants = {.viewProjection = viewProjection};
+   const auto writeShadowPass = [&](const uint32_t pass, const Float4x4& passViewProjection) {
+      const ShadowPassConstants constants = {.viewProjection = passViewProjection};
       resources.shadowPassBuffers[pass].Write(std::as_bytes(std::span(&constants, 1)));
    };
    if (hasCascades) {

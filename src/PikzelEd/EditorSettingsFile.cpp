@@ -60,8 +60,8 @@ EditorSettingsFile::AddPanelHandler() {
    handler.TypeName = "Panel";
    handler.TypeHash = ImHashStr(handler.TypeName);
    handler.UserData = this;
-   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, const char* name) -> void* {
-      EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(handler->UserData);
+   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, const char* name) -> void* {
+      EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(registered->UserData);
       return &file.m_PanelStates.try_emplace(name, true).first->second;
    };
    handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
@@ -70,8 +70,8 @@ EditorSettingsFile::AddPanelHandler() {
          *static_cast<bool*>(entry) = setting.back() == '1';
       }
    };
-   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler) {
-      const EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(handler->UserData);
+   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* registered) {
+      const EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(registered->UserData);
       for (const std::unique_ptr<Panel>& panel : *file.m_Panels) {
          if (const auto saved = file.m_PanelStates.find(panel->GetName()); saved != file.m_PanelStates.end()) {
             panel->SetOpen(saved->second);
@@ -80,10 +80,10 @@ EditorSettingsFile::AddPanelHandler() {
    };
    // Writes from m_PanelStates alone, not the panels: the last save happens as the ImGuiLayer is
    // destroyed, when the panels already have been.
-   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-      const EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(handler->UserData);
+   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, ImGuiTextBuffer* out) {
+      const EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(registered->UserData);
       for (const auto& [name, isOpen] : file.m_PanelStates) {
-         out->appendf("[%s][%s]\nOpen=%d\n\n", handler->TypeName, name.c_str(), isOpen ? 1 : 0);
+         out->appendf("[%s][%s]\nOpen=%d\n\n", registered->TypeName, name.c_str(), isOpen ? 1 : 0);
       }
    };
    ImGui::AddSettingsHandler(&handler);
@@ -96,8 +96,8 @@ EditorSettingsFile::AddCodeEditorHandler() {
    handler.TypeName = "CodeEditor";
    handler.TypeHash = ImHashStr(handler.TypeName);
    handler.UserData = this;
-   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, const char*) -> void* {
-      return &static_cast<EditorSettingsFile*>(handler->UserData)->m_CodeEditor;
+   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, const char*) -> void* {
+      return &static_cast<EditorSettingsFile*>(registered->UserData)->m_CodeEditor;
    };
    handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
       CodeEditorSettings& settings = *static_cast<CodeEditorSettings*>(entry);
@@ -118,9 +118,9 @@ EditorSettingsFile::AddCodeEditorHandler() {
          settings.projectArguments = value;
       }
    };
-   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-      const CodeEditorSettings& settings = static_cast<const EditorSettingsFile*>(handler->UserData)->m_CodeEditor;
-      out->appendf("[%s][Settings]\n", handler->TypeName);
+   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, ImGuiTextBuffer* out) {
+      const CodeEditorSettings& settings = static_cast<const EditorSettingsFile*>(registered->UserData)->m_CodeEditor;
+      out->appendf("[%s][Settings]\n", registered->TypeName);
       out->appendf("Kind=%s\n", GetCodeEditorKindName(settings.kind));
       out->appendf("Program=%s\n", settings.program.c_str());
       out->appendf("FileArguments=%s\n", settings.fileArguments.c_str());
@@ -137,8 +137,8 @@ EditorSettingsFile::AddViewportHandler() {
    handler.TypeName = "ViewportExposure";
    handler.TypeHash = ImHashStr(handler.TypeName);
    handler.UserData = this;
-   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, const char*) -> void* {
-      return &static_cast<EditorSettingsFile*>(handler->UserData)->m_ViewportExposure;
+   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, const char*) -> void* {
+      return &static_cast<EditorSettingsFile*>(registered->UserData)->m_ViewportExposure;
    };
    handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
       ViewportExposure& exposure = *static_cast<ViewportExposure*>(entry);
@@ -161,14 +161,14 @@ EditorSettingsFile::AddViewportHandler() {
          exposure.compensation = value;
       }
    };
-   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler) {
-      const EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(handler->UserData);
+   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* registered) {
+      const EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(registered->UserData);
       file.m_Viewport->SetExposure(file.m_ViewportExposure);
    };
    // Not from the viewport, which has gone by the last save, as the other panels have.
-   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-      const ViewportExposure& exposure = static_cast<const EditorSettingsFile*>(handler->UserData)->m_ViewportExposure;
-      out->append(std::format("[{}][Settings]\nEv100={}\nAutomatic={}\nCompensation={}\n\n", handler->TypeName, exposure.ev100, exposure.isAutomatic ? 1 : 0, exposure.compensation).c_str());
+   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, ImGuiTextBuffer* out) {
+      const ViewportExposure& exposure = static_cast<const EditorSettingsFile*>(registered->UserData)->m_ViewportExposure;
+      out->append(std::format("[{}][Settings]\nEv100={}\nAutomatic={}\nCompensation={}\n\n", registered->TypeName, exposure.ev100, exposure.isAutomatic ? 1 : 0, exposure.compensation).c_str());
    };
    ImGui::AddSettingsHandler(&handler);
 }

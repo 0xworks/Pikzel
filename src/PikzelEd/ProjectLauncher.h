@@ -82,7 +82,7 @@ private:
    // A project's thumbnail, uploaded for ImGui to draw. Held by pointer, as ImGuiImage cannot
    // move.
    struct Thumbnail {
-      Thumbnail(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const ImageData& image);
+      Thumbnail(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const ImageData& imageData);
 
       Texture texture;
       ImGuiImage image;

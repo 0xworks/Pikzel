@@ -76,9 +76,9 @@ namespace AssetDetail {
 // What every handle to one asset shares. The type-independent part, which the manager's
 // cache and load jobs work with.
 struct SlotBase {
-   SlotBase(const AssetId id, const AssetType type)
-   : id(id)
-   , type(type) {}
+   SlotBase(const AssetId assetId, const AssetType assetType)
+   : id(assetId)
+   , type(assetType) {}
 
    virtual ~SlotBase() = default;
 
@@ -105,8 +105,8 @@ struct SlotBase {
 
 template<typename T>
 struct Slot : SlotBase {
-   explicit Slot(const AssetId id)
-   : SlotBase(id, AssetTraits<T>::Type) {}
+   explicit Slot(const AssetId assetId)
+   : SlotBase(assetId, AssetTraits<T>::Type) {}
 
    void Load(const std::filesystem::path& directory, const PackFile* pack) override;
 

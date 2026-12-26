@@ -347,7 +347,7 @@ TEST_CASE("An IK node with no target, no chain or no weight passes its pose thro
       pk::AnimationGraphInstance instance(*compiled);
       const std::vector<std::optional<rtm::vqvf>> none = {std::nullopt};
       CHECK(rtm::vector_distance3(EvaluateHand(instance, skeleton, {.chains = chains, .targets = none}), s_RestHand) < 1e-5f);
-      CHECK(instance.GetIKStates()[0].status == pk::IKNodeStatus::NoTarget);
+      CHECK(instance.GetIKStates()[0].status == pk::IKNodeStatus::NoTargetValue);
       // Nor once it had one and lost it: the last position is not reached for.
       EvaluateHand(instance, skeleton, {.chains = chains, .targets = targets});
       CHECK(rtm::vector_distance3(EvaluateHand(instance, skeleton, {.chains = chains, .targets = none}), s_RestHand) < 1e-5f);

@@ -447,16 +447,16 @@ FindDotnetRuntime(const ScriptHostSettings& settings) {
       std::string unresolved;
    } resolution;
    const auto collect = [](const hostfxr_resolve_frameworks_result* result, void* context) {
-      auto& resolution = *static_cast<Resolution*>(context);
+      auto& collected = *static_cast<Resolution*>(context);
       for (size_t i = 0; i < result->resolved_count; ++i) {
          const hostfxr_framework_result& framework = result->resolved_frameworks[i];
          if (std::filesystem::path(framework.name) == std::filesystem::path(PKZL_HOST_TEXT("Microsoft.NETCore.App"))) {
-            resolution.framework = framework.resolved_path;
+            collected.framework = framework.resolved_path;
          }
       }
       for (size_t i = 0; i < result->unresolved_count; ++i) {
          const hostfxr_framework_result& framework = result->unresolved_frameworks[i];
-         resolution.unresolved += std::format("{}{} {}", resolution.unresolved.empty() ? "" : ", ", Filesystem::ToUtf8(framework.name), Filesystem::ToUtf8(framework.requested_version));
+         collected.unresolved += std::format("{}{} {}", collected.unresolved.empty() ? "" : ", ", Filesystem::ToUtf8(framework.name), Filesystem::ToUtf8(framework.requested_version));
       }
    };
    const hostfxr_initialize_parameters parameters{.size = sizeof(hostfxr_initialize_parameters), .host_path = nullptr, .dotnet_root = settings.dotnetRoot.c_str()};

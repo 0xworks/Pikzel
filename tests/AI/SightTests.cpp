@@ -230,7 +230,7 @@ TEST_CASE("Sight reports how the target was moving", "[ai][sight]") {
       // Its velocity in the world counts, not the 2 m/s it walks forwards over the platform.
       fixture.Run(30);
       for (int frame = 0; frame < 30; ++frame) {
-         for (const auto [entity, speed] : {std::pair{target, 3.0f}, std::pair{platform, 1.0f}}) {
+         for (const auto& [entity, speed] : {std::pair{target, 3.0f}, std::pair{platform, 1.0f}}) {
             pk::Transform& transform = fixture.scene.Get<pk::Transform>(entity);
             transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_set(speed * FrameTime, 0.0f, 0.0f));
          }

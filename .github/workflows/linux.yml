@@ -32,8 +32,9 @@ jobs:
               sudo apt-get update
               sudo apt-get install --yes --no-install-recommends libdbus-1-dev libwayland-dev wayland-protocols libxkbcommon-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libvulkan1 mesa-vulkan-drivers
 
+         # Warnings are errors here, though not in local Linux builds, so that they do not pile up.
          - name: Configure
-           run: cmake --preset linux-debug
+           run: cmake --preset linux-debug -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
 
          - name: Build
            run: cmake --build --preset linux-debug

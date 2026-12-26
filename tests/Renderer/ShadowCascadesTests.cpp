@@ -90,7 +90,7 @@ TEST_CASE("Cascade splits run from near to far, blending uniform and logarithmic
 TEST_CASE("Frustum slice sphere encloses the slice and touches its farthest corners", "[renderer][shadows]") {
    // A thin slice, whose centre lies inside it, and a deep one, whose centre would lie
    // beyond the far plane and is clamped to it.
-   for (const auto [nearDistance, farDistance] : {std::pair(10.0f, 12.0f), std::pair(0.01f, 50.0f)}) {
+   for (const auto& [nearDistance, farDistance] : {std::pair(10.0f, 12.0f), std::pair(0.01f, 50.0f)}) {
       const pk::FrustumSliceSphere sphere = pk::ComputeFrustumSliceSphere(s_VerticalFov, s_AspectRatio, nearDistance, farDistance);
       CHECK(sphere.distance >= nearDistance);
       CHECK(sphere.distance <= farDistance);

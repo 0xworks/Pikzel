@@ -5,8 +5,9 @@
 #
 # With MSVC, warnings are errors, so that they are fixed as they appear rather than piling up.
 # To build in spite of them, such as with a newer compiler that warns about more, configure with
-# --compile-no-warning-as-error. GCC and Clang are left to warn: they warn about different
-# things, which would break the Linux build for changes that build cleanly on Windows.
+# --compile-no-warning-as-error. GCC and Clang are left to warn, as they warn about
+# different things and may be of any version, except on GitHub Actions, where the Linux workflow
+# makes warnings errors.
 
 function(pikzel_set_compile_options target)
    target_compile_features(${target} PUBLIC cxx_std_23)
@@ -39,6 +40,12 @@ function(pikzel_set_compile_options target)
             -Wpedantic
             -Wshadow
             -Wconversion
+            # Warns whenever a designated initialiser leaves out a field, which is how settings
+            # structs are meant to be used: the fields left out take their defaults.
+            -Wno-missing-field-initializers
+            # Warns that a template given an RTM type, such as std::vector<rtm::vector4f>, ignores
+            # the attributes of the SIMD type beneath it, which makes no difference to the engine.
+            -Wno-ignored-attributes
       )
    endif()
 endfunction()

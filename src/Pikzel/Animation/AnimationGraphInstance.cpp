@@ -46,12 +46,12 @@ ScaleRootMotion(const rtm::vqvf& motion, const float scale) {
 
 AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& graph)
 : m_Graph(&graph)
+, m_IsTargetSet(graph.GetTargetTransforms().size(), false)
 , m_Clips(graph.GetClips().begin(), graph.GetClips().end())
 , m_Times(graph.GetStateCount(), 0.0f)
 , m_Machines(graph.GetStateMachines().size())
 , m_MachinePoses(graph.GetStateMachines().size())
 , m_OneShots(graph.GetOneShots().size())
-, m_IsTargetSet(graph.GetTargetTransforms().size(), false)
 , m_IKStates(graph.GetIKs().size())
 , m_RootMotion(rtm::vqv_identity()) {
    m_Values.reserve(graph.GetValueCount());
@@ -834,7 +834,7 @@ AnimationGraphInstance::ApplyIKNode(const AnimationGraphNode& node, const Animat
       return value.slot != NoValueSlot && (value.target == NoTarget || m_IsTargetSet[value.target]);
    };
    if (!hasValue(settings.position)) {
-      state.status = IKNodeStatus::NoTarget;
+      state.status = IKNodeStatus::NoTargetValue;
       return;
    }
    AnimationIKGoal goal{.position = rtm::vector_load3(&m_Values[settings.position.slot])};

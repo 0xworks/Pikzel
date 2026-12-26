@@ -924,7 +924,7 @@ AnimationSystem::ApplyRootMotion(Scene& scene) const {
    scene.Each<const Animator>([&](const Entity entity, const Animator& animator) {
       // Most characters are not moving, and some are moved by something else: leave their
       // Transforms exactly as they are.
-      if (!animator.IsRootMotionApplied || rtm::vector_all_equal3(animator.RootMotion.translation, rtm::vector_zero()) && rtm::quat_get_w(animator.RootMotion.rotation) == 1.0f) {
+      if (!animator.IsRootMotionApplied || (rtm::vector_all_equal3(animator.RootMotion.translation, rtm::vector_zero()) && rtm::quat_get_w(animator.RootMotion.rotation) == 1.0f)) {
          return;
       }
       Transform motion{.Translation = animator.RootMotion.translation, .Rotation = animator.RootMotion.rotation};

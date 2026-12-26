@@ -108,16 +108,16 @@ AssetManager::StartLoad(const std::shared_ptr<AssetDetail::SlotBase>& slot) {
    m_Loads.Run([this, weakSlot = std::weak_ptr(slot), directory = m_Directory, pack = m_Pack.get(), stopToken = m_StopSource.get_token()] {
       PKZL_PROFILE_PLOT("Assets queued", m_QueuedCount.fetch_sub(1) - 1);
       // Null if every handle to it went before its turn came: nobody wants it any more.
-      const std::shared_ptr<AssetDetail::SlotBase> slot = weakSlot.lock();
-      if (!slot) {
+      const std::shared_ptr<AssetDetail::SlotBase> lockedSlot = weakSlot.lock();
+      if (!lockedSlot) {
          return;
       }
       if (stopToken.stop_requested()) {
-         slot->error = std::format("Asset {} was not loaded: the asset manager was destroyed", slot->id);
-         slot->Finish(AssetStatus::Failed);
+         lockedSlot->error = std::format("Asset {} was not loaded: the asset manager was destroyed", lockedSlot->id);
+         lockedSlot->Finish(AssetStatus::Failed);
          return;
       }
-      slot->Load(directory, pack);
+      lockedSlot->Load(directory, pack);
    });
 }
 

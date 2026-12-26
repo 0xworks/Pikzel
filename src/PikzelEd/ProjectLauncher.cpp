@@ -130,8 +130,8 @@ ProjectLauncher::~ProjectLauncher() {
 }
 
 
-ProjectLauncher::Thumbnail::Thumbnail(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const ImageData& image)
-: texture(UploadTexture(device, image))
+ProjectLauncher::Thumbnail::Thumbnail(GraphicsDevice& device, const ImGuiRenderer& imGuiRenderer, const ImageData& imageData)
+: texture(UploadTexture(device, imageData))
 , image(imGuiRenderer, texture) {
 }
 

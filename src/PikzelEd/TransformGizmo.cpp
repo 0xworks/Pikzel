@@ -412,7 +412,7 @@ TransformGizmo::ManipulateCapsule(Capsule& capsule, const bool isSphere, const r
          const float startY = startHalfLength + startRadius;
          float newRadius = startRadius;
          float largestChange = s_ColliderScaleTolerance;
-         for (const auto [length, startLength] : {std::pair{x, startRadius}, std::pair{z, startRadius}, std::pair{isSphere ? y : startY, startY}}) {
+         for (const auto& [length, startLength] : {std::pair{x, startRadius}, std::pair{z, startRadius}, std::pair{isSphere ? y : startY, startY}}) {
             if (rtm::scalar_abs(length - startLength) > largestChange) {
                largestChange = rtm::scalar_abs(length - startLength);
                newRadius = length;

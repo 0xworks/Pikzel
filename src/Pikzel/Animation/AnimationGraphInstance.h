@@ -223,7 +223,7 @@ enum class IKNodeStatus : uint8_t {
    // Its joints could not be found on the skeleton (see ResolveIKChains).
    NoChain,
    // Its target has no value.
-   NoTarget,
+   NoTargetValue,
    Solved,
 };
 

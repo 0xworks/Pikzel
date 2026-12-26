@@ -30,7 +30,7 @@ TEST_CASE("Fonts compile into a distance field atlas with mip levels", "[ui][fon
    CHECK(font.ascender > 0.0f);
    CHECK(font.descender < 0.0f);
    CHECK(font.lineHeight >= font.ascender - font.descender);
-   CHECK_THAT(font.distanceRange, WithinAbs(settings.padding / settings.emSize, 1e-6));
+   CHECK_THAT(font.distanceRange, WithinAbs(static_cast<float>(settings.padding) / settings.emSize, 1e-6));
 
    REQUIRE(font.atlasWidth > 0);
    REQUIRE(font.atlasHeight > 0);

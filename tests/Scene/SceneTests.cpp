@@ -1232,8 +1232,8 @@ TEST_CASE("An Animator's Vector3 input values reach its graph, in the skeleton's
       animation.Update(scene, 0.0f);
       return pose.ModelPose[0].translation;
    }();
-   const auto checkPointsAt = [&](const rtm::vector4f& point) {
-      CHECK(rtm::vector_distance3(legDirection(), rtm::vector_normalize3(rtm::vector_sub(point, hip))) < 1e-4f);
+   const auto checkPointsAt = [&](const rtm::vector4f& expectedPoint) {
+      CHECK(rtm::vector_distance3(legDirection(), rtm::vector_normalize3(rtm::vector_sub(expectedPoint, hip))) < 1e-4f);
    };
    checkPointsAt(rtm::vector_set(0.0f, -100.0f, 0.0f));
    // The Animator's value, in the skeleton's space, overrides the graph's default.
