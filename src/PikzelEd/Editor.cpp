@@ -373,6 +373,11 @@ Editor::Editor(const EditorSettings& settings)
    m_ScriptsPanel = scriptsPanel.get();
    m_Panels.push_back(std::move(scriptsPanel));
    m_SettingsFile.AddHandlers(m_Panels, *m_Viewport);
+   // Exposed for the sun, as a photographer with an incident light meter would. Scenes lit by
+   // their own lights may need the exposure adjusting in the viewport. Only a default: an
+   // exposure saved from an earlier run replaces it. So it is set here, before the first frame, which
+   // reads the saved one, and which the startup compile below may draw.
+   m_SettingsFile.SetViewportExposure({.ev100 = ComputeMeteredEv100(SunIlluminance)});
 
    // The project opens with the default settings if its own cannot be read: a mistake in one of them
    // should not keep the user from everything else in the project.
@@ -431,13 +436,6 @@ Editor::Editor(const EditorSettings& settings)
       NewScene();
    }
    RecoverOtherDocuments();
-
-   // Exposed for the sun, as a photographer with an incident light meter would. Scenes lit by
-   // their own lights may need the exposure adjusting in the viewport. Only a default: an
-   // exposure saved from an earlier run replaces it (see EditorSettingsFile).
-   ViewportExposure exposure = m_SettingsFile.GetViewportExposure();
-   exposure.ev100 = ComputeMeteredEv100(SunIlluminance);
-   m_SettingsFile.SetViewportExposure(exposure);
 }
 
 

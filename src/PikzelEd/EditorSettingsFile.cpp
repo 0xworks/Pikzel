@@ -37,12 +37,6 @@ EditorSettingsFile::SetViewportExposure(const ViewportExposure& exposure) {
 }
 
 
-const ViewportExposure&
-EditorSettingsFile::GetViewportExposure() const {
-   return m_ViewportExposure;
-}
-
-
 const CodeEditorSettings&
 EditorSettingsFile::GetCodeEditor() const {
    return m_CodeEditor;

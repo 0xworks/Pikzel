@@ -52,9 +52,9 @@ public:
    // ImGui save it.
    void Update();
 
-   // Sets the viewport's exposure.
+   // Sets the viewport's exposure. Before the first frame, that is the default, used if the file has
+   // none.
    void SetViewportExposure(const ViewportExposure& exposure);
-   const ViewportExposure& GetViewportExposure() const;
 
    const CodeEditorSettings& GetCodeEditor() const;
    // Changes the code editor, and has ImGui save it.
