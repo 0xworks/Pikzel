@@ -11,7 +11,7 @@
 
 A general-purpose game engine built from scratch in modern C++, with a particular focus on animation, inverse kinematics, physics and rendering.
 
-**Pikzel is in early development.** Architecture and APIs are still changing. An earlier, much simpler incarnation lives in the [1.x branch](https://github.com/0xworks/Pikzel/tree/1.x).
+**Pikzel is in active development.** The editor, asset pipeline, renderer, animation, IK, physics and C# scripting all work today, and projects can be packaged as standalone games. There is no stable release yet: APIs and file formats can still change, and some areas (particles, networking) have not been started. See the [project status](docs/DesignGoals.md#project-status) for details. An earlier, much simpler incarnation lives in the [1.x branch](https://github.com/0xworks/Pikzel/tree/1.x).
 
 ## What makes it different
 

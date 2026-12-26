@@ -10,7 +10,7 @@ The project aims to provide a clean, modular and extensible foundation for game 
 
 Rather than attempting to replicate the feature set of large commercial engines, the focus is on a well-designed architecture, performance, flexibility and high-quality core systems.
 
-**This project is currently in early development.** Architecture, technology choices and implementation details are subject to change.  A much earlier and simpler incarnation of this project can be found in the [1.x branch](https://github.com/0xworks/Pikzel/tree/1.x)
+**This project is in active development.** The main systems work today, but there is no stable release yet, and APIs and file formats can still change. See [Project Status](#project-status) for what is done and what is planned. A much earlier and simpler incarnation of this project can be found in the [1.x branch](https://github.com/0xworks/Pikzel/tree/1.x)
 
 ## Design Goals
 
@@ -119,7 +119,7 @@ The engine is organised around three major components.
 
 The runtime contains the systems required to execute a game independently of the editor.
 
-Planned subsystems include:
+Its subsystems include:
 
 - Scene and entity management
 - Rendering
@@ -208,7 +208,7 @@ A few principles guide development:
 
 ## Project Status
 
-<em>Early development / Initial architecture</em>
+<em>Active development, no stable release yet</em>
 
 The foundations (core, rendering, scene, editor, assets, node graphs) are in place, animation, IK, physics (now with ragdolls) and scripting are well under way, audio and AI have begun, and particles and networking are yet to start. Ticked items are done; the rest are planned, roughly in order within each area.
 
@@ -255,7 +255,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Versioned scene serialization
 - [x] Model instantiation into entities
 - [x] Play mode on a copy of the scene
-- [x] Runtime-owned frame loop (`World`), shared by the editor and future player, with pause and frame stepping
+- [x] Runtime-owned frame loop (`World`), shared by the editor and the player, with pause and frame stepping
 - [x] Game cameras, switched with a camera stack, shown in play mode
 - [x] Gameplay systems in C++, run by the world before animation and after root motion
 - [x] Third person player character and orbit camera, driven by input and root motion
