@@ -114,6 +114,8 @@ ScreenshotRenderer::Capture(const World& world, const std::optional<ScreenshotCa
          PlaceView(*view, *camera);
       }
       view->autoExposure = &m_AutoExposure;
+      // Each picture stands alone, and must not depend on how long ago the last was taken.
+      view->isCameraCut = true;
       ApplyRenderQuality(quality, *view);
    }
    m_AutoExposure.Reset();

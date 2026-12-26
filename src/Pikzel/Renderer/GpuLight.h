@@ -41,7 +41,10 @@ struct GpuLight {
    // Spot and point lights only: the light's layer in the spot light shadow maps, or its cube
    // in the point light shadow maps. s_NoShadow if it casts no shadows.
    uint32_t shadowIndex = s_NoShadow;
-   std::array<float, 2> padding = {};
+   // How dark the light's shadow is, from 0, as if it had none, to 1. In between while the shadow
+   // fades in or out (see LightSelection.h).
+   float shadowWeight = 0.0f;
+   float padding = 0.0f;
 };
 
 static_assert(offsetof(GpuLight, inverseRange) == 12);
@@ -51,6 +54,7 @@ static_assert(offsetof(GpuLight, intensity) == 32);
 static_assert(offsetof(GpuLight, spotScale) == 44);
 static_assert(offsetof(GpuLight, spotOffset) == 48);
 static_assert(offsetof(GpuLight, shadowIndex) == 52);
+static_assert(offsetof(GpuLight, shadowWeight) == 56);
 static_assert(sizeof(GpuLight) == 64);
 
 // Places a light at its entity's world transform, converting it into the form the shader

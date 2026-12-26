@@ -662,10 +662,14 @@ private:
 
    // The scene's lights, gathered afresh for each view to choose from. Kept to reuse its memory.
    std::vector<SceneLight> m_SceneLights;
-   // What each view was last lit with (see LightHistory). Views have no names, so one is taken to
-   // be the same as the last frame's in the same place in the order of Render calls. If it is not,
-   // the only harm is that, of lights of about equal effect, others may have the shadows.
-   std::vector<LightHistory> m_LightHistories;
+   // What each view was last lit with, and when. Views have no names, so one is taken to be the same
+   // as the last frame's in the same place in the order of Render calls. If it is not, the only harm is
+   // that some shadows fade in or out that need not.
+   struct ViewLightHistory {
+      LightHistory history;
+      std::chrono::steady_clock::time_point time;
+   };
+   std::vector<ViewLightHistory> m_LightHistories;
 
    bool m_HasWarnedAboutLightClusters = false;
    bool m_HasWarnedAboutSkyLightCount = false;

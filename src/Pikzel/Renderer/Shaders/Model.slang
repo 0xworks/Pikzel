@@ -912,9 +912,9 @@ float4 ShadeFragment(VertexOutput input, bool isFrontFace, bool isPlain) {
          if (lightIndex == g_Frame.shadowLightIndex) {
             lightRadiance *= SampleShadow(input.worldPosition, geometricNormal, -light.direction, cascade);
          } else if (!isPlain && light.shadowIndex != NO_SHADOW && light.type == LIGHT_TYPE_SPOT) {
-            lightRadiance *= SampleSpotShadow(input.worldPosition, geometricNormal, light);
+            lightRadiance *= lerp(1.0, SampleSpotShadow(input.worldPosition, geometricNormal, light), light.shadowWeight);
          } else if (!isPlain && light.shadowIndex != NO_SHADOW && light.type == LIGHT_TYPE_POINT) {
-            lightRadiance *= SamplePointShadow(input.worldPosition, geometricNormal, light);
+            lightRadiance *= lerp(1.0, SamplePointShadow(input.worldPosition, geometricNormal, light), light.shadowWeight);
          }
       }
       radiance += lightRadiance;

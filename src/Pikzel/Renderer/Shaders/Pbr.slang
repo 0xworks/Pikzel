@@ -1228,7 +1228,9 @@ struct Light {
    // Spot and point lights only: which shadow map is the light's, for shaders that have
    // shadow maps (see Model.slang). Shading here does not use it.
    uint shadowIndex;
-   uint2 padding;
+   // How dark that shadow is, from 0 to 1, less than 1 while it fades in or out.
+   float shadowWeight;
+   float padding;
 };
 
 // How a light reaches one point: the direction towards it, and the illuminance it

@@ -2381,7 +2381,15 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    // AcquireViewResources has counted this view, so it is the last of those so far.
    m_LightHistories.resize(std::max(m_LightHistories.size(), m_ViewCount));
    const Frustum frustum = CreateFrustum(viewProjection);
-   LightSelection lightSelection = SelectLights(m_SceneLights, frustum, view.position, {.spotCount = s_MaxSpotShadows, .pointCount = s_MaxPointShadows}, m_LightHistories[m_ViewCount - 1]);
+   ViewLightHistory& lightHistory = m_LightHistories[m_ViewCount - 1];
+   if (view.isCameraCut) {
+      lightHistory.history = {};
+   }
+   // After a long frame, or for a view not drawn for a while, the fades have simply finished.
+   const auto now = std::chrono::steady_clock::now();
+   const float elapsedTime = std::chrono::duration<float>(now - lightHistory.time).count();
+   lightHistory.time = now;
+   LightSelection lightSelection = SelectLights(m_SceneLights, frustum, view.position, {.spotCount = s_MaxSpotShadows, .pointCount = s_MaxPointShadows}, elapsedTime, lightHistory.history);
    // Those that every pixel is lit by go first, and the rest are listed in clusters, below.
    const auto clusteredLights = std::ranges::stable_partition(lightSelection.lights, [&](const LightSelection::Entry& entry) {
       return IsUnboundedLight(entry.light) || !view.isLightClusteringEnabled;

@@ -32,6 +32,10 @@ struct SceneView {
    // With reversed-Z and an infinite far plane, the near plane can be very close without
    // hurting depth precision much.
    float nearDistance = 0.1f;
+   // Set for the first frame after a cut: a change to another camera, or another scene. What fades
+   // from frame to frame then starts afresh, so spot and point lights have their shadows at once (see
+   // LightSelection.h). Automatic exposure is the caller's to reset (AutoExposure::Reset).
+   bool isCameraCut = false;
    // The camera's exposure value (see Exposure.h). With automatic exposure, only until the
    // first measurement.
    float ev100 = 15.0f;

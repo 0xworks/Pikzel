@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <ranges>
 #include <tuple>
+#include <utility>
 
 namespace Pikzel {
 
@@ -39,24 +41,68 @@ EstimateEffect(const GpuLight& light, const rtm::vector4f cameraPosition) {
 }
 
 
-// Sorts lights from most to least effect, counting those in shadowedBefore for more than they have.
+const LightHistory::ShadowedLight*
+FindShadowed(const std::vector<LightHistory::ShadowedLight>& lights, const SceneLight& light) {
+   const auto found = std::ranges::find_if(lights, [&](const LightHistory::ShadowedLight& shadowed) {
+      return shadowed.id == light.id && shadowed.type == light.light.type;
+   });
+   return found == lights.end() ? nullptr : &*found;
+}
+
+
+// Sorts lights from most to least effect, counting those with shadow maps for more than they have.
 // Directional lights go first. Lights with the same effect go in order of id, since the order they
 // were given in may change from frame to frame.
 void
-SortByEffect(std::vector<RankedLight>& lights, const std::vector<uint32_t>& shadowedBefore) {
+SortByEffect(std::vector<RankedLight>& lights, const LightHistory& history) {
    const auto key = [&](const RankedLight& ranked) {
       const bool isLocal = ranked.light->light.type != GpuLightType::Directional;
-      const float factor = std::ranges::contains(shadowedBefore, ranked.light->id) ? s_ReplacementFactor : 1.0f;
+      const float factor = FindShadowed(history.shadowedLights, *ranked.light) ? s_ReplacementFactor : 1.0f;
       return std::tuple(isLocal, -factor * ranked.effect, ranked.light->id);
    };
    std::ranges::sort(lights, {}, key);
+}
+
+
+// Shares out the shadow maps of one type of light, and adds the lights that have them to shadowed.
+// ranked is in order of effect.
+void
+AssignShadowMaps(const std::vector<RankedLight>& ranked, const GpuLightType type, const std::size_t mapCount, const float elapsedTime, const LightHistory& history, std::vector<LightHistory::ShadowedLight>& shadowed) {
+   const float fade = elapsedTime / s_ShadowFadeTime;
+   std::size_t freeMapCount = mapCount;
+   std::size_t rank = 0;
+   std::vector<uint32_t> waiting;
+   for (const RankedLight& light : ranked) {
+      if (light.light->light.type != type) {
+         continue;
+      }
+      const uint32_t id = light.light->id;
+      const bool shouldHaveMap = rank++ < mapCount;
+      if (const LightHistory::ShadowedLight* const before = FindShadowed(history.shadowedLights, *light.light)) {
+         const float weight = std::clamp(before->weight + (shouldHaveMap ? fade : -fade), 0.0f, 1.0f);
+         if (shouldHaveMap || weight > 0.0f) {
+            PKZL_CORE_ASSERT(freeMapCount > 0, "More lights have shadow maps than there are: the limits have changed since the last call");
+            shadowed.push_back({.id = id, .type = type, .weight = weight});
+            --freeMapCount;
+         }
+      } else if (shouldHaveMap) {
+         waiting.push_back(id);
+      }
+   }
+
+   // The maps nobody holds, whether never used, given up just now, or those of lights that no longer
+   // reach anything in view, whose shadows nobody would see fade.
+   for (const uint32_t id : waiting | std::views::take(freeMapCount)) {
+      const bool isNewInView = !std::ranges::binary_search(history.lights, id);
+      shadowed.push_back({.id = id, .type = type, .weight = isNewInView ? 1.0f : std::min(fade, 1.0f)});
+   }
 }
 
 }
 
 
 LightSelection
-SelectLights(const std::span<const SceneLight> sceneLights, const Frustum& frustum, const rtm::vector4f cameraPosition, const ShadowLimits& limits, LightHistory& history) {
+SelectLights(const std::span<const SceneLight> sceneLights, const Frustum& frustum, const rtm::vector4f cameraPosition, const ShadowLimits& limits, const float elapsedTime, LightHistory& history) {
    std::vector<RankedLight> ranked;
    ranked.reserve(sceneLights.size());
    for (const SceneLight& sceneLight : sceneLights) {
@@ -65,21 +111,24 @@ SelectLights(const std::span<const SceneLight> sceneLights, const Frustum& frust
       }
    }
 
-   SortByEffect(ranked, history.shadowedLights);
-   history.shadowedLights.clear();
+   SortByEffect(ranked, history);
+   std::vector<LightHistory::ShadowedLight> shadowed;
+   AssignShadowMaps(ranked, GpuLightType::Spot, limits.spotCount, elapsedTime, history, shadowed);
+   AssignShadowMaps(ranked, GpuLightType::Point, limits.pointCount, elapsedTime, history, shadowed);
+   history.shadowedLights = std::move(shadowed);
+
+   history.lights.clear();
    LightSelection selection;
    selection.lights.reserve(ranked.size());
-   std::size_t spotShadowCount = 0;
-   std::size_t pointShadowCount = 0;
    for (const RankedLight& light : ranked) {
-      const GpuLightType type = light.light->light.type;
-      const bool hasShadow = (type == GpuLightType::Spot && spotShadowCount < limits.spotCount) || (type == GpuLightType::Point && pointShadowCount < limits.pointCount);
-      if (hasShadow) {
-         ++(type == GpuLightType::Spot ? spotShadowCount : pointShadowCount);
-         history.shadowedLights.push_back(light.light->id);
+      history.lights.push_back(light.light->id);
+      LightSelection::Entry& entry = selection.lights.emplace_back(LightSelection::Entry{.light = light.light->light});
+      if (const LightHistory::ShadowedLight* const shadow = FindShadowed(history.shadowedLights, *light.light)) {
+         entry.hasShadow = true;
+         entry.light.shadowWeight = shadow->weight;
       }
-      selection.lights.push_back({.light = light.light->light, .hasShadow = hasShadow});
    }
+   std::ranges::sort(history.lights);
    return selection;
 }
 

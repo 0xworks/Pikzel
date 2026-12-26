@@ -56,20 +56,33 @@ MakeDirectional(const uint32_t id, const float intensity) {
 }
 
 
+// By default, long enough after the last time that any fade has finished.
 pk::LightSelection
-Select(const std::vector<pk::SceneLight>& lights, pk::LightHistory& history, const pk::ShadowLimits& limits = s_Limits, const rtm::vector4f cameraPosition = rtm::vector_zero()) {
-   return pk::SelectLights(lights, pk::CreateFrustum(MakeViewProjection()), cameraPosition, limits, history);
+Select(const std::vector<pk::SceneLight>& lights, pk::LightHistory& history, const pk::ShadowLimits& limits = s_Limits, const float elapsedTime = 10.0f) {
+   return pk::SelectLights(lights, pk::CreateFrustum(MakeViewProjection()), rtm::vector_zero(), limits, elapsedTime, history);
 }
 
 
 using Ids = std::vector<uint32_t>;
 
 
-// The history holds the ids of the lights just given shadows, in no particular order.
+// The ids of the lights just given shadows, in ascending order.
 Ids
-Sorted(Ids ids) {
+GetShadowed(const pk::LightHistory& history) {
+   Ids ids;
+   for (const pk::LightHistory::ShadowedLight& light : history.shadowedLights) {
+      ids.push_back(light.id);
+   }
    std::ranges::sort(ids);
    return ids;
+}
+
+
+// How much of a light's shadow there is, or nothing if it has no map.
+std::optional<float>
+GetShadowWeight(const pk::LightHistory& history, const uint32_t id) {
+   const auto found = std::ranges::find(history.shadowedLights, id, &pk::LightHistory::ShadowedLight::id);
+   return found == history.shadowedLights.end() ? std::nullopt : std::optional(found->weight);
 }
 
 
@@ -101,13 +114,13 @@ TEST_CASE("However many lights are in view, all are used, those with the most ef
    const Ids ids = FindIds(lights, selection);
    REQUIRE(ids.size() == 100);
    CHECK(std::ranges::is_sorted(ids, std::ranges::greater()));
-   CHECK(Sorted(history.shadowedLights) == Ids{98, 99});
+   CHECK(GetShadowed(history) == Ids{98, 99});
 
    SECTION("whatever order the scene gives them in") {
       std::ranges::reverse(lights);
       pk::LightHistory reversedHistory;
       CHECK(FindIds(lights, Select(lights, reversedHistory)) == ids);
-      CHECK(reversedHistory.shadowedLights == history.shadowedLights);
+      CHECK(GetShadowed(reversedHistory) == GetShadowed(history));
    }
 
    SECTION("and a distant light can come first if it is bright enough") {
@@ -115,7 +128,7 @@ TEST_CASE("However many lights are in view, all are used, those with the most ef
       lights.push_back(MakePoint(100, rtm::vector_set(0.0f, 0.0f, -500.0f), 2e6f));
       pk::LightHistory brightHistory;
       CHECK(FindIds(lights, Select(lights, brightHistory)).front() == 100);
-      CHECK(Sorted(brightHistory.shadowedLights) == Ids{99, 100});
+      CHECK(GetShadowed(brightHistory) == Ids{99, 100});
    }
 }
 
@@ -198,7 +211,7 @@ TEST_CASE("Shadows go to the lights with the most effect of each type", "[render
    const pk::LightSelection selection = Select(lights, history);
    CHECK(selection.lights.size() == 6);
    CHECK(std::ranges::count(selection.lights, true, &pk::LightSelection::Entry::hasShadow) == 4);
-   CHECK(Sorted(history.shadowedLights) == Ids{1, 2, 4, 5});
+   CHECK(GetShadowed(history) == Ids{1, 2, 4, 5});
 }
 
 
@@ -209,35 +222,167 @@ TEST_CASE("A light with shadows gives them up only to one with clearly more effe
    };
    pk::LightHistory history;
    Select(makeLights(90.0f), history, limits);
-   REQUIRE(history.shadowedLights == Ids{0});
+   REQUIRE(GetShadowed(history) == Ids{0});
 
    // A little more is not enough...
    Select(makeLights(110.0f), history, limits);
-   CHECK(history.shadowedLights == Ids{0});
+   CHECK(GetShadowed(history) == Ids{0});
    // ...and a lot more is.
    Select(makeLights(150.0f), history, limits);
-   CHECK(history.shadowedLights == Ids{1});
+   CHECK(GetShadowed(history) == Ids{1});
    // The new one then holds its place in the same way.
    Select(makeLights(90.0f), history, limits);
-   CHECK(history.shadowedLights == Ids{1});
+   CHECK(GetShadowed(history) == Ids{1});
 
    // Without a history, the one with more effect is chosen at once.
    pk::LightHistory newHistory;
    Select(makeLights(110.0f), newHistory, limits);
-   CHECK(newHistory.shadowedLights == Ids{1});
+   CHECK(GetShadowed(newHistory) == Ids{1});
 }
 
 
 TEST_CASE("Being very close to the camera does not make a faint light outrank a bright one", "[renderer][light]") {
    pk::LightHistory history;
    Select({MakePoint(0, rtm::vector_set(0.0f, 0.0f, -0.01f), 1.0f), MakePoint(1, rtm::vector_set(0.0f, 0.0f, -5.0f), 100.0f)}, history, {.spotCount = 0, .pointCount = 1});
-   CHECK(history.shadowedLights == Ids{1});
+   CHECK(GetShadowed(history) == Ids{1});
 }
 
 
 TEST_CASE("A scene without lights selects none", "[renderer][light]") {
-   pk::LightHistory history = {.shadowedLights = {1}};
+   pk::LightHistory history = {.lights = {1}, .shadowedLights = {{.id = 1, .weight = 1.0f}}};
    const pk::LightSelection selection = Select({}, history);
    CHECK(selection.lights.empty());
+   CHECK(history.lights.empty());
    CHECK(history.shadowedLights.empty());
+}
+
+
+// One shadow map between two lights, both always in view, whose effects change so that each should
+// have it in turn.
+TEST_CASE("A shadow fades out before another light's takes its map and fades in", "[renderer][light][shadowfade]") {
+   constexpr pk::ShadowLimits limits = {.spotCount = 0, .pointCount = 1};
+   constexpr float quarter = pk::s_ShadowFadeTime / 4.0f;
+   const auto makeLights = [](const float secondIntensity) {
+      return std::vector{MakePoint(0, rtm::vector_set(0.0f, 0.0f, -5.0f), 100.0f), MakePoint(1, rtm::vector_set(0.0f, 0.0f, -5.0f), secondIntensity)};
+   };
+   const std::vector<pk::SceneLight> firstIsBest = makeLights(50.0f);
+   const std::vector<pk::SceneLight> secondIsBest = makeLights(200.0f);
+
+   // The first frame has its shadows at once.
+   pk::LightHistory history;
+   Select(firstIsBest, history, limits, 0.0f);
+   REQUIRE(GetShadowWeight(history, 0) == 1.0f);
+
+   for (const float weight : {0.75f, 0.5f, 0.25f}) {
+      const pk::LightSelection selection = Select(secondIsBest, history, limits, quarter);
+      CHECK(GetShadowWeight(history, 0) == weight);
+      CHECK_FALSE(GetShadowWeight(history, 1));
+      // The selection says the same as the history: the light with more effect comes first.
+      CHECK_FALSE(selection.lights[0].hasShadow);
+      CHECK(selection.lights[1].hasShadow);
+      CHECK(selection.lights[1].light.shadowWeight == weight);
+   }
+
+   SECTION("and the map passes on when it has gone") {
+      for (const float weight : {0.25f, 0.5f, 0.75f, 1.0f, 1.0f}) {
+         Select(secondIsBest, history, limits, quarter);
+         CHECK_FALSE(GetShadowWeight(history, 0));
+         CHECK(GetShadowWeight(history, 1) == weight);
+      }
+   }
+
+   SECTION("unless it should have the map again before then") {
+      for (const float weight : {0.5f, 0.75f, 1.0f, 1.0f}) {
+         Select(firstIsBest, history, limits, quarter);
+         CHECK(GetShadowWeight(history, 0) == weight);
+         CHECK_FALSE(GetShadowWeight(history, 1));
+      }
+   }
+
+   SECTION("and all at once after a cut, for which the caller clears the history") {
+      history = {};
+      Select(secondIsBest, history, limits, quarter);
+      CHECK_FALSE(GetShadowWeight(history, 0));
+      CHECK(GetShadowWeight(history, 1) == 1.0f);
+   }
+}
+
+
+TEST_CASE("A light coming into view has its shadow at once if there is a map free", "[renderer][light][shadowfade]") {
+   constexpr pk::ShadowLimits limits = {.spotCount = 0, .pointCount = 1};
+   constexpr float quarter = pk::s_ShadowFadeTime / 4.0f;
+   const pk::SceneLight nearLamp = MakePoint(0, rtm::vector_set(0.0f, 0.0f, -5.0f), 100.0f, 1.0f);
+   const pk::SceneLight farLamp = MakePoint(1, rtm::vector_set(0.0f, 0.0f, -50.0f), 100.0f, 1.0f);
+   const pk::SceneLight lampBehind = MakePoint(0, rtm::vector_set(0.0f, 0.0f, 5.0f), 100.0f, 1.0f);
+
+   pk::LightHistory history;
+   Select({lampBehind}, history, limits, quarter);
+   REQUIRE(history.shadowedLights.empty());
+   Select({nearLamp}, history, limits, quarter);
+   CHECK(GetShadowWeight(history, 0) == 1.0f);
+
+   // One that arrives while the map is taken has been seen without a shadow, so it fades in once the
+   // other light leaves the view, which gives its map up at once.
+   Select({nearLamp, farLamp}, history, limits, quarter);
+   CHECK(GetShadowed(history) == Ids{0});
+   Select({lampBehind, farLamp}, history, limits, quarter);
+   CHECK(GetShadowed(history) == Ids{1});
+   CHECK(GetShadowWeight(history, 1) == 0.25f);
+}
+
+
+// A walk past a row of lamps with a frame rate that varies. Whatever happens, no more lights have maps
+// than there are, and no light in view gains or loses more of its shadow in a frame than the fade allows.
+TEST_CASE("A light changed to another type does not keep a shadow map of the old one", "[renderer][light][shadowfade]") {
+   const rtm::vector4f position = rtm::vector_set(0.0f, 0.0f, -5.0f);
+   std::vector<pk::SceneLight> lights = {MakePoint(1, position, 100.0f), MakePoint(2, position, 90.0f), MakeSpot(3, position, 10.0f)};
+   pk::LightHistory history;
+   Select(lights, history);
+   REQUIRE(GetShadowed(history) == Ids{1, 2, 3});
+
+   // Both point light maps are taken, by lights with more effect.
+   lights[2] = MakePoint(3, position, 10.0f);
+   Select(lights, history, s_Limits, 0.1f);
+   CHECK(GetShadowed(history) == Ids{1, 2});
+}
+
+
+TEST_CASE("No shadow changes suddenly as the camera passes many lights", "[renderer][light][shadowfade]") {
+   const auto isPoint = [](const uint32_t id) {
+      return id % 4 < 2;
+   };
+   std::vector<pk::SceneLight> lights;
+   for (uint32_t i = 0; i < 40; ++i) {
+      const rtm::vector4f position = rtm::vector_set(i % 2 == 0 ? -4.0f : 4.0f, 3.0f, -4.0f * static_cast<float>(i));
+      lights.push_back(isPoint(i) ? MakePoint(i, position, 100.0f, 14.0f) : MakeSpot(i, position, 100.0f, 14.0f));
+   }
+   const rtm::matrix4x4f projection = pk::CreatePerspectiveMatrix(s_Pi / 3.0f, 16.0f / 9.0f, 0.1f);
+   pk::LightHistory history;
+   float time = 0.0f;
+   Ids everShadowed;
+   for (int frame = 0; time < 20.0f; ++frame) {
+      const float elapsedTime = frame % 7 == 0 ? 0.05f : 0.016f;
+      time += elapsedTime;
+      // Six metres a second, swaying.
+      const rtm::vector4f eye = rtm::vector_set(2.0f * std::sin(time), 2.0f, -6.0f * time);
+      const rtm::matrix4x4f view = pk::CreateLookAtMatrix(eye, rtm::vector_add(eye, rtm::vector_set(0.0f, 0.0f, -1.0f)), rtm::vector_set(0.0f, 1.0f, 0.0f));
+      const pk::LightHistory before = history;
+      pk::SelectLights(lights, pk::CreateFrustum(rtm::matrix_mul(view, projection)), eye, s_Limits, elapsedTime, history);
+
+      const Ids shadowed = GetShadowed(history);
+      everShadowed.insert(everShadowed.end(), shadowed.begin(), shadowed.end());
+      const auto pointCount = std::ranges::count_if(shadowed, isPoint);
+      REQUIRE(pointCount <= 2);
+      REQUIRE(std::ssize(shadowed) - pointCount <= 2);
+      for (const uint32_t id : history.lights) {
+         if (std::ranges::contains(before.lights, id)) {
+            const float change = GetShadowWeight(history, id).value_or(0.0f) - GetShadowWeight(before, id).value_or(0.0f);
+            REQUIRE(std::abs(change) <= elapsedTime / pk::s_ShadowFadeTime + 1e-5f);
+         }
+      }
+   }
+   // Every lamp the camera passed had its turn.
+   std::ranges::sort(everShadowed);
+   const auto repeats = std::ranges::unique(everShadowed);
+   CHECK(std::ranges::distance(everShadowed.begin(), repeats.begin()) >= 25);
 }

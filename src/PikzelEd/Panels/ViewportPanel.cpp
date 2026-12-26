@@ -186,6 +186,7 @@ ViewportPanel::RenderScene(const Scene& scene, const std::span<const DebugLine> 
    if (const Entity exposedCamera = isViewingGameCamera ? m_Cameras.GetActiveCamera(scene) : Entity(); exposedCamera != m_AutoExposureCamera) {
       m_AutoExposure.Reset();
       m_AutoExposureCamera = exposedCamera;
+      view.isCameraCut = true;
    }
    view.autoExposure = &m_AutoExposure;
    m_SceneRenderer.Render(scene, view, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget());
@@ -428,6 +429,7 @@ ViewportPanel::RenderPreview(const Scene& scene, const Entity camera, CommandLis
    if (camera != m_PreviewAutoExposureCamera) {
       m_PreviewAutoExposure.Reset();
       m_PreviewAutoExposureCamera = camera;
+      view.isCameraCut = true;
    }
    view.autoExposure = &m_PreviewAutoExposure;
    m_SceneRenderer.Render(scene, view, commandList, preview.color.GetRenderTarget(), preview.depth.GetRenderTarget());

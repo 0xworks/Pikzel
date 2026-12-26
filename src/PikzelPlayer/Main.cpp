@@ -354,13 +354,16 @@ Run(const std::filesystem::path& gameDirectory) {
       const pk::Scene& scene = world.GetScene();
       const pk::Entity camera = world.GetCameras().GetActiveCamera(scene);
       if (!camera.IsNull()) {
-         // A cut to another camera starts its exposure afresh rather than adapting from the last.
-         if (camera != exposedCamera) {
+         // A cut to another camera starts its exposure afresh rather than adapting from the last, and
+         // its lights' shadows are there at once rather than fading in.
+         const bool isCameraCut = camera != exposedCamera;
+         if (isCameraCut) {
             autoExposure.Reset();
             exposedCamera = camera;
          }
          pk::SceneView view = pk::CreateSceneView(scene.Get<pk::Camera>(camera), scene.Get<pk::WorldTransform>(camera).Matrix);
          view.autoExposure = &autoExposure;
+         view.isCameraCut = isCameraCut;
          pk::ApplyRenderQuality(qualitySettings, view);
          sceneRenderer.BeginFrame(scene, frame->commandList, frame->inFlightIndex);
          sceneRenderer.Render(scene, view, *frame);
