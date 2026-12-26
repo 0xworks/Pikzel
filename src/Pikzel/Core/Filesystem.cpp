@@ -81,7 +81,9 @@ GetUserDataDirectory() {
 std::vector<std::byte>
 ReadBinaryFile(const std::filesystem::path& path) {
    std::ifstream file(path, std::ios::binary | std::ios::ate);
-   if (!file) {
+   // Linux opens a directory as if it were a file, with a meaningless size.
+   std::error_code error;
+   if (!file || std::filesystem::is_directory(path, error)) {
       throw std::runtime_error(std::format("Failed to open file '{}'", ToUtf8(path)));
    }
 

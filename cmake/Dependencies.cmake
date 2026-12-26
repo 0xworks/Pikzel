@@ -95,6 +95,15 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(spdlog glfw nri)
+
+# NRI stops waiting for the GPU after 5 seconds, which is not always enough for a software driver,
+# such as the one the Linux workflow runs the rendering tests on. A GPU that has really hung is
+# reset by the operating system or its driver, which ends the wait whatever this is.
+foreach(nriBackend IN ITEMS NRI_VK NRI_D3D12)
+   if(TARGET ${nriBackend})
+      target_compile_definitions(${nriBackend} PRIVATE NRI_TIMEOUT_FENCE=60000u)
+   endif()
+endforeach()
 pikzel_add_third_party_notice("spdlog" "${spdlog_SOURCE_DIR}/LICENSE")
 pikzel_add_third_party_notice("GLFW" "${glfw_SOURCE_DIR}/LICENSE.md")
 pikzel_add_third_party_notice("NVIDIA NRI" "${nri_SOURCE_DIR}/LICENSE.txt")

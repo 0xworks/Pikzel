@@ -130,6 +130,8 @@ SwapChain::BeginFrame() {
    //  - D3D12 ignores the ID and waits on a frame latency object, which starts out allowing
    //    framesInFlight frames and must be waited on every frame, from the first. Skipping
    //    waits would let extra frames queue up.
+   // Some Vulkan drivers cannot wait for a present. Frames are then paced by the fence and
+   // acquire alone.
    //
    // Time spent here is time the CPU is ahead of the GPU or the display, which makes this zone
    // the first thing to look at in a profile: a long wait means the frame is GPU-bound (or
@@ -138,7 +140,8 @@ SwapChain::BeginFrame() {
       PKZL_PROFILE_SCOPE("Wait for frame");
       const uint64_t framesSinceCreation = m_FrameIndex - m_FirstFrameIndex;
       const bool isPresentQueued = framesSinceCreation >= framesInFlight;
-      if (isPresentQueued || m_Device.GetApi() == GraphicsApi::D3D12) {
+      const bool canWaitForPresent = nri.GetDeviceDesc(m_Device.GetDevice()).features.waitableSwapChain;
+      if (canWaitForPresent && (isPresentQueued || m_Device.GetApi() == GraphicsApi::D3D12)) {
          // Waiting here, rather than on the fence below, means the display is what holds the
          // frame back: v-sync, or a present the compositor has not yet taken.
          PKZL_PROFILE_SCOPE("Wait for present");
@@ -148,11 +151,7 @@ SwapChain::BeginFrame() {
             m_IsOutOfDate = true;
             return std::nullopt;
          }
-         // UNSUPPORTED means the device has no waitable swap chain; frames are then paced by
-         // the fence and acquire alone.
-         if (presentWaitResult != nri::Result::UNSUPPORTED) {
-            CheckNri(presentWaitResult, "WaitForPresent");
-         }
+         CheckNri(presentWaitResult, "WaitForPresent");
       }
 
       // Wait until the GPU has finished the frame that last used this frame's resources:
@@ -329,7 +328,7 @@ SwapChain::CreateSwapChain(const uint32_t width, const uint32_t height) {
    desc.format = nri::SwapChainFormat::BT709_G22_8BIT;
    desc.flags = m_Settings.isVSyncEnabled ? nri::SwapChainBits::VSYNC : nri::SwapChainBits::ALLOW_TEARING;
    // WAITABLE enables WaitForPresent, used for frame pacing. NRI drops the flag if the
-   // device does not support it, and WaitForPresent then reports UNSUPPORTED.
+   // device does not support it, and WaitForPresent must then not be called.
    desc.flags |= nri::SwapChainBits::WAITABLE;
    desc.queuedFrameNum = static_cast<uint8_t>(m_Frames.size());
 
