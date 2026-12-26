@@ -13,6 +13,8 @@ add_library(Pikzel::PikzelEdCore ALIAS PikzelEdCore)
 target_sources(
    PikzelEdCore
    PRIVATE
+      AssetCompileQueue.h
+      AssetCompileQueue.cpp
       Autosave.h
       Autosave.cpp
       DocumentFile.h

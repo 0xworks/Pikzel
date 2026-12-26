@@ -171,6 +171,7 @@ Editor::Editor(const EditorSettings& settings)
 , m_BackgroundJobs({.name = "Background worker", .threadCount = 2})
 // The components are registered in the body, before anything is compiled.
 , m_AssetDatabase(settings.projectPath, MakeSceneDependencyReader(m_Components))
+, m_AssetCompiles(m_AssetDatabase, m_BackgroundJobs)
 , m_AssetManager({.directory = m_AssetDatabase.GetCompiledDirectory()}, m_BackgroundJobs)
 , m_SceneRenderer(m_Device, m_AssetManager, {.colorFormat = ViewportPanel::ColorFormat, .depthFormat = ViewportPanel::DepthFormat, .framesInFlight = m_SwapChain.GetFramesInFlight()})
 , m_UiRenderer(m_Device, m_AssetManager, ViewportPanel::ColorFormat, m_SwapChain.GetFramesInFlight())
@@ -475,8 +476,7 @@ Editor::Run() {
       const bool isFocused = m_Window.IsFocused();
       if (isFocused && !m_WasFocused) {
          ReloadProjectSettings();
-         CompileChangedAssets();
-         m_IsOutsideChangeQueued = true;
+         m_AssetCompiles.RequestOutsideRefresh();
          m_IsFileCheckQueued = true;
       }
       m_WasFocused = isFocused;
@@ -1305,7 +1305,7 @@ Editor::UpdatePackaging() {
    }
    // Waits for the compile the request queued, and any running, and for a script build, which
    // would share files with the Release build.
-   const bool isCaughtUp = !m_AssetDatabase.IsCompiling() && !m_IsAssetRefreshQueued && m_QueuedAssetCompiles.empty() && !m_ScriptProject.GetBuilder().IsBuilding();
+   const bool isCaughtUp = m_AssetCompiles.IsIdle() && !m_ScriptProject.GetBuilder().IsBuilding();
    if (!m_PackageRequest || !isCaughtUp) {
       return;
    }
@@ -1423,70 +1423,29 @@ Editor::DrawPackagingProgress() {
 }
 
 
-// Both only ask: the compile starts in UpdateAssetCompile, between frames, once any compile
-// already running is committed. Refresh is not allowed while one runs, and is deferred with it.
 void
 Editor::CompileChangedAssets() {
-   m_IsAssetRefreshQueued = true;
+   m_AssetCompiles.RequestRefresh();
 }
 
 
 void
 Editor::CompileAssets(const std::span<const AssetId> sourceIds) {
-   m_QueuedAssetCompiles.insert(m_QueuedAssetCompiles.end(), sourceIds.begin(), sourceIds.end());
+   m_AssetCompiles.RequestCompile(sourceIds);
 }
 
 
 void
 Editor::UpdateAssetCompile() {
-   if (m_AssetDatabase.IsCompiling()) {
-      std::optional<CompileResult> result;
-      try {
-         result = m_AssetDatabase.FinishCompile();
-         if (!result) {
-            return;
-         }
-         m_CompileProblem.clear();
-      } catch (const std::exception& e) {
-         // Nothing was committed, so the sources stay stale, to be compiled again with whatever
-         // is compiled next.
-         ReportAssetProblem(m_CompileProblem, std::format("The project's assets could not be compiled. {}", e.what()), std::exchange(m_IsCompilingOutsideChanges, false));
-      }
-      if (result) {
-         ReloadCompiledAssets(*result);
-      }
+   const FinishedAssetCompile finished = m_AssetCompiles.Finish();
+   if (finished.problem) {
+      ReportAssetProblem(*finished.problem);
    }
-   if (!m_IsAssetRefreshQueued && m_QueuedAssetCompiles.empty()) {
-      return;
+   if (finished.result) {
+      ReloadCompiledAssets(*finished.result, finished.isOutsideChange);
    }
-
-   // Everything asked for since the last compile started goes into one: the sources asked for
-   // by id, and every stale one, which after a refresh includes those changed on disk.
-   const bool isOutsideChange = std::exchange(m_IsOutsideChangeQueued, false);
-   if (std::exchange(m_IsAssetRefreshQueued, false)) {
-      try {
-         m_AssetDatabase.Refresh();
-         ReportSourcesWithoutId(isOutsideChange);
-      } catch (const std::exception& e) {
-         // The sources found by the last refresh still stand, and those asked for are compiled
-         // below as ever. Not queued again: it is tried when something next asks for it, such as
-         // the window regaining the focus, rather than every frame.
-         ReportAssetProblem(m_RefreshProblem, std::format("The project's Assets folder could not be checked for changes. {}", e.what()), isOutsideChange);
-      }
-   }
-   std::vector<AssetId> sourceIds = std::exchange(m_QueuedAssetCompiles, {});
-   for (const AssetSource& source : m_AssetDatabase.GetSources()) {
-      if (source.state == AssetSourceState::Stale) {
-         sourceIds.push_back(source.id);
-      }
-   }
-   if (!sourceIds.empty()) {
-      try {
-         m_AssetDatabase.StartCompile(sourceIds, m_BackgroundJobs);
-         m_IsCompilingOutsideChanges = isOutsideChange;
-      } catch (const std::exception& e) {
-         ReportAssetProblem(m_CompileProblem, std::format("The project's assets could not be compiled. {}", e.what()), isOutsideChange);
-      }
+   for (const AssetProblem& problem : m_AssetCompiles.StartNext()) {
+      ReportAssetProblem(problem);
    }
 }
 
@@ -1499,7 +1458,7 @@ Editor::UpdateAssetCompile() {
 // the compile changes prefabs the scene uses, UpdateChangedPrefabs has checked the scene by now.)
 void
 Editor::UpdateOpenFiles() {
-   if (!m_IsFileCheckQueued || m_IsAssetRefreshQueued || m_AssetDatabase.IsCompiling() || IsEditUnderWay()) {
+   if (!m_IsFileCheckQueued || m_AssetCompiles.IsRefreshQueued() || m_AssetDatabase.IsCompiling() || IsEditUnderWay()) {
       return;
    }
    m_IsFileCheckQueued = false;
@@ -1512,33 +1471,15 @@ Editor::UpdateOpenFiles() {
 }
 
 
-// The window regaining the focus asks for a refresh every time, so while a problem lasts, that
-// alone does not report it again. Anything the user did is told each time that it had no effect.
 void
-Editor::ReportAssetProblem(std::string& lastProblem, std::string problem, const bool isOutsideChange) {
-   if (!isOutsideChange || problem != lastProblem) {
-      m_Toasts.Show(problem, ToastKind::Error);
+Editor::ReportAssetProblem(const AssetProblem& problem) {
+   if (problem.isWorthShowing) {
+      m_Toasts.Show(problem.message, ToastKind::Error);
    }
-   lastProblem = std::move(problem);
    // A game packaged now would hold assets that are out of date.
    if (std::exchange(m_PackageRequest, std::nullopt)) {
       FinishPackaging({.error = "The game was not packaged, as its assets are not up to date."});
    }
-}
-
-
-void
-Editor::ReportSourcesWithoutId(const bool isOutsideChange) {
-   const std::vector<SourceWithoutId>& sources = m_AssetDatabase.GetSourcesWithoutId();
-   if (sources.empty()) {
-      m_RefreshProblem.clear();
-      return;
-   }
-   const std::string first = Filesystem::ToUtf8(sources.front().path.generic_u8string());
-   std::string problem = sources.size() == 1
-                            ? std::format("'{}' is left out of the project, as its .meta file could not be written. {}", first, sources.front().error)
-                            : std::format("{} files are left out of the project, as their .meta files could not be written. The first is '{}'. {}", sources.size(), first, sources.front().error);
-   ReportAssetProblem(m_RefreshProblem, std::move(problem), isOutsideChange);
 }
 
 
@@ -1553,11 +1494,12 @@ Editor::CompileAssetsAtStartup() {
    // Without its sources there is no project to edit, so failing to find them stops it opening
    // (see Main.cpp). Failing to compile them does not: what was compiled before can still be used.
    try {
-      m_AssetDatabase.Refresh();
+      if (const std::optional<AssetProblem> problem = m_AssetCompiles.RefreshNow()) {
+         ReportAssetProblem(*problem);
+      }
    } catch (const std::exception& e) {
       throw std::runtime_error(std::format("The project '{}' could not be opened, as there is a problem with its Assets folder. {}", Filesystem::ToUtf8(m_AssetDatabase.GetProjectDirectory().filename()), e.what()));
    }
-   ReportSourcesWithoutId(false);
    const auto start = std::chrono::steady_clock::now();
    bool isStarted = false;
    while (true) {
@@ -1573,7 +1515,7 @@ Editor::CompileAssetsAtStartup() {
          return true;
       }
       if (result) {
-         ReloadCompiledAssets(*result);
+         ReloadCompiledAssets(*result, false);
          return true;
       }
 
@@ -1672,8 +1614,7 @@ Editor::DrawStartupCompile(const std::chrono::steady_clock::duration elapsed) {
 // them. Entities already created from a model keep the hierarchy they were created with: only
 // what they refer to, such as meshes, is reloaded.
 void
-Editor::ReloadCompiledAssets(const CompileResult& result) {
-   const bool isOutsideChange = std::exchange(m_IsCompilingOutsideChanges, false);
+Editor::ReloadCompiledAssets(const CompileResult& result, const bool isOutsideChange) {
    if (result.failedCount > 0) {
       m_Toasts.Show(std::format("{} asset source{} failed to compile. See the console.", result.failedCount, result.failedCount == 1 ? "" : "s"), ToastKind::Warning, false);
    }

@@ -15,6 +15,7 @@
 #include "Pikzel/Scene/EntitySnapshot.h"
 #include "Pikzel/Scripting/ScriptHost.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
+#include "PikzelEd/AssetCompileQueue.h"
 #include "PikzelEd/Autosave.h"
 #include "PikzelEd/CodeEditor.h"
 #include "PikzelEd/CustomTitleBar.h"
@@ -90,12 +91,11 @@ struct EditorSettings {
 // Compiling assets
 // ----------------
 // Compiling a large model takes seconds, so the editor compiles in the background (see
-// "Compiling in the background" in PikzelAssetPipeline/AssetDatabase.h) and goes on drawing. Between frames
-// it asks the database whether the imports are done, and if so commits them and reloads the
-// assets that changed, as it does a script build. Compiles asked for while one runs (the window
-// regaining focus, a saved graph or material, a reimport) are queued, and merged into one that
-// starts once the running one is committed. While a source is being compiled, the panels do not
-// let it be edited: their Apply and Save buttons wait, as its files are being read. The one
+// "Compiling in the background" in PikzelAssetPipeline/AssetDatabase.h) and goes on drawing. Compiles
+// asked for while one runs are queued (see AssetCompileQueue.h). Between frames, one whose imports are
+// done is committed, and the assets that changed are reloaded, as after a script build. While a
+// source is being compiled, the panels do not let it be edited: their Apply and Save buttons wait, as
+// its files are being read. The one
 // compile that blocks is the first, when the project opens: the scene about to be opened needs
 // its assets, which is what a user waits for at that point anyway. That one can be long (every
 // source, the first time, after Library is deleted, or after an importer's version changes), so
@@ -354,13 +354,9 @@ private:
    // made outside the editor to the files of the scene and of what is open in the panels. Waits for
    // the refresh and compile asked for at the same time, and for any edit under way.
    void UpdateOpenFiles();
-   // Shows why the assets could not be refreshed or compiled, unless it is what lastProblem, which
-   // it updates, already says and only the window regaining the focus asked. Gives up on a package
-   // waiting for them.
-   void ReportAssetProblem(std::string& lastProblem, std::string problem, bool isOutsideChange);
-   // Reports the sources the last refresh left out, as ReportAssetProblem does, or if there are none
-   // forgets the last refresh's problem.
-   void ReportSourcesWithoutId(bool isOutsideChange);
+   // Shows why the assets could not be refreshed or compiled, if it is worth showing, and gives up on
+   // a package waiting for them.
+   void ReportAssetProblem(const AssetProblem& problem);
    // The compile when the project opens, which the editor waits for, drawing its progress
    // meanwhile (see "Compiling assets" above). Returns false if the window was closed first.
    // Throws std::runtime_error if the project's Assets folder cannot be read.
@@ -406,8 +402,9 @@ private:
    // Follows a file or folder in the Assets folder that the asset browser renamed: the scene
    // being edited, and the project's startup scene, are kept by path.
    void OnAssetFileRenamed(const std::filesystem::path& from, const std::filesystem::path& to);
-   // Has whatever holds a loaded copy of an asset the compile changed reload it.
-   void ReloadCompiledAssets(const CompileResult& result);
+   // Has whatever holds a loaded copy of an asset the compile changed reload it. A toast says what was
+   // compiled if isOutsideChange, as the changes were then made outside the editor (see Toasts.h).
+   void ReloadCompiledAssets(const CompileResult& result, bool isOutsideChange);
 
    // Prefabs (see "Prefabs" above).
    // Brings the scene's instances of the given prefabs, which were compiled again, up to date (see
@@ -507,6 +504,7 @@ private:
    // The project's sources, and the loader of their compiled assets. Before the scene
    // renderer, which holds handles to assets the manager loaded.
    AssetDatabase m_AssetDatabase;
+   AssetCompileQueue m_AssetCompiles;
    ProjectSettings m_ProjectSettings;
    AssetManager m_AssetManager;
    SceneRenderer m_SceneRenderer;
@@ -614,24 +612,12 @@ private:
    std::chrono::steady_clock::time_point m_LastFrameTime = std::chrono::steady_clock::now();
    // Whether the window had the focus last frame, to notice when it regains it.
    bool m_WasFocused = true;
-   // Compiles asked for since the last one started (see "Compiling assets" above): whether to
-   // look for changed sources first, and sources to compile whether or not they changed.
-   bool m_IsAssetRefreshQueued = false;
-   std::vector<AssetId> m_QueuedAssetCompiles;
-   // Whether the window regaining the focus asked for the next compile, and so whether the running
-   // one compiles changes made outside the editor, which a toast reports (see Toasts.h).
-   bool m_IsOutsideChangeQueued = false;
-   bool m_IsCompilingOutsideChanges = false;
    // Whether open files are to be checked for changes made outside the editor (see UpdateOpenFiles).
    bool m_IsFileCheckQueued = false;
    // Whether the user is being asked about the scene's file, and whether the popup is still to be
    // opened.
    bool m_IsAskingAboutSceneFile = false;
    bool m_IsSceneFileQuestionRequested = false;
-   // Why the last refresh, and the last compile, failed, or what the refresh left out. Empty once
-   // one succeeds.
-   std::string m_RefreshProblem;
-   std::string m_CompileProblem;
    // Why the project's settings could not be read. Empty once they can.
    std::string m_SettingsProblem;
    bool m_IsDemoWindowOpen = false;
