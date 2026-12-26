@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -169,6 +170,92 @@ TEST_CASE("One-shots overlap, each with its own volume", "[audio][scene]") {
    fixture.world.Update({}, s_FrameTime);
    CHECK(fixture.mixer.GetPlayingVoiceCount() == 2);
    CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.5f, 1e-4f));
+}
+
+
+TEST_CASE("A recompiled clip is played by the voices started after it", "[audio][scene]") {
+   AudioFixture fixture;
+   pk::AudioSystem& audio = fixture.world.GetAudio();
+   // As the editor does once a clip is compiled again: the new version is at quarter scale.
+   const auto recompile = [&] {
+      fixture.assets.Invalidate(s_ClipId);
+      pk::AudioClipAsset clip{.name = "Tone", .clip = {.channelCount = 1}};
+      clip.clip.samples.assign(pk::Mixer::SampleRate, 8192);
+      fixture.assets.Add(s_ClipId, std::move(clip));
+      fixture.world.InvalidateAssets(std::array{s_ClipId});
+   };
+   // Two frames for a loop to be stopped and started again, rendering past the old one's fade out.
+   const auto settle = [&] {
+      for (int frame = 0; frame < 2; ++frame) {
+         fixture.world.Update({}, s_FrameTime);
+         for (int i = 0; i < 20; ++i) {
+            fixture.RenderFirstSample();
+         }
+      }
+      fixture.world.Update({}, s_FrameTime);
+   };
+
+   SECTION("A sound playing once goes on with the old version, and the next has the new") {
+      const pk::Entity emitter = fixture.AddEmitter({.Clip = s_ClipId});
+      fixture.world.Update({}, s_FrameTime);
+      recompile();
+      settle();
+      CHECK(fixture.mixer.GetPlayingVoiceCount() == 1);
+      CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.5f, 1e-4f));
+
+      audio.Stop(emitter);
+      settle();
+      audio.Play(emitter);
+      fixture.world.Update({}, s_FrameTime);
+      CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.25f, 1e-4f));
+   }
+
+   SECTION("A loop starts again with the new version, once") {
+      fixture.AddEmitter({.Clip = s_ClipId, .IsLooping = true});
+      fixture.world.Update({}, s_FrameTime);
+      recompile();
+      settle();
+      CHECK(fixture.mixer.GetPlayingVoiceCount() == 1);
+      CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.25f, 1e-4f));
+      settle();
+      CHECK(fixture.mixer.GetPlayingVoiceCount() == 1);
+   }
+
+   SECTION("A loop whose new version cannot be loaded goes on with the old") {
+      fixture.AddEmitter({.Clip = s_ClipId, .IsLooping = true});
+      fixture.world.Update({}, s_FrameTime);
+      // There is no file to load it from.
+      fixture.assets.Invalidate(s_ClipId);
+      fixture.world.InvalidateAssets(std::array{s_ClipId});
+      const pk::AssetHandle<pk::AudioClipAsset> reloaded = fixture.assets.Load<pk::AudioClipAsset>(s_ClipId);
+      CHECK_THROWS(reloaded.Wait());
+      settle();
+      CHECK(fixture.mixer.GetPlayingVoiceCount() == 1);
+      CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.5f, 1e-4f));
+   }
+
+   SECTION("A loop stopped as its clip is recompiled stays stopped") {
+      const pk::Entity emitter = fixture.AddEmitter({.Clip = s_ClipId, .IsLooping = true});
+      fixture.world.Update({}, s_FrameTime);
+      audio.Stop(emitter);
+      recompile();
+      settle();
+      CHECK_FALSE(audio.IsPlaying(emitter));
+      CHECK(fixture.mixer.GetPlayingVoiceCount() == 0);
+   }
+
+   SECTION("Paused, a loop waits to start again until the game resumes") {
+      fixture.AddEmitter({.Clip = s_ClipId, .IsLooping = true});
+      fixture.world.Update({}, s_FrameTime);
+      fixture.world.SetPaused(true);
+      recompile();
+      settle();
+      CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.0f, 1e-6f));
+      fixture.world.SetPaused(false);
+      settle();
+      CHECK(fixture.mixer.GetPlayingVoiceCount() == 1);
+      CHECK_THAT(fixture.RenderFirstSample(), WithinAbs(0.25f, 1e-4f));
+   }
 }
 
 

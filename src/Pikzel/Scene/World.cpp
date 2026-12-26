@@ -52,6 +52,7 @@ World::InvalidateAssets(const std::span<const AssetId> ids) {
    m_FootPlacement.InvalidateAssets(ids);
    m_Jiggle.InvalidateAssets(ids);
    m_Ui.InvalidateAssets(ids);
+   m_Audio.InvalidateAssets(ids);
 }
 
 

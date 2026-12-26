@@ -59,6 +59,19 @@ AudioSystem::ReleaseAssets() {
 
 
 void
+AudioSystem::InvalidateAssets(const std::span<const AssetId> ids) {
+   for (const AssetId id : ids) {
+      m_Clips.erase(id);
+   }
+   for (auto& [entity, state] : m_Emitters) {
+      for (PlayingVoice& voice : state.voices) {
+         voice.isOutdated |= voice.isLooping && std::ranges::contains(ids, voice.clip);
+      }
+   }
+}
+
+
+void
 AudioSystem::Play(const Entity emitter) {
    if (m_Mixer != nullptr) {
       m_Pending.push_back({.emitter = emitter});
@@ -80,8 +93,11 @@ AudioSystem::Stop(const Entity emitter) {
       return request.emitter == emitter;
    });
    if (const auto found = m_Emitters.find(emitter); found != m_Emitters.end() && m_Mixer != nullptr) {
-      for (const PlayingVoice& voice : found->second.voices) {
+      for (PlayingVoice& voice : found->second.voices) {
          m_Mixer->StopVoice(voice.id);
+         // Still listed while it fades out, when it must not be started again.
+         voice.isOutdated = false;
+         voice.isLooping = false;
       }
    }
 }
@@ -218,6 +234,9 @@ AudioSystem::Update(Scene& scene, const CameraSystem& cameras, const float delta
             for (const PlayingVoice& voice : state.voices) {
                m_Mixer->SetVoiceParameters(voice.id, ScaleParameters(parameters, voice));
             }
+         }
+         if (isRunning) {
+            RestartOutdatedLoops(entity, *emitter, state);
          }
       }
       // Stopped voices finish within a block or two; the entry goes once they have.
@@ -372,9 +391,35 @@ AudioSystem::StartPending(Scene& scene) {
          }
          return true;
       }
-      state.voices.push_back({.id = *voice, .volume = request.volume, .pitch = request.pitch, .clip = clipId, .bus = emitter->Bus});
+      state.voices.push_back({.id = *voice, .volume = request.volume, .pitch = request.pitch, .clip = clipId, .bus = emitter->Bus, .isLooping = !isOneShot && emitter->IsLooping});
       return true;
    });
+}
+
+
+// The old version plays until the new one has loaded, so that there is no gap, and goes on playing if
+// the new one fails to load. Nothing is started for an emitter given another clip since, as Play
+// would start that one.
+void
+AudioSystem::RestartOutdatedLoops(const Entity entity, const AudioEmitter& emitter, EmitterVoices& state) {
+   for (PlayingVoice& voice : state.voices) {
+      if (!voice.isOutdated) {
+         continue;
+      }
+      if (emitter.Clip != voice.clip) {
+         voice.isOutdated = false;
+         continue;
+      }
+      bool isFailed = false;
+      if (FindClip(voice.clip, isFailed) != nullptr) {
+         m_Mixer->StopVoice(voice.id);
+         m_Pending.push_back({.emitter = entity});
+         voice.isOutdated = false;
+         voice.isLooping = false;
+      } else if (isFailed) {
+         voice.isOutdated = false;
+      }
+   }
 }
 
 

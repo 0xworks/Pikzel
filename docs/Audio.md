@@ -62,6 +62,8 @@ The game thread talks to it through two **lock-free single-producer single-consu
 
 **Asset lifetimes.** A voice reads a clip's samples on the audio thread, which must not be the one to free them. So the mixer itself holds each playing clip's `shared_ptr`, on the game thread, and lets it go only once the audio thread has reported the voice finished (`Mixer::CollectFinishedVoices`); the audio thread sees a plain pointer. The `AudioSystem` hands the mixer a `shared_ptr` that owns a copy of the clip's asset handle and points at the samples inside it (`shared_ptr`'s aliasing constructor), so the mixer keeps the asset loaded without knowing what an asset is. Because the mixer, not the world, holds the clips, a world can stop or be destroyed while its last sounds fade out.
 
+**Recompiled clips.** When a sound's file changes while the editor is playing, every voice started after it is recompiled plays the new version (`AudioSystem::InvalidateAssets`). A voice already playing goes on with the old one to its end: its position means nothing in the new samples, and most sounds are over in a moment. A loop has no end, so an emitter's loop is started again from the beginning with the new version. The old one plays until the new one has loaded, so there is no gap, and carries on if the new one cannot be loaded.
+
 **Parameters are ramped.** Values from the game thread arrive once a frame, and the audio thread renders in blocks between. A gain or pan that jumped at a block's start would click ("zipper noise"), so each one moves linearly from its old value to its new across the block: the gain, and the pan's left and right channel gains. Pitch is not ramped, as a change of playback rate leaves the waveform continuous and cannot click.
 
 ## In the scene

@@ -11,6 +11,7 @@
 #include <rtm/types.h>
 
 #include <array>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -73,6 +74,11 @@ struct AudioVoiceInfo {
 // each playing clip itself until its voice has finished (see "Voices and their clips" in
 // Mixer.h), so letting go here never frees samples the audio thread is reading.
 //
+// When a clip is recompiled (InvalidateAssets), voices started from then on play the new version.
+// One already playing goes on with the old: its position means nothing in the new samples, and most
+// sounds are over in a moment. A loop may never be, so an emitter's loop starts again from the
+// beginning with the new version, once that has loaded.
+//
 // Buses (see Audio/AudioBus.h) have the project's volumes (SetMix) multiplied by the game's
 // (SetBusVolume), or none if the game has muted them. The game's are its player's options, so
 // changing scene, which is part of playing, keeps them (as Clear does); they go back to 1 when play
@@ -96,6 +102,9 @@ public:
    // them. Does not wait.
    void LoadAssets(const Scene& scene);
    void ReleaseAssets();
+   // Forgets the given clips, which have been recompiled, so that they are loaded again when next
+   // played, and has emitters looping one start it again (see above).
+   void InvalidateAssets(std::span<const AssetId> ids);
 
    // Starts a new voice of the emitter's clip in the next Update, overlapping any it is already
    // playing. Does nothing for an entity with no AudioEmitter, or no clip, when that Update comes.
@@ -156,6 +165,9 @@ private:
       float pitch = 1.0f;
       AssetId clip;
       AudioBus bus = AudioBus::Effects;
+      bool isLooping = false;
+      // Looping a version of its clip that has been recompiled since.
+      bool isOutdated = false;
    };
 
    struct EmitterVoices {
@@ -173,6 +185,8 @@ private:
    VoiceParameters ComputeParameters(const AudioEmitter& emitter, const EmitterVoices& state) const;
    static VoiceParameters ScaleParameters(VoiceParameters parameters, const PlayingVoice& voice);
    void StartPending(Scene& scene);
+   // Starts the emitter's outdated loops again, if the new version of its clip has loaded.
+   void RestartOutdatedLoops(Entity entity, const AudioEmitter& emitter, EmitterVoices& state);
    void StopAll();
    // Sends the buses' gains to the mixer, which ignores those that have not changed.
    void ApplyBuses();

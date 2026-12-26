@@ -246,8 +246,8 @@ public:
 
    // Has the world's systems forget the given assets, and what they worked out from them (such as
    // which joints of a skeleton a character's feet are), so that they are loaded again when next
-   // needed: for after they have been recompiled. Audio is left out: a recompiled sound is heard
-   // once the scene is next set. Call AssetManager::Invalidate as well.
+   // needed: for after they have been recompiled. Sounds already playing are dealt with as
+   // Scene/AudioSystem.h says. Call AssetManager::Invalidate as well.
    void InvalidateAssets(std::span<const AssetId> ids);
 
    // Runs one frame (see above). input is this frame's input, such as a window's
