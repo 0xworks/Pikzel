@@ -190,7 +190,8 @@ GraphicsDevice::GraphicsDevice(const GraphicsDeviceSettings& settings)
       // per ambient occlusion pass, most of the latter with a sampler and a storage texture), and
       // the editor runs several renderers (the scene's, thumbnails and each asset preview), so
       // sets, constant buffers and samplers are sized for a few thousand, and storage textures
-      // for a dozen or so views. Descriptors are small, so the generous counts cost little memory.
+      // for a dozen or so views. It also takes three structured buffers, for its lights and their
+      // clusters. Descriptors are small, so the generous counts cost little memory.
       nri::DescriptorPoolDesc poolDesc = {};
       poolDesc.descriptorSetMaxNum = s_MaxDescriptorSets;
       poolDesc.constantBufferMaxNum = 4096;

@@ -9,6 +9,7 @@
 #include "Pikzel/Renderer/GpuLight.h"
 #include "Pikzel/Renderer/GpuProfiler.h"
 #include "Pikzel/Renderer/LevelOfDetail.h"
+#include "Pikzel/Renderer/LightClusters.h"
 #include "Pikzel/Renderer/LightSelection.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/Shader.h"
@@ -125,7 +126,7 @@ struct FrameConstants {
    std::array<float, 3> cameraPosition = {};
    float exposure = 1.0f;
    std::array<float, 3> cameraForward = {};
-   uint32_t lightCount = 0;
+   uint32_t unboundedLightCount = 0;
    uint32_t specularMipCount = 0;
    uint32_t shadowLightIndex = s_NoShadow;
    uint32_t isCascadeViewEnabled = 0;
@@ -138,9 +139,10 @@ struct FrameConstants {
    uint32_t isShadowFilterWide = 1;
    float shadowFadeStart = s_UnreachableDistance;
    float shadowFadeEnd = 2.0f * s_UnreachableDistance;
-   // The lights start on a 16-byte boundary in the shader.
-   uint32_t padding = 0;
-   std::array<GpuLight, s_MaxLights> lights = {};
+   uint32_t isLightClusterViewEnabled = 0;
+   std::array<float, 2> lightClusterScale = {};
+   float lightClusterSliceScale = 0.0f;
+   float lightClusterSliceBias = 0.0f;
 };
 
 static_assert(offsetof(FrameConstants, cascadeViewProjections) == 64);
@@ -151,7 +153,7 @@ static_assert(offsetof(FrameConstants, spotShadowTexelScales) == 608);
 static_assert(offsetof(FrameConstants, cameraPosition) == 624);
 static_assert(offsetof(FrameConstants, exposure) == 636);
 static_assert(offsetof(FrameConstants, cameraForward) == 640);
-static_assert(offsetof(FrameConstants, lightCount) == 652);
+static_assert(offsetof(FrameConstants, unboundedLightCount) == 652);
 static_assert(offsetof(FrameConstants, specularMipCount) == 656);
 static_assert(offsetof(FrameConstants, shadowLightIndex) == 660);
 static_assert(offsetof(FrameConstants, isCascadeViewEnabled) == 664);
@@ -164,8 +166,11 @@ static_assert(offsetof(FrameConstants, ambientOcclusionStrength) == 732);
 static_assert(offsetof(FrameConstants, isShadowFilterWide) == 736);
 static_assert(offsetof(FrameConstants, shadowFadeStart) == 740);
 static_assert(offsetof(FrameConstants, shadowFadeEnd) == 744);
-static_assert(offsetof(FrameConstants, lights) == 752);
-static_assert(sizeof(FrameConstants) == 752 + sizeof(GpuLight) * s_MaxLights);
+static_assert(offsetof(FrameConstants, isLightClusterViewEnabled) == 748);
+static_assert(offsetof(FrameConstants, lightClusterScale) == 752);
+static_assert(offsetof(FrameConstants, lightClusterSliceScale) == 760);
+static_assert(offsetof(FrameConstants, lightClusterSliceBias) == 764);
+static_assert(sizeof(FrameConstants) == 768);
 
 // Mirrors ShadowPassConstants in Model.slang: what the shadow pass needs to render one
 // shadow map (a cascade, a spot light's map, or a face of a point light's cube).
@@ -189,6 +194,9 @@ enum FrameBinding : uint32_t {
    FrameBindingSceneColor,
    FrameBindingSceneColorSampler,
    FrameBindingAmbientOcclusion,
+   FrameBindingLights,
+   FrameBindingLightClusters,
+   FrameBindingLightIndices,
 };
 
 // Mirrors SkyboxConstants in Skybox.slang: the skybox pipelines' push constants.
@@ -452,8 +460,9 @@ CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format de
             // s_FrameSetIndex: per-frame constants b0, the environment maps t0-t2, the shadow
             // maps t3-t5 (cascades, spot lights, point lights), the environment sampler s0,
             // the shadow maps' comparison sampler s1, the copy of the opaque scene t6 with its
-            // sampler s2 (see "Scene colour" in SceneRenderer.h), and the ambient occlusion t7,
-            // in space1, in the order of FrameBinding.
+            // sampler s2 (see "Scene colour" in SceneRenderer.h), the ambient occlusion t7, and the
+            // lights, their clusters and the clusters' lists t8-t10, in space1, in the order of
+            // FrameBinding.
             {
                .registerSpace = 1,
                .ranges = {
@@ -469,6 +478,9 @@ CreatePipeline(GraphicsDevice& device, const Format colorFormat, const Format de
                   {.type = DescriptorType::Texture, .baseRegister = 6},
                   {.type = DescriptorType::Sampler, .baseRegister = 2},
                   {.type = DescriptorType::Texture, .baseRegister = 7},
+                  {.type = DescriptorType::StructuredBuffer, .baseRegister = 8},
+                  {.type = DescriptorType::StructuredBuffer, .baseRegister = 9},
+                  {.type = DescriptorType::StructuredBuffer, .baseRegister = 10},
                },
             },
             GetMaterialSetLayout(),
@@ -939,9 +951,29 @@ ReserveBuffer(GraphicsDevice& device, std::optional<Buffer>& buffer, const uint6
       return false;
    }
    settings.size = size + size / 2;
+   if (settings.structureStride > 0) {
+      // A whole number of structures.
+      settings.size -= settings.size % settings.structureStride;
+   }
    buffer.reset();
    buffer.emplace(device, settings);
    return true;
+}
+
+
+// Writes elements into a structured buffer of a view's, made or replaced as they need, and bound at
+// binding of the view's frame set. The GPU must have finished with both, as it has with a view's
+// resources when they come to be used again.
+template<typename T>
+void
+WriteStructuredBuffer(GraphicsDevice& device, std::optional<Buffer>& buffer, DescriptorSet& frameSet, const FrameBinding binding, const std::vector<T>& elements) {
+   // There is room for one even if there are none, as a buffer cannot be empty and one must be bound.
+   if (ReserveBuffer(device, buffer, std::max(elements.size(), std::size_t{1}) * sizeof(T), {.usage = BufferUsage::ShaderResource, .structureStride = sizeof(T), .isHostWritable = true})) {
+      frameSet.SetStructuredBuffer(binding, *buffer);
+   }
+   if (!elements.empty()) {
+      buffer->Write(std::as_bytes(std::span(elements)));
+   }
 }
 
 
@@ -967,26 +999,26 @@ struct LocalShadows {
 };
 
 
-// Chooses the light that casts cascaded shadows, the brightest directional light, and
-// records it in the frame constants. Without a directional light, shadowLightIndex keeps
-// s_NoShadow.
-void
-ChooseShadowLight(FrameConstants& frameConstants) {
+// Chooses the light that casts cascaded shadows, the brightest directional light, and returns its
+// index. Without a directional light, returns s_NoShadow.
+uint32_t
+ChooseShadowLight(const std::span<const LightSelection::Entry> lights) {
+   uint32_t shadowLightIndex = s_NoShadow;
    float brightest = 0.0f;
-   for (uint32_t i = 0; i < frameConstants.lightCount; ++i) {
-      const GpuLight& light = frameConstants.lights[i];
+   for (uint32_t i = 0; i < lights.size(); ++i) {
+      const GpuLight& light = lights[i].light;
       if (light.type == GpuLightType::Directional && std::ranges::max(light.intensity) > brightest) {
-         frameConstants.shadowLightIndex = i;
+         shadowLightIndex = i;
          brightest = std::ranges::max(light.intensity);
       }
    }
+   return shadowLightIndex;
 }
 
 
 // Works out the passes that render the shadow maps of the spot and point lights chosen to have
-// them (see LightSelection.h), at most s_MaxSpotShadows and s_MaxPointShadows. The selection's
-// lights are those in the frame constants, in the same order. Records each chosen light's
-// shadowIndex and the shaders' shadow parameters in the frame constants.
+// them (see LightSelection.h), at most s_MaxSpotShadows and s_MaxPointShadows. Records each chosen
+// light's shadowIndex, and the shaders' shadow parameters in the frame constants.
 //
 // A spot light sees the scene through a perspective projection along its axis, wide enough
 // for its outer cone. A point light shines everywhere, so it needs six: a cube of 90 degree
@@ -999,16 +1031,16 @@ ChooseShadowLight(FrameConstants& frameConstants) {
 // near plane is scaled with the scene; anything nearer the light than that casts no
 // shadow.
 LocalShadows
-SetUpLocalShadows(FrameConstants& frameConstants, const LightSelection& selection, const float sceneRadius, bool& hasWarnedAboutSpotCone) {
+SetUpLocalShadows(FrameConstants& frameConstants, const std::span<LightSelection::Entry> lights, const float sceneRadius, bool& hasWarnedAboutSpotCone) {
    const float nearDistance = sceneRadius * 1e-3f;
    frameConstants.pointShadowNear = nearDistance;
 
    LocalShadows shadows;
-   for (uint32_t i = 0; i < frameConstants.lightCount; ++i) {
-      if (!selection.lights[i].hasShadow) {
+   for (LightSelection::Entry& entry : lights) {
+      if (!entry.hasShadow) {
          continue;
       }
-      GpuLight& light = frameConstants.lights[i];
+      GpuLight& light = entry.light;
       const rtm::vector4f position = rtm::vector_load3(light.position.data());
       const float range = light.inverseRange > 0.0f ? 1.0f / light.inverseRange : std::numeric_limits<float>::infinity();
 
@@ -1046,8 +1078,8 @@ SetUpLocalShadows(FrameConstants& frameConstants, const LightSelection& selectio
 }
 
 
-// Fits the shadow cascades to the camera's current view, filling in the cascade fields of
-// the frame constants, and returns them for culling the shadow pass's draws. See
+// Fits the shadow cascades of a directional light to the camera's current view, filling in the
+// cascade fields of the frame constants, and returns them for culling the shadow pass's draws. See
 // ShadowCascades.h for how a cascade is fitted.
 //
 // Only the part of the view that the scene can occupy needs shadows: from where its bounding
@@ -1065,7 +1097,7 @@ SetUpLocalShadows(FrameConstants& frameConstants, const LightSelection& selectio
 // Shadows can also be cast by anything in the scene, so the caster sphere is the scene's
 // bounding sphere.
 std::array<ShadowCascade, s_CascadeCount>
-FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const float aspectRatio, const BoundingBox& bounds, const float radius, const uint32_t cascadeCount, const uint32_t mapSize) {
+FitShadowCascades(FrameConstants& frameConstants, const GpuLight& light, const SceneView& view, const float aspectRatio, const BoundingBox& bounds, const float radius, const uint32_t cascadeCount, const uint32_t mapSize) {
    // How far the box extends along the view direction either side of its centre: the sum of
    // its half-extents, each weighted by how closely the view direction follows that axis.
    const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f);
@@ -1091,7 +1123,7 @@ FitShadowCascades(FrameConstants& frameConstants, const SceneView& view, const f
          .aspectRatio = aspectRatio,
          .nearDistance = splits[i],
          .farDistance = splits[i + 1],
-         .lightDirection = rtm::vector_load3(frameConstants.lights[frameConstants.shadowLightIndex].direction.data()),
+         .lightDirection = rtm::vector_load3(light.direction.data()),
          .casterCenter = center,
          .casterRadius = radius,
          .mapSize = mapSize,
@@ -2333,7 +2365,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const rtm::matrix4x4f projection = CreatePerspectiveMatrix(view.verticalFov, aspectRatio, view.nearDistance);
    const rtm::matrix4x4f viewProjection = rtm::matrix_mul(view.viewMatrix, projection);
 
-   // The lights: those with the most effect on this view, as many as the shader can take.
+   // The lights: all that reach what this view sees, in order of their effect on it.
    //
    // The atmosphere's sun is given above the atmosphere, and reaches the scene through it, dimmed
    // and reddened by the air it crosses (see ComputeSunTransmittance), as its disc in the sky is.
@@ -2349,15 +2381,13 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    // AcquireViewResources has counted this view, so it is the last of those so far.
    m_LightHistories.resize(std::max(m_LightHistories.size(), m_ViewCount));
    const Frustum frustum = CreateFrustum(viewProjection);
-   const LightSelection lightSelection = SelectLights(m_SceneLights, frustum, view.position, {.lightCount = s_MaxLights, .spotShadowCount = s_MaxSpotShadows, .pointShadowCount = s_MaxPointShadows}, m_LightHistories[m_ViewCount - 1]);
+   LightSelection lightSelection = SelectLights(m_SceneLights, frustum, view.position, {.spotCount = s_MaxSpotShadows, .pointCount = s_MaxPointShadows}, m_LightHistories[m_ViewCount - 1]);
+   // Those that every pixel is lit by go first, and the rest are listed in clusters, below.
+   const auto clusteredLights = std::ranges::stable_partition(lightSelection.lights, [&](const LightSelection::Entry& entry) {
+      return IsUnboundedLight(entry.light) || !view.isLightClusteringEnabled;
+   });
    FrameConstants frameConstants = {};
-   for (const LightSelection::Entry& entry : lightSelection.lights) {
-      frameConstants.lights[frameConstants.lightCount++] = entry.light;
-   }
-   if (lightSelection.reachingCount > s_MaxLights && !m_HasWarnedAboutLightCount) {
-      PKZL_LOG_WARN("{} lights reach what the camera sees. Only the {} with the most effect are used.", lightSelection.reachingCount, s_MaxLights);
-      m_HasWarnedAboutLightCount = true;
-   }
+   frameConstants.unboundedLightCount = static_cast<uint32_t>(lightSelection.lights.size() - clusteredLights.size());
 
    // With automatic exposure, the exposure comes from frames already rendered (see
    // AutoExposure.h), and this one is measured below, once its surfaces are drawn.
@@ -2368,6 +2398,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    frameConstants.worldToEnvironment = ToFloat3x4(worldToEnvironment);
    frameConstants.environmentIntensity = m_EnvironmentIntensity;
    frameConstants.isCascadeViewEnabled = view.isCascadeViewEnabled ? 1 : 0;
+   frameConstants.isLightClusterViewEnabled = view.isLightClusterViewEnabled ? 1 : 0;
    const uint32_t sampleCount = ChooseSampleCount(view.sampleCount);
    const bool isMultisampled = sampleCount > 1;
    // The size the scene is drawn at (see "Render scale" in SceneRenderer.h).
@@ -2383,8 +2414,12 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    frameConstants.isAmbientOcclusionEnabled = view.isAmbientOcclusionEnabled ? 1 : 0;
    frameConstants.ambientOcclusionStrength = std::clamp(view.ambientOcclusionStrength, 0.0f, 1.0f);
    frameConstants.isShadowFilterWide = view.isShadowFilterWide ? 1 : 0;
-   ChooseShadowLight(frameConstants);
-   const LocalShadows localShadows = SetUpLocalShadows(frameConstants, lightSelection, radius, m_HasWarnedAboutSpotCone);
+   frameConstants.shadowLightIndex = ChooseShadowLight(lightSelection.lights);
+   const LocalShadows localShadows = SetUpLocalShadows(frameConstants, lightSelection.lights, radius, m_HasWarnedAboutSpotCone);
+   const LightClusters lightClusters = WriteLights(resources, lightSelection.lights, frameConstants.unboundedLightCount, {.viewMatrix = view.viewMatrix, .verticalFov = view.verticalFov, .aspectRatio = aspectRatio, .nearDistance = view.nearDistance});
+   frameConstants.lightClusterScale = {static_cast<float>(s_LightClusterColumnCount) / static_cast<float>(width), static_cast<float>(s_LightClusterRowCount) / static_cast<float>(height)};
+   frameConstants.lightClusterSliceScale = lightClusters.sliceScale;
+   frameConstants.lightClusterSliceBias = lightClusters.sliceBias;
 
    frameConstants.viewProjection = ToFloat4x4(viewProjection);
    rtm::vector_store3(view.position, frameConstants.cameraPosition.data());
@@ -2401,7 +2436,7 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
    const uint32_t cascadeCount = std::clamp(view.shadowCascadeCount, 1u, s_CascadeCount);
    std::array<ShadowCascade, s_CascadeCount> cascades;
    if (hasCascades) {
-      cascades = FitShadowCascades(frameConstants, view, aspectRatio, bounds, radius, cascadeCount, m_CascadeShadowMap.GetWidth());
+      cascades = FitShadowCascades(frameConstants, lightSelection.lights[frameConstants.shadowLightIndex].light, view, aspectRatio, bounds, radius, cascadeCount, m_CascadeShadowMap.GetWidth());
    }
 
    // Each shadow pass's constants go in its own buffer: the cascades in the first
@@ -2594,9 +2629,9 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
       !needsSceneColor
    ));
 
-   // The plain surfaces' shader leaves out spot and point light shadows and the cascade view, so
-   // a view with either draws everything with the full one.
-   const bool canDrawPlain = localShadows.passes.empty() && !view.isCascadeViewEnabled;
+   // The plain surfaces' shader leaves out spot and point light shadows and the views of the cascades
+   // and light clusters, so a view with any of them draws everything with the full one.
+   const bool canDrawPlain = localShadows.passes.empty() && !view.isCascadeViewEnabled && !view.isLightClusterViewEnabled;
 
    // Binding a pipeline unbinds the descriptor sets, so they are bound again whenever the
    // pipeline changes.
@@ -2745,6 +2780,26 @@ SceneRenderer::Render(const Scene& scene, const SceneView& view, CommandList& co
 
       commandList.EndRendering();
    }
+}
+
+
+LightClusters
+SceneRenderer::WriteLights(ViewResources& resources, const std::span<const LightSelection::Entry> lights, const std::size_t unboundedCount, const LightClusterView& view) {
+   PKZL_PROFILE_SCOPE("Light clusters");
+   std::vector<GpuLight> gpuLights;
+   gpuLights.reserve(lights.size());
+   for (const LightSelection::Entry& entry : lights) {
+      gpuLights.push_back(entry.light);
+   }
+   LightClusters clusters = BuildLightClusters(view, gpuLights, unboundedCount);
+   if (clusters.droppedLightCount > 0 && !m_HasWarnedAboutLightClusters) {
+      PKZL_LOG_WARN("The view's light clusters are full: {} of the {} lights that reach what the camera sees are not drawn, those with the least effect. Give lights shorter ranges.", clusters.droppedLightCount, lights.size());
+      m_HasWarnedAboutLightClusters = true;
+   }
+   WriteStructuredBuffer(m_Device, resources.lights, resources.frameSet, FrameBindingLights, gpuLights);
+   WriteStructuredBuffer(m_Device, resources.lightClusters, resources.frameSet, FrameBindingLightClusters, clusters.clusters);
+   WriteStructuredBuffer(m_Device, resources.lightIndices, resources.frameSet, FrameBindingLightIndices, clusters.lightIndices);
+   return clusters;
 }
 
 

@@ -102,6 +102,7 @@ target_sources(
       Renderer/DescriptorSetRecyclerTests.cpp
       Renderer/FrustumTests.cpp
       Renderer/GpuLightTests.cpp
+      Renderer/LightClustersTests.cpp
       Renderer/LightSelectionTests.cpp
       Renderer/MaterialFeaturesTests.cpp
       Renderer/MultisampleTests.cpp

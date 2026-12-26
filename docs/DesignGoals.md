@@ -155,7 +155,7 @@ glTF and FBX models, including skeletons and animation clips with root motion ex
 
 The renderer is built on NVIDIA NRI, with Vulkan always available and D3D12 optional, and Slang shaders (see [Renderer.md](Renderer.md) and [SceneRenderer.md](SceneRenderer.md)). Materials follow the [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/) surface model: base and specular layers with F82-tint metals and multiple-scattering compensation, and optional coat, fuzz, thin film, anisotropy and transmission (see [Lighting.md](Lighting.md) and [OpenPbrPlan.md](OpenPbrPlan.md)). glTF materials are mapped onto OpenPBR on import, and materials of a project's own are edited in the editor and can override a mesh's material per instance. Lighting is in physical units, with image-based lighting from HDR environments, cascaded and local light shadows, and a camera exposure. The scene is drawn into an HDR target, optionally multisampled with alpha to coverage for cut-out materials, and finished by bloom and tone mapping.
 
-Cameras can expose automatically, metering the rendered image with a luminance histogram and adapting to changes of light as the eye does. Still to come: subsurface scattering, reflection probes, clustered lighting for many lights, GPU-driven rendering, and ray tracing.
+Cameras can expose automatically, metering the rendered image with a luminance histogram and adapting to changes of light as the eye does. Still to come: subsurface scattering, reflection probes, GPU-driven rendering, and ray tracing.
 
 ## Animation and IK
 
@@ -245,7 +245,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [ ] Subsurface scattering
 - [ ] Shader reflection to generate or verify pipeline layouts
 - [ ] Memory sub-allocation and asynchronous uploads
-- [ ] Clustered lighting for many lights
+- [x] Clustered lighting for many lights
 - [ ] Instancing and GPU-driven rendering
 - [x] Render scale and quality presets
 - [ ] Ray tracing, denoising and temporal upscaling

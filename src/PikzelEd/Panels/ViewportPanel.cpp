@@ -280,6 +280,7 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
       view.ambientOcclusionStrength = m_AmbientOcclusionStrength;
       view.isAmbientOcclusionViewEnabled = m_IsAmbientOcclusionViewEnabled;
       view.isCascadeViewEnabled = m_IsCascadeViewEnabled;
+      view.isLightClusterViewEnabled = m_IsLightClusterViewEnabled;
       view.isSkeletonViewEnabled = m_IsSkeletonViewEnabled;
       return view;
    }
@@ -298,6 +299,7 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
       .ambientOcclusionRadius = m_AmbientOcclusionRadius,
       .ambientOcclusionStrength = m_AmbientOcclusionStrength,
       .isCascadeViewEnabled = m_IsCascadeViewEnabled,
+      .isLightClusterViewEnabled = m_IsLightClusterViewEnabled,
       .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
       .isAmbientOcclusionViewEnabled = m_IsAmbientOcclusionViewEnabled,
    };
@@ -966,6 +968,8 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
       toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: show a grid on the ground plane, with the X and Z axes.");
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##Cascades", DuotoneIcons::Stack, m_IsCascadeViewEnabled, "Shadow cascades: tint each shadow cascade a different color.");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##LightClusters", DuotoneIcons::Lightbulb, m_IsLightClusterViewEnabled, "Light clusters: show how many lights each part of the view is lit by, in place of the scene: black for none, then blue through green and yellow to red, for 16 or more. Lights with no range, and directional lights, light everything and are not counted.");
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##AmbientOcclusionView", DuotoneIcons::CircleHalfTilt, m_IsAmbientOcclusionViewEnabled, "Ambient occlusion view: show the ambient occlusion alone, as grey, in place of the scene: white is open, darker is more occluded.");
       ImGui::SameLine(0.0f, buttonSpacing);

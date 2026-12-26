@@ -6,7 +6,7 @@
 // The register spaces must match the pipeline layouts in SceneRenderer.cpp:
 //
 //   space0  push constants  (b0)                  per draw: model and normal matrices
-//   space1  descriptor set  (b0, t0-t6, s0-s2)    per frame: camera, exposure, lights, environment, shadow maps, scene colour
+//   space1  descriptor set  (b0, t0-t10, s0-s2)   per frame: camera, exposure, environment, shadow maps, scene colour, ambient occlusion, lights
 //   space2  descriptor set  (b0, t0-t16, s0)      per material: constants, textures, sampler
 //
 // The shadow pass (ShadowVertexMain, ShadowFragmentMain) renders each shadow map with
@@ -21,8 +21,14 @@
 import GridPattern;
 import Pbr;
 
-// Must match s_MaxLights in GpuLight.h.
-static const uint MAX_LIGHTS = 16;
+// The grid the view is divided into to find each pixel's lights. Must match LightClusters.h, which
+// explains it.
+static const uint LIGHT_CLUSTER_COLUMNS = 16;
+static const uint LIGHT_CLUSTER_ROWS = 9;
+static const uint LIGHT_CLUSTER_SLICES = 24;
+
+// The number of lights in a cluster that the light cluster view shows in full red.
+static const float LIGHT_CLUSTER_VIEW_MAX = 16.0;
 
 // Must match s_NoShadow in GpuLight.h: no shadow-casting light, or a light without a shadow
 // map.
@@ -74,10 +80,12 @@ struct FrameConstants {
    float exposure;
    // The unit direction the camera looks in, for each point's distance into the view.
    float3 cameraForward;
-   uint lightCount;
+   // How many lights reach everywhere: the first of g_Lights, which every pixel uses. The rest are
+   // listed in the clusters they reach.
+   uint unboundedLightCount;
    // The number of mip levels in the specular environment cube.
    uint specularMipCount;
-   // The directional light that casts shadows from the cascades, an index into lights, or
+   // The directional light that casts shadows from the cascades, an index into g_Lights, or
    // NO_SHADOW. Spot and point lights say whether they have shadows with their shadowIndex.
    uint shadowLightIndex;
    // Non-zero to tint each cascade a different colour (--show-cascades).
@@ -103,8 +111,19 @@ struct FrameConstants {
    // out. Beyond any point if they reach across the whole scene.
    float shadowFadeStart;
    float shadowFadeEnd;
-   uint padding;
-   Light lights[MAX_LIGHTS];
+   // Non-zero to show how many lights each cluster lists (--show-light-clusters).
+   uint isLightClusterViewEnabled;
+   // Clusters per pixel across and down the image.
+   float2 lightClusterScale;
+   // Turn the logarithm of a point's distance into the view into its slice of clusters.
+   float lightClusterSliceScale;
+   float lightClusterSliceBias;
+};
+
+// Must match LightCluster in LightClusters.h: which part of g_LightIndices is one cluster's.
+struct LightCluster {
+   uint firstIndex;
+   uint lightCount;
 };
 
 // OpenPBR's parameters (see Surface in Pbr.slang), each multiplied with its texture where it
@@ -236,6 +255,11 @@ SamplerState g_SceneColorSampler : register(s2, space1);
 // How much of the environment each pixel of the opaque scene can see, from the depth prepass
 // (see Gtao.slang). The same size as the target, single-sampled whatever the view's samples.
 Texture2D<float> g_AmbientOcclusion : register(t7, space1);
+// The view's lights, the lists of those that reach each cluster, and all the clusters' lists, one
+// after another: indices into g_Lights.
+StructuredBuffer<Light> g_Lights : register(t8, space1);
+StructuredBuffer<LightCluster> g_LightClusters : register(t9, space1);
+StructuredBuffer<uint> g_LightIndices : register(t10, space1);
 ConstantBuffer<MaterialConstants> g_Material : register(b0, space2);
 
 // Materials without one of these textures get a white texture in its place, so every
@@ -567,6 +591,32 @@ float SamplePointShadow(float3 worldPosition, float3 geometricNormal, Light ligh
    return sum / 9.0;
 }
 
+// ------------------------------------------------------------------------------------
+// Light clusters
+// ------------------------------------------------------------------------------------
+
+// The lights that reach the cluster a pixel is in (see LightClusters.h). pixel is its SV_Position.
+// The same as FindLightCluster in LightClusters.cpp.
+LightCluster FindLightCluster(float2 pixel, float3 worldPosition) {
+   const float depth = dot(worldPosition - g_Frame.cameraPosition, g_Frame.cameraForward);
+   const uint2 tile = min(uint2(pixel * g_Frame.lightClusterScale), uint2(LIGHT_CLUSTER_COLUMNS, LIGHT_CLUSTER_ROWS) - 1);
+   // The max keeps the logarithm finite where multisampling shades a point just off the edge of a
+   // triangle, which can be behind the camera.
+   const float slice = log2(max(depth, 1e-6)) * g_Frame.lightClusterSliceScale + g_Frame.lightClusterSliceBias;
+   const uint sliceIndex = uint(clamp(slice, 0.0, float(LIGHT_CLUSTER_SLICES - 1)));
+   return g_LightClusters[(sliceIndex * LIGHT_CLUSTER_ROWS + tile.y) * LIGHT_CLUSTER_COLUMNS + tile.x];
+}
+
+// The light cluster view's color for a number of lights: black for none, then from blue through
+// green and yellow to red.
+float3 GetLightCountColor(uint lightCount) {
+   if (lightCount == 0) {
+      return float3(0.0);
+   }
+   const float heat = saturate(float(lightCount) / LIGHT_CLUSTER_VIEW_MAX);
+   return saturate(float3(4.0 * heat - 2.0, 2.0 - abs(4.0 * heat - 2.0), 2.0 - 4.0 * heat));
+}
+
 // How much the model matrix stretches lengths along the surface's normal: what a thickness in
 // the mesh's own space becomes in world space. A normal n_o in the mesh's space becomes
 // n_w = n_o M^-T in world space (see VertexMain), so n_o = n_w M^T, and a length along it is
@@ -850,13 +900,16 @@ float4 ShadeFragment(VertexOutput input, bool isFrontFace, bool isPlain) {
    const CascadeChoice cascade = SelectCascade(input.worldPosition);
    const SurfaceView view = PrepareSurfaceView(surface, v, LookUpBaseAlbedo(surface, v, environment), LookUpCoatAlbedo(surface, v, environment));
    float3 radiance = ShadeEnvironment(surface, view, environment, diffuseOcclusion, specularOcclusion);
-   for (uint i = 0; i < min(g_Frame.lightCount, MAX_LIGHTS); ++i) {
-      const Light light = g_Frame.lights[i];
+   // First the lights that reach everywhere, then those listed in the pixel's cluster.
+   const LightCluster cluster = FindLightCluster(input.position.xy, input.worldPosition);
+   for (uint i = 0; i < g_Frame.unboundedLightCount + cluster.lightCount; ++i) {
+      const uint lightIndex = i < g_Frame.unboundedLightCount ? i : g_LightIndices[cluster.firstIndex + i - g_Frame.unboundedLightCount];
+      const Light light = g_Lights[lightIndex];
       float3 lightRadiance = ShadeLight(surface, view, input.worldPosition, light);
       // Points a light does not reach anyway skip its shadow map lookups.
       if (any(lightRadiance > 0.0)) {
          const float3 geometricNormal = normalize(vertexNormal);
-         if (i == g_Frame.shadowLightIndex) {
+         if (lightIndex == g_Frame.shadowLightIndex) {
             lightRadiance *= SampleShadow(input.worldPosition, geometricNormal, -light.direction, cascade);
          } else if (!isPlain && light.shadowIndex != NO_SHADOW && light.type == LIGHT_TYPE_SPOT) {
             lightRadiance *= SampleSpotShadow(input.worldPosition, geometricNormal, light);
@@ -889,6 +942,11 @@ float4 ShadeFragment(VertexOutput input, bool isFrontFace, bool isPlain) {
       color += behind * absorption * EvaluateTransmissionWeight(surface, view);
    }
 
+   // In place of the surface, shaded a little by its angle to the eye so that its shape still shows.
+   if (!isPlain && g_Frame.isLightClusterViewEnabled != 0) {
+      color = GetLightCountColor(cluster.lightCount) * (0.25 + 0.75 * saturate(dot(normal, v)));
+   }
+
    // The HDR image is 16-bit float, whose largest value is 65504. A smooth surface seen at a
    // grazing angle can legitimately reflect far more than that from a bright light (GGX's
    // peak grows as 1 / alpha^2 and the visibility term as 1 / N.V), and a value that does not
@@ -913,8 +971,8 @@ float4 FragmentMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 }
 
 // Surfaces that are not cut-outs and use no optional layer, which most are, in views without spot
-// or point light shadows or the cascade view (see "Plain surfaces" in docs/SceneRenderer.md). The
-// result is FragmentMain's.
+// or point light shadows, the cascade view or the light cluster view (see "Plain surfaces" in
+// docs/SceneRenderer.md). The result is FragmentMain's.
 //
 // FragmentMain skips what a surface does not use too, but the GPU still pays for the code being
 // there. A shader is given registers for its hungriest path, taken or not, and one that needs many

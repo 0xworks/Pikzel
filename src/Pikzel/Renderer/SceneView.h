@@ -93,6 +93,13 @@ struct SceneView {
    float ambientOcclusionStrength = 1.0f;
    // Tint each shadow cascade a different colour, to show where they begin and end.
    bool isCascadeViewEnabled = false;
+   // Show how many lights each surface's light cluster lists (see LightClusters.h) in place of the
+   // scene: black for none, then blue through green and yellow to red, for 16 or more. Lights that
+   // reach everywhere, which every pixel uses, are not counted.
+   bool isLightClusterViewEnabled = false;
+   // Off lights every pixel with every light, whether or not it reaches it. The image is the same but
+   // for rounding, and slower with many lights: it is there to check and to measure the clusters.
+   bool isLightClusteringEnabled = true;
    // Draw every posed skeleton over the scene: a line for each bone, and each joint's axes
    // (x red, y green, z blue) scaled by its length.
    bool isSkeletonViewEnabled = false;

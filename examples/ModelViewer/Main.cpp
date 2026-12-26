@@ -1,6 +1,6 @@
 // ModelViewer: imports a glTF or FBX model and draws it, with a camera that orbits it.
 //
-//    ModelViewer <model.gltf | model.glb | model.fbx> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-skeleton] [--d3d12]
+//    ModelViewer <model.gltf | model.glb | model.fbx> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-light-clusters] [--show-skeleton] [--d3d12]
 //
 // Left drag orbits, right or middle drag pans, and the mouse wheel zooms.
 //
@@ -42,8 +42,9 @@
 // --event FootDown@0.4, and the log reports each one as it is passed. In a project, both are
 // import settings in the model's .meta file (see docs/AssetSystem.md).
 //
-// --show-cascades tints each shadow cascade a different colour. See docs/SceneRenderer.md
-// and docs/Lighting.md. --show-skeleton draws every skeleton's bones and joint axes over the
+// --show-cascades tints each shadow cascade a different colour, and --show-light-clusters shows how
+// many lights light each part of the image. See docs/SceneRenderer.md and docs/Lighting.md.
+// --show-skeleton draws every skeleton's bones and joint axes over the
 // model (see docs/Animation.md).
 //
 // Sample models are not included in the repository. The Khronos glTF sample assets
@@ -118,7 +119,7 @@ constexpr float s_SunIlluminance = 100'000.0f;
 constexpr float s_SkyFraction = 0.06f;
 
 
-constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb | model.fbx> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-skeleton] [--d3d12]";
+constexpr std::string_view s_Usage = "Usage: ModelViewer <model.gltf | model.glb | model.fbx> [--environment <panorama.hdr>] [--ev100 <exposure value>] [--clip <name>] [--speed <factor>] [--root-motion <joint>] [--event <name>@<seconds>] [--show-cascades] [--show-light-clusters] [--show-skeleton] [--d3d12]";
 
 
 struct Options {
@@ -130,6 +131,7 @@ struct Options {
    std::filesystem::path environmentPath;
    // Tint each shadow cascade a different colour, to show where they begin and end.
    bool isCascadeViewEnabled = false;
+   bool isLightClusterViewEnabled = false;
    // Draw skeletons over the model.
    bool isSkeletonViewEnabled = false;
    // The animation to play. Empty for the first.
@@ -162,6 +164,8 @@ ParseOptions(const std::span<char*> arguments) {
          options.api = pk::GraphicsApi::D3D12;
       } else if (argument == "--show-cascades") {
          options.isCascadeViewEnabled = true;
+      } else if (argument == "--show-light-clusters") {
+         options.isLightClusterViewEnabled = true;
       } else if (argument == "--show-skeleton") {
          options.isSkeletonViewEnabled = true;
       } else if (argument == "--environment") {
@@ -566,6 +570,7 @@ Run(const Options& options) {
             .nearDistance = nearDistance,
             .ev100 = ev100,
             .isCascadeViewEnabled = options.isCascadeViewEnabled,
+            .isLightClusterViewEnabled = options.isLightClusterViewEnabled,
             .isSkeletonViewEnabled = options.isSkeletonViewEnabled,
          },
          *frame

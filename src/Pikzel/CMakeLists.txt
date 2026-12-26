@@ -253,6 +253,8 @@ target_sources(
       Renderer/ShaderTypes.cpp
       Renderer/LevelOfDetail.h
       Renderer/LevelOfDetail.cpp
+      Renderer/LightClusters.h
+      Renderer/LightClusters.cpp
       Renderer/LightSelection.h
       Renderer/LightSelection.cpp
       Renderer/ShadowCascades.h

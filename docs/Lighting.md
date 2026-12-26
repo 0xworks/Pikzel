@@ -15,6 +15,8 @@ This document describes how surfaces are lit: the lights a model brings with it,
 | `Model.slang` | `Renderer/Shaders/` | Binds frame and material data, applies the normal map, assembles a `Surface` from material factors and textures, and calls into `Pbr.slang`. Also samples the shadow map, and has the shadow pass's shaders. |
 | `Light` | `Scene/Components/Light.h` | A light in a scene, placed by its entity's world transform. |
 | `GpuLight`, `ToGpuLight` | `Renderer/GpuLight.h` | Places lights in world space and packs them for the shader. |
+| `SelectLights` | `Renderer/LightSelection.h` | Leaves out lights that reach nothing in view, and chooses which spot and point lights have shadows (see [Choosing lights](#choosing-lights)). |
+| `BuildLightClusters` | `Renderer/LightClusters.h` | Lists the lights that reach each part of the view (see [Clustered lighting](#clustered-lighting)). |
 | `ComputeExposure`, `ComputeMeteredEv100` | `Renderer/Exposure.h` | Turns a camera's EV100 into the exposure the shader applies, and an illuminance into the EV100 a light meter picks. |
 | `ChooseReferenceIlluminance` | `examples/ModelViewer/Main.cpp` | ModelViewer's light meter: chooses what illuminance to expose for. |
 | `ChooseShadowLight`, `FitShadowCascades`, `CreateShadowPipeline` | `Renderer/SceneRenderer.cpp` | Chooses the shadow-casting light, fits the shadow cascades to the camera's view of the scene, and renders them each frame. |
@@ -305,7 +307,7 @@ which is 1 at *d* = 0 and `transmission_color` at *d* = *D*: a thin sliver of ti
 
 ## Lights in the shader
 
-The CPU packs each light into a 64-byte `GpuLight` (`Light` in `Pbr.slang`). Everything that does not vary per pixel is precomputed: world-space position and direction, color times intensity, `1 / range`, and the spot cone's scale and offset. Up to 16 lights go into a fixed array in each view's constant buffer, which is the simplest scheme that works (see [Choosing lights](#choosing-lights) for which). Views with many lights in sight will need them in a structured buffer, culled per screen tile or cluster, so that each pixel only loops over the lights that reach it.
+The CPU packs each light into a 64-byte `GpuLight` (`Light` in `Pbr.slang`). Everything that does not vary per pixel is precomputed: world-space position and direction, color times intensity, `1 / range`, and the spot cone's scale and offset. Every light that reaches something in view goes into a structured buffer, which grows as needed, and each pixel loops over those that reach the part of the view it is in (see [Clustered lighting](#clustered-lighting)).
 
 **Range.** Real lights never fall to zero, so a light's influence would never end. glTF lets a light give a range, and recommends a window function that brings it smoothly to zero there. The engine uses the one from Karis, *Real Shading in Unreal Engine 4* (2013):
 
@@ -319,17 +321,35 @@ The distance is kept above 1 cm, so that a surface touching a light does not rec
 
 ### Choosing lights
 
-A scene may have more lights than the array has room for, so each view chooses its own (`SelectLights`, in `Renderer/LightSelection.h`):
+Each view works out which of the scene's lights to use, and which of those have shadow maps, of which there are only a few (`SelectLights`, in `Renderer/LightSelection.h`):
 
 1. **Leave out lights that reach nothing in view.** A point light reaches a sphere of its range, and a spot light a cone, which is tested by the sphere around it. This costs the image nothing, and saves the light's shadow passes, so it is done however few lights there are. A light with no range reaches everything and is always kept, so give lights a range where possible.
 2. **Take directional lights first.** They light the whole view.
 3. **Rank the rest by `intensity / distance²`**, with the distance from the camera. This is not the light arriving at the camera, which would be zero for a street lamp whose range stops short of the viewer, but an estimate of how much of the image the light accounts for. What it gives a surface at distance h falls as 1/h², and the area it spreads over grows as h², so the two cancel; seen from the camera, that area shrinks with the square of the distance. The distance counts as at least 1 m, so that a faint glow beside the camera does not outrank everything.
 
-The best 16 are used, and the best four spot and four point lights among them have shadow maps.
+All of them are used, and the first four spot and four point lights have shadow maps.
 
-**Holding steady.** Two lights with about the same effect would swap places over and over as the camera sways, and flicker. So a light chosen last frame counts for a quarter more than it has, and gives way only to one that is clearly better. The same goes for having a shadow. The renderer remembers each view's choice for this (`LightHistory`).
+**Holding steady.** Two lights with about the same effect would keep taking each other's shadow map as the camera sways, and their shadows would flicker. So a light that had one last frame counts for a quarter more than it has, and gives it up only to one that is clearly better. The renderer remembers each view's choice for this (`LightHistory`).
 
-**What it does not do.** The ranking does not know about walls, so a lamp in the next room counts as much as one in this one. And with more than 16 lights in sight, or more than four of a type with shadows, some still appear, or gain their shadows, at a distance as the camera moves. The renderer warns once when a view has more than 16 to choose from. Culling lights per tile or cluster would remove the limit on lights, though not on shadows.
+**What it does not do.** The ranking does not know about walls, so a lamp in the next room counts as much as one in this one. And with more than four lights of a type in sight, some gain their shadows at a distance as the camera moves.
+
+### Clustered lighting
+
+A forward renderer lights a surface as it draws it, so its shader must be given the lights. Looping over all of them at every pixel costs pixels × lights, although most lamps have a short range and light a small part of the image. So each view is divided into **clusters**, and each cluster has a list of the lights that reach it (Olsson, Billeter and Assarsson 2012, *Clustered Deferred and Forward Shading*). A pixel finds its cluster and loops over that list (`FindLightCluster` in `Model.slang`). `Renderer/LightClusters.h` builds the lists.
+
+**The grid** is 16 columns by 9 rows on screen, by 24 slices of depth. A column or row covers more of the scene the further away it is, so the slices grow with distance too, each deeper than the last by the same factor. A point's slice then follows from the logarithm of its depth: `slice = log2(depth) × scale + bias`. The projection has no far plane to end the slices at, so each view fits them to the depths its lights reach. The first slice is apart from the others: it holds everything nearer than any light reaches.
+
+**Filling it.** The lights and clusters are compared in view space. Each cluster gets a box, and a light whose sphere of range touches the box goes on its list. A spot light must also have its cone touch the sphere around the box, which keeps a street lamp out of the clusters above and behind it. Each test can say yes to a light that just misses, which costs a little time, but never no to one that reaches, which would cut a block out of its light. A unit test checks that with 120,000 random points in random views, and another test draws an image with clusters and with every light at every pixel, and compares them.
+
+**Lights that reach everywhere** (directional lights, and spot and point lights with no range) would be on every list. They go first in the buffer instead, and every pixel loops over them before its list. Hundreds of lights with no range are therefore as slow as without clusters: give lights a range.
+
+**Limits.** The buffers grow to fit, so there is no fixed number of lights. There is a ceiling of about 4 million entries in the lists of one view (16 MB), so that a mistake in a scene cannot use up the GPU's memory. It takes over a thousand lights that each fill the whole view to reach it. The lights with the least effect are then left out, whole rather than from some clusters, and the renderer warns once.
+
+**Why clusters, rather than tiles.** A tile sees everything from the camera to the horizon, so its list holds the lights of every depth along it: looking down a street of lamps, nearly all of them. Dividing by depth too keeps the lists short, and needs no depth buffer, so transparent surfaces, which are not in one, are lit in the same way. Deferred shading would also avoid the lights × pixels loop, but it stores every surface's parameters in textures first, which OpenPBR's many layers, transparency and multisampling all make harder.
+
+**Why on the CPU.** The lists are built each frame by ordinary C++ that can be stepped through and tested without a GPU. That took 0.06 ms for a street of 39 lamps, and 0.6 ms for 339 lamps with a range of 10 m, in a release build. At 2560x1440 with 4 samples on an RTX 5090, the opaque pass of the street took 0.10 ms, against 0.57 ms with every light at every pixel, and with 339 lamps 0.37 ms against 4.3 ms. In a city scene with only a sun, finding a cluster with nothing in its list took the pass from 0.19 ms to 0.20 ms. Engines with thousands of lights build the lists in a compute shader, and that would be the next step if a scene ever needed it.
+
+**Seeing it.** The viewport's *Light clusters* button (`SceneView::isLightClusterViewEnabled`, or `--show-light-clusters` in `ModelViewer`) colours each surface by the number of lights on its cluster's list: black for none, then blue, green, yellow, and red for 16 or more. Lights that reach everywhere are not counted. Red over a wide area means that ranges are longer than they need be.
 
 ## Shadows
 
@@ -697,6 +717,7 @@ These checks were used during development, on both Vulkan and D3D12:
 - **DamagedHelmet**, which has a normal map but no tangents in the file, so its tangents come from MikkTSpace.
 - **A test scene with a spot light and two point lights**, generated by a script: a floor, columns and boxes on every side of one point light, and a shelf above it. Each point light's shadows should point straight away from it on every side, which shows that every cube face is the right way round; the shelf should shadow the spot light but not the point light beneath it. Identical on Vulkan and D3D12, with no validation messages.
 - **Sponza under the default sun**, for shadows: arches, columns and hanging cloth cast sharp, attached shadows onto the floors and walls, with no acne on lit surfaces, identical on Vulkan and D3D12, and with no hazards reported by Vulkan's synchronisation validation. With `--show-cascades`, the four tints should run red to yellow from near to far, and the bands should stay put as the camera orbits, with a short gradient where each blends into the next.
+- **A street of about 40 lamps**, for clustered lighting: no pool of light has a straight or blocky edge, the image is the same as with every light at every pixel, and the light cluster view is hottest where the lamps' ranges overlap.
 - **FlightHelmet**, with several normal-mapped materials on one model.
 - **DamagedHelmet and the USD shader ball under a studio HDRI, and Sponza under an outdoor sky** ([Poly Haven](https://polyhaven.com), CC0), for image-based lighting: metals reflect their surroundings, roughness blurs reflections, and the skybox lines up with the reflections in the model. The environment and skybox come out identical on Vulkan and D3D12.
 - **The sphere grid under the default sky**, where the sky's gradient shows in the smooth metals.
@@ -727,7 +748,6 @@ In roughly the order they are likely to come:
 - **More shadows.** The cascades could be re-rendered less often when they barely change, and fit their range to the visible depths (see [Cascades](#cascades)). Spot and point light shadows are rendered once, for static scenes; moving lights or objects need them updated, a few lights per frame. Still to come: soft shadows whose softness depends on the distance to the caster, a way to mark meshes that should not cast shadows, and shadows from the sun in an HDR panorama.
 - **More of transmission:** dispersion; transmission of punctual lights through rough glass; copying the depth with the colour to reject samples in front of the surface and to blur by the distance to the background; coloured shadows from transmissive surfaces; subsurface scattering (see [OpenPbrPlan](OpenPbrPlan.md#tier-3-transmission-subsurface-and-volume)).
 - **More of automatic exposure:** centre-weighted or spot metering, and a per-level or per-volume override of the camera's range.
-- **Many lights**, culled per tile or cluster.
 - **Reflection probes and local reflections.** One environment, infinitely far away, cannot show the room a surface is in. Local probes (environments captured at points in the scene, with parallax correction) and screen-space or ray-traced reflections handle nearby surroundings.
 - **Baking environments offline** in the asset compiler, rather than at load time.
 - **Better ambient occlusion:** bent normals from GTAO for specular occlusion and for the irradiance lookup, a thin-occluder heuristic, and ray-traced AO when ray tracing arrives (see [Ambient occlusion](#ambient-occlusion)).

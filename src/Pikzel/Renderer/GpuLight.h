@@ -14,11 +14,6 @@ struct Light;
 // map.
 constexpr uint32_t s_NoShadow = 0xFFFFFFFF;
 
-// Must match MAX_LIGHTS in Model.slang. A fixed-size array in the frame constants is the
-// simplest way to give the shader its lights, and plenty for a handful of lights. Scenes
-// with many lights need them in a structured buffer, culled per screen tile or cluster.
-constexpr std::size_t s_MaxLights = 16;
-
 // Mirrors LIGHT_TYPE_* in Pbr.slang.
 enum class GpuLightType : uint32_t {
    Directional = 0,
@@ -27,8 +22,9 @@ enum class GpuLightType : uint32_t {
 };
 
 // Mirrors Light in Pbr.slang: one light in world space, with everything the shader needs
-// precomputed. In a constant buffer array every element starts on a 16-byte row, so the
-// struct is padded to a whole number of rows (64 bytes).
+// precomputed. The shader reads an array of them from a structured buffer. Vulkan starts each
+// element on a 16-byte boundary there, as it holds float3s, and D3D12 packs them as they are, so
+// both structs are padded to a whole number of 16 bytes (64), which is laid out the same on both.
 //
 // This is the GPU's view of a light. The scene's view is the Light component (see
 // Scene/Components/Light.h), which describes a light relative to its entity; ToGpuLight

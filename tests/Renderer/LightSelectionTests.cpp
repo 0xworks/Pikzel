@@ -25,7 +25,7 @@ using Catch::Matchers::WithinAbs;
 namespace {
 
 constexpr float s_Pi = std::numbers::pi_v<float>;
-constexpr pk::LightLimits s_Limits = {.lightCount = 4, .spotShadowCount = 2, .pointShadowCount = 2};
+constexpr pk::ShadowLimits s_Limits = {.spotCount = 2, .pointCount = 2};
 
 
 // A camera at the origin looking down -Z, with a 90 degree field of view.
@@ -57,65 +57,79 @@ MakeDirectional(const uint32_t id, const float intensity) {
 
 
 pk::LightSelection
-Select(const std::vector<pk::SceneLight>& lights, pk::LightHistory& history, const pk::LightLimits& limits = s_Limits, const rtm::vector4f cameraPosition = rtm::vector_zero()) {
+Select(const std::vector<pk::SceneLight>& lights, pk::LightHistory& history, const pk::ShadowLimits& limits = s_Limits, const rtm::vector4f cameraPosition = rtm::vector_zero()) {
    return pk::SelectLights(lights, pk::CreateFrustum(MakeViewProjection()), cameraPosition, limits, history);
 }
 
 
-// The history holds the ids of what was just chosen, in no particular order.
-std::vector<uint32_t>
-Sorted(std::vector<uint32_t> ids) {
+using Ids = std::vector<uint32_t>;
+
+
+// The history holds the ids of the lights just given shadows, in no particular order.
+Ids
+Sorted(Ids ids) {
    std::ranges::sort(ids);
    return ids;
 }
 
-using Ids = std::vector<uint32_t>;
+
+// Which of the scene's lights were selected, in order. A selection holds copies, so they are told
+// apart by their intensities, which must all differ.
+Ids
+FindIds(const std::vector<pk::SceneLight>& lights, const pk::LightSelection& selection) {
+   const auto getIntensity = [](const pk::SceneLight& light) {
+      return light.light.intensity;
+   };
+   Ids ids;
+   for (const pk::LightSelection::Entry& entry : selection.lights) {
+      ids.push_back(std::ranges::find(lights, entry.light.intensity, getIntensity)->id);
+   }
+   return ids;
+}
 
 }
 
 
-TEST_CASE("With more lights than there is room for, those with the most effect on the view are used", "[renderer][light]") {
-   // All as bright as each other, so the nearest have the most effect.
+TEST_CASE("However many lights are in view, all are used, those with the most effect on it first", "[renderer][light]") {
+   // Nearly as bright as each other, so the nearest have the most effect.
    std::vector<pk::SceneLight> lights;
-   for (uint32_t i = 0; i < 10; ++i) {
-      lights.push_back(MakePoint(i, rtm::vector_set(0.0f, 0.0f, -50.0f + 5.0f * static_cast<float>(i)), 100.0f));
+   for (uint32_t i = 0; i < 100; ++i) {
+      lights.push_back(MakePoint(i, rtm::vector_set(0.0f, 0.0f, -500.0f + 5.0f * static_cast<float>(i)), 100.0f + 0.01f * static_cast<float>(i)));
    }
    pk::LightHistory history;
    const pk::LightSelection selection = Select(lights, history);
-   CHECK(selection.lights.size() == 4);
-   CHECK(selection.reachingCount == 10);
-   CHECK(Sorted(history.lights) == Ids{6, 7, 8, 9});
+   const Ids ids = FindIds(lights, selection);
+   REQUIRE(ids.size() == 100);
+   CHECK(std::ranges::is_sorted(ids, std::ranges::greater()));
+   CHECK(Sorted(history.shadowedLights) == Ids{98, 99});
 
    SECTION("whatever order the scene gives them in") {
       std::ranges::reverse(lights);
       pk::LightHistory reversedHistory;
-      Select(lights, reversedHistory);
-      CHECK(reversedHistory.lights == history.lights);
+      CHECK(FindIds(lights, Select(lights, reversedHistory)) == ids);
       CHECK(reversedHistory.shadowedLights == history.shadowedLights);
    }
 
-   SECTION("and a distant light is used if it is bright enough") {
-      // Ten times as far as light 6, at 20 m, so it needs over a hundred times the intensity.
-      lights.push_back(MakePoint(10, rtm::vector_set(0.0f, 0.0f, -200.0f), 20'000.0f));
+   SECTION("and a distant light can come first if it is bright enough") {
+      // A hundred times as far as light 99, at 5 m, so it needs over ten thousand times the intensity.
+      lights.push_back(MakePoint(100, rtm::vector_set(0.0f, 0.0f, -500.0f), 2e6f));
       pk::LightHistory brightHistory;
-      Select(lights, brightHistory);
-      CHECK(Sorted(brightHistory.lights) == Ids{7, 8, 9, 10});
+      CHECK(FindIds(lights, Select(lights, brightHistory)).front() == 100);
+      CHECK(Sorted(brightHistory.shadowedLights) == Ids{99, 100});
    }
 }
 
 
-TEST_CASE("Directional lights are always used, however bright the others", "[renderer][light]") {
+TEST_CASE("Directional lights come first, however bright the others", "[renderer][light]") {
    std::vector<pk::SceneLight> lights;
    for (uint32_t i = 0; i < 6; ++i) {
-      lights.push_back(MakePoint(i, rtm::vector_set(0.0f, 0.0f, -2.0f), 1e6f));
+      lights.push_back(MakePoint(i, rtm::vector_set(0.0f, 0.0f, -2.0f), 1e6f + 1000.0f * static_cast<float>(i)));
    }
    lights.push_back(MakeDirectional(6, 1.0f));
    lights.push_back(MakeDirectional(7, 2.0f));
    pk::LightHistory history;
    const pk::LightSelection selection = Select(lights, history);
-   REQUIRE(selection.lights.size() == 4);
-   CHECK(history.lights[0] == 7);
-   CHECK(history.lights[1] == 6);
+   CHECK(FindIds(lights, selection) == Ids{7, 6, 5, 4, 3, 2, 1, 0});
    // Their shadows are not among those counted here.
    CHECK_FALSE(selection.lights[0].hasShadow);
    CHECK_FALSE(selection.lights[1].hasShadow);
@@ -123,27 +137,26 @@ TEST_CASE("Directional lights are always used, however bright the others", "[ren
 
 
 TEST_CASE("Lights that reach nothing in view are left out", "[renderer][light]") {
-   pk::LightHistory history;
+   const auto select = [](const std::vector<pk::SceneLight>& lights) {
+      pk::LightHistory history;
+      return FindIds(lights, Select(lights, history));
+   };
 
    SECTION("a point light behind the camera, unless its range reaches past it") {
-      Select({MakePoint(0, rtm::vector_set(0.0f, 0.0f, 10.0f), 100.0f, 5.0f), MakePoint(1, rtm::vector_set(0.0f, 0.0f, 10.0f), 100.0f, 15.0f)}, history);
-      CHECK(history.lights == Ids{1});
+      CHECK(select({MakePoint(0, rtm::vector_set(0.0f, 0.0f, 10.0f), 100.0f, 5.0f), MakePoint(1, rtm::vector_set(0.0f, 0.0f, 10.0f), 200.0f, 15.0f)}) == Ids{1});
    }
 
    SECTION("but not one with no range, which reaches everything") {
-      Select({MakePoint(0, rtm::vector_set(0.0f, 0.0f, 1000.0f), 100.0f)}, history);
-      CHECK(history.lights == Ids{0});
+      CHECK(select({MakePoint(0, rtm::vector_set(0.0f, 0.0f, 1000.0f), 100.0f)}) == Ids{0});
    }
 
    SECTION("nor one in view whose range stops short of the camera") {
-      Select({MakePoint(0, rtm::vector_set(0.0f, 0.0f, -100.0f), 100.0f, 5.0f)}, history);
-      CHECK(history.lights == Ids{0});
+      CHECK(select({MakePoint(0, rtm::vector_set(0.0f, 0.0f, -100.0f), 100.0f, 5.0f)}) == Ids{0});
    }
 
    SECTION("a spot light behind the camera that shines away from it") {
       // Both have the range to reach the view, but only the first shines that way.
-      Select({MakeSpot(0, rtm::vector_set(0.0f, 0.0f, 5.0f), 100.0f, 20.0f), MakeSpot(1, rtm::vector_set(0.0f, 0.0f, 5.0f), 100.0f, 20.0f, s_Pi)}, history);
-      CHECK(history.lights == Ids{0});
+      CHECK(select({MakeSpot(0, rtm::vector_set(0.0f, 0.0f, 5.0f), 100.0f, 20.0f), MakeSpot(1, rtm::vector_set(0.0f, 0.0f, 5.0f), 200.0f, 20.0f, s_Pi)}) == Ids{0});
    }
 }
 
@@ -182,53 +195,49 @@ TEST_CASE("Shadows go to the lights with the most effect of each type", "[render
       MakeSpot(5, rtm::vector_set(0.0f, 0.0f, -6.0f), 100.0f),
    };
    pk::LightHistory history;
-   const pk::LightSelection selection = Select(lights, history, {.lightCount = 6, .spotShadowCount = 2, .pointShadowCount = 2});
+   const pk::LightSelection selection = Select(lights, history);
    CHECK(selection.lights.size() == 6);
    CHECK(std::ranges::count(selection.lights, true, &pk::LightSelection::Entry::hasShadow) == 4);
    CHECK(Sorted(history.shadowedLights) == Ids{1, 2, 4, 5});
 }
 
 
-TEST_CASE("A light already chosen gives way only to one with clearly more effect", "[renderer][light]") {
-   constexpr pk::LightLimits limits = {.lightCount = 1, .spotShadowCount = 0, .pointShadowCount = 1};
+TEST_CASE("A light with shadows gives them up only to one with clearly more effect", "[renderer][light]") {
+   constexpr pk::ShadowLimits limits = {.spotCount = 0, .pointCount = 1};
    const auto makeLights = [](const float secondIntensity) {
       return std::vector{MakePoint(0, rtm::vector_set(0.0f, 0.0f, -5.0f), 100.0f), MakePoint(1, rtm::vector_set(0.0f, 0.0f, -5.0f), secondIntensity)};
    };
    pk::LightHistory history;
    Select(makeLights(90.0f), history, limits);
-   REQUIRE(history.lights == Ids{0});
+   REQUIRE(history.shadowedLights == Ids{0});
 
    // A little more is not enough...
    Select(makeLights(110.0f), history, limits);
-   CHECK(history.lights == Ids{0});
    CHECK(history.shadowedLights == Ids{0});
    // ...and a lot more is.
    Select(makeLights(150.0f), history, limits);
-   CHECK(history.lights == Ids{1});
    CHECK(history.shadowedLights == Ids{1});
    // The new one then holds its place in the same way.
    Select(makeLights(90.0f), history, limits);
-   CHECK(history.lights == Ids{1});
+   CHECK(history.shadowedLights == Ids{1});
 
    // Without a history, the one with more effect is chosen at once.
    pk::LightHistory newHistory;
    Select(makeLights(110.0f), newHistory, limits);
-   CHECK(newHistory.lights == Ids{1});
+   CHECK(newHistory.shadowedLights == Ids{1});
 }
 
 
 TEST_CASE("Being very close to the camera does not make a faint light outrank a bright one", "[renderer][light]") {
    pk::LightHistory history;
-   Select({MakePoint(0, rtm::vector_set(0.0f, 0.0f, -0.01f), 1.0f), MakePoint(1, rtm::vector_set(0.0f, 0.0f, -5.0f), 100.0f)}, history, {.lightCount = 1, .spotShadowCount = 0, .pointShadowCount = 0});
-   CHECK(history.lights == Ids{1});
+   Select({MakePoint(0, rtm::vector_set(0.0f, 0.0f, -0.01f), 1.0f), MakePoint(1, rtm::vector_set(0.0f, 0.0f, -5.0f), 100.0f)}, history, {.spotCount = 0, .pointCount = 1});
+   CHECK(history.shadowedLights == Ids{1});
 }
 
 
 TEST_CASE("A scene without lights selects none", "[renderer][light]") {
-   pk::LightHistory history = {.lights = {1, 2}, .shadowedLights = {1}};
+   pk::LightHistory history = {.shadowedLights = {1}};
    const pk::LightSelection selection = Select({}, history);
    CHECK(selection.lights.empty());
-   CHECK(selection.reachingCount == 0);
-   CHECK(history.lights.empty());
    CHECK(history.shadowedLights.empty());
 }

@@ -3,6 +3,7 @@
 #include "Pikzel/Core/JobPool.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Renderer/Buffer.h"
+#include "Pikzel/Renderer/Camera.h"
 #include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/GraphicsDevice.h"
 #include "Pikzel/Renderer/SceneRenderer.h"
@@ -34,8 +35,8 @@
 
 namespace pk = Pikzel;
 
-// How the scene renderer deals with assets it cannot put on the GPU, and with more lights than it has
-// room for. Skipped without a GPU.
+// How the scene renderer deals with assets it cannot put on the GPU, and with many lights. Skipped
+// without a GPU.
 
 namespace {
 
@@ -201,9 +202,9 @@ TEST_CASE("Materials beyond the descriptor pool's capacity fail one by one", "[r
 }
 
 
-// A lamp close to a wall, among more distant lights than there is room for, each brighter than the
-// lamp but far too far away to show. Which lights to use is tested in LightSelectionTests; this is
-// that the ones chosen are those drawn with, and those given shadows.
+// A lamp close to a wall, among many distant lights, each brighter than the lamp but far too far away
+// to show. Which lights get shadows is tested in LightSelectionTests; this is that the ones chosen
+// are those drawn with them.
 TEST_CASE("A nearby lamp lights the scene, and casts shadows, among many distant lights", "[renderer][scenerenderer][light]") {
    const std::unique_ptr<pk::GraphicsDevice> device = TryCreateDevice();
    if (!device) {
@@ -285,6 +286,112 @@ TEST_CASE("A nearby lamp lights the scene, and casts shadows, among many distant
       addMesh(rtm::vector_set(0.0f, 1.0f, -2.0f), 0.3f);
       CHECK(draw() < 10);
    }
+}
+
+
+// Lamps all over a floor that stretches away from the camera, lit from the clusters' lists, and then
+// by every light at every pixel. A light missing from a cluster it reaches would leave a hole in the
+// first, with straight edges.
+TEST_CASE("Lighting from clusters matches lighting by every light", "[renderer][scenerenderer][light][clusters]") {
+   const std::unique_ptr<pk::GraphicsDevice> device = TryCreateDevice();
+   if (!device) {
+      SKIP("No GPU");
+   }
+   pk::JobPool jobs({.name = "Test worker", .threadCount = 1});
+   pk::AssetManager assets({}, jobs);
+   const pk::AssetId mesh = pk::GenerateGuid();
+   const pk::BoundingBox bounds = {.min = rtm::vector_set(-100.0f, 0.0f, -100.0f), .max = rtm::vector_set(300.0f, 0.0f, 300.0f)};
+   assets.Add(
+      mesh,
+      pk::MeshAsset{
+         .name = "Floor",
+         .vertices = {{.position = {-100, 0, -100}, .normal = {0, 1, 0}}, {.position = {-100, 0, 300}, .normal = {0, 1, 0}}, {.position = {300, 0, -100}, .normal = {0, 1, 0}}},
+         .indices = {0, 1, 2},
+         .submeshes = {{.indexCount = 3, .vertexCount = 3, .bounds = bounds}},
+         .bounds = bounds,
+      }
+   );
+
+   pk::Scene scene;
+   scene.Add<pk::SkyLight>(scene.CreateEntity("Sky"), pk::SkyLight{.Intensity = 0.0f});
+   scene.Add<pk::MeshInstance>(scene.CreateEntity("Floor"), pk::MeshInstance{.Mesh = mesh});
+   const auto addLight = [&](const rtm::vector4f position, const pk::Light& light) {
+      const pk::Entity entity = scene.CreateEntity("Light");
+      scene.Get<pk::Transform>(entity) = {.Translation = position, .Rotation = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), -1.2f)};
+      scene.Add<pk::Light>(entity, light);
+   };
+   // One with no range, which is in no cluster.
+   addLight(rtm::vector_set(0.0f, 5.0f, -10.0f), {.Type = pk::LightType::Point, .Intensity = 5.0f});
+   for (int row = 0; row < 15; ++row) {
+      for (int column = 0; column < 10; ++column) {
+         const pk::LightType type = (row + column) % 2 == 0 ? pk::LightType::Point : pk::LightType::Spot;
+         // The first rows are around and behind the camera.
+         const rtm::vector4f position = rtm::vector_set(4.0f * static_cast<float>(column) - 18.0f, 1.0f, 6.0f - 4.0f * static_cast<float>(row));
+         addLight(position, {.Type = type, .Intensity = 10.0f, .Range = 4.0f, .OuterConeAngle = 0.9f});
+      }
+   }
+   scene.UpdateWorldTransforms();
+
+   pk::SceneRenderer renderer(*device, assets, {.colorFormat = pk::Format::RGBA8Unorm});
+   renderer.LoadAssets(scene);
+   constexpr uint32_t width = 128;
+   constexpr uint32_t height = 72;
+   const pk::Texture color(*device, {.width = width, .height = height, .format = pk::Format::RGBA8Unorm, .usage = pk::TextureUsage::ColorAttachment});
+   const pk::Texture depth(*device, {.width = width, .height = height, .format = pk::Format::D32Float, .usage = pk::TextureUsage::DepthAttachment});
+   const uint32_t alignment = device->GetTextureCopyRowAlignment();
+   const uint32_t rowPitch = (width * 4 + alignment - 1) / alignment * alignment;
+   const pk::Buffer readback(*device, pk::BufferSettings{.size = rowPitch * height, .isHostReadable = true});
+   // The red channel of each pixel.
+   const auto draw = [&](pk::SceneView view) {
+      const rtm::vector4f target = rtm::vector_set(3.0f, 0.0f, -10.0f);
+      view.position = rtm::vector_set(0.0f, 2.0f, 0.0f);
+      view.forward = rtm::vector_normalize3(rtm::vector_sub(target, view.position));
+      view.viewMatrix = pk::CreateLookAtMatrix(view.position, target, rtm::vector_set(0.0f, 1.0f, 0.0f));
+      view.ev100 = 0.0f;
+      view.bloomStrength = 0.0f;
+      view.isAmbientOcclusionEnabled = false;
+      device->RunCommands([&](pk::CommandList& commands) {
+         using enum pk::TextureState;
+         commands.TransitionTexture(color, Undefined, ColorAttachment);
+         commands.TransitionTexture(depth, Undefined, DepthAttachment);
+         renderer.BeginFrame(scene, commands, 0);
+         renderer.Render(scene, view, commands, color.GetRenderTarget(), depth.GetRenderTarget());
+         commands.TransitionTexture(color, ColorAttachment, CopySource);
+         commands.CopyTextureToBuffer(color, {.width = width, .height = height}, readback, rowPitch);
+      });
+      std::vector<std::byte> bytes(rowPitch * height);
+      readback.Read(bytes);
+      std::vector<int> pixels;
+      for (uint32_t y = 0; y < height; ++y) {
+         for (uint32_t x = 0; x < width; ++x) {
+            pixels.push_back(static_cast<int>(bytes[y * rowPitch + x * 4]));
+         }
+      }
+      return pixels;
+   };
+   const auto getLargestDifference = [](const std::vector<int>& a, const std::vector<int>& b) {
+      int largest = 0;
+      for (std::size_t i = 0; i < a.size(); ++i) {
+         largest = std::max(largest, std::abs(a[i] - b[i]));
+      }
+      return largest;
+   };
+
+   pk::SceneView clustered;
+   SECTION("At full resolution") {
+   }
+   SECTION("At half resolution, where the lighting's pixels are not the output's") {
+      clustered.renderScale = 0.5f;
+   }
+   pk::SceneView unclustered = clustered;
+   unclustered.isLightClusteringEnabled = false;
+
+   const std::vector<int> pixels = draw(clustered);
+   // The lights are added in the same order both ways, so only rounding may differ.
+   CHECK(getLargestDifference(pixels, draw(unclustered)) <= 1);
+   // There is something to compare: pools of light, and gaps between them.
+   CHECK(std::ranges::max(pixels) > 150);
+   CHECK(std::ranges::min(pixels) < 50);
 }
 
 

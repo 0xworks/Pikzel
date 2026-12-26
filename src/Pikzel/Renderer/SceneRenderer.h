@@ -43,6 +43,8 @@ struct SkyLight;
 struct Frame;
 struct Frustum;
 struct MeshInstance;
+struct LightClusters;
+struct LightClusterView;
 class RenderTarget;
 struct ScissorRect;
 
@@ -320,6 +322,11 @@ private:
    struct ViewResources {
       Buffer frameConstants;
       DescriptorSet frameSet;
+      // The view's lights, its light clusters and their lists (see LightClusters.h). Like
+      // lineVertices, made when first needed and replaced by bigger ones when outgrown.
+      std::optional<Buffer> lights;
+      std::optional<Buffer> lightClusters;
+      std::optional<Buffer> lightIndices;
       std::vector<Buffer> shadowPassBuffers;
       std::vector<DescriptorSet> shadowPassSets;
       // The depth prepass's constants (the camera's view-projection) and frame set.
@@ -480,6 +487,10 @@ private:
    // SceneView::isSkeletonViewEnabled), and the view's debug lines, inside the tone mapping
    // pass.
    void DrawLines(const Scene& scene, const SceneView& view, const rtm::matrix4x4f& viewProjection, CommandList& commandList, std::optional<Buffer>& vertexBuffer);
+
+   // Lists the lights that reach each cluster of the view, all but the first unboundedCount (see
+   // BuildLightClusters), writes the lights and the lists for the GPU to read, and returns the lists.
+   LightClusters WriteLights(ViewResources& resources, std::span<const LightSelection::Entry> lights, std::size_t unboundedCount, const LightClusterView& view);
 
    // Makes the view's HDR target, bloom chain and scene colour chain for a target of this size,
    // if it has none of that size yet, and points its descriptor sets at them. With more than
@@ -653,10 +664,10 @@ private:
    std::vector<SceneLight> m_SceneLights;
    // What each view was last lit with (see LightHistory). Views have no names, so one is taken to
    // be the same as the last frame's in the same place in the order of Render calls. If it is not,
-   // the only harm is that lights of about equal effect may be chosen differently.
+   // the only harm is that, of lights of about equal effect, others may have the shadows.
    std::vector<LightHistory> m_LightHistories;
 
-   bool m_HasWarnedAboutLightCount = false;
+   bool m_HasWarnedAboutLightClusters = false;
    bool m_HasWarnedAboutSkyLightCount = false;
    bool m_HasWarnedAboutSpotCone = false;
    bool m_HasWarnedAboutSkinJoints = false;

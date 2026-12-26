@@ -97,6 +97,7 @@ ProjectThumbnailCapture::Render(const Scene& scene, const SceneView& view, Comma
    SceneView thumbnailView = view;
    thumbnailView.debugLines = {};
    thumbnailView.isCascadeViewEnabled = false;
+   thumbnailView.isLightClusterViewEnabled = false;
    thumbnailView.isSkeletonViewEnabled = false;
    m_SceneRenderer.Render(scene, thumbnailView, commandList, m_ColorTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget());
 

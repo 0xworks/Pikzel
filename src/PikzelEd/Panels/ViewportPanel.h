@@ -330,6 +330,7 @@ private:
    float m_AmbientOcclusionStrength = 1.0f;
    bool m_IsAmbientOcclusionViewEnabled = false;
    bool m_IsCascadeViewEnabled = false;
+   bool m_IsLightClusterViewEnabled = false;
    bool m_IsSkeletonViewEnabled = false;
    bool m_IsIKViewEnabled = false;
    bool m_IsPhysicsViewEnabled = false;

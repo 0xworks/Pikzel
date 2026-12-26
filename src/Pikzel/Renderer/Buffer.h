@@ -45,8 +45,9 @@ struct BufferSettings {
 
    // The size in bytes of one element, for a buffer that shaders read or write as an array
    // of structs (ShaderResource or Storage usage). Elements are laid out as the shader's
-   // struct is. The engine's shaders use structs of scalars and float4s only, which the
-   // structured buffer rules of Vulkan and D3D12 both pack without padding.
+   // struct is. The engine's shaders use structs of scalars and float4s, which the structured
+   // buffer rules of Vulkan and D3D12 both pack without padding, or pad them to be the same on
+   // both (see GpuLight).
    uint32_t structureStride = 0;
 
    // Where the buffer's memory lives, which decides how the CPU fills it:
