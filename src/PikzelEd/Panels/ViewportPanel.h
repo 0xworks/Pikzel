@@ -3,6 +3,7 @@
 #include "Pikzel/Asset/ModelData.h"
 #include "Pikzel/Renderer/AutoExposure.h"
 #include "Pikzel/Renderer/Buffer.h"
+#include "Pikzel/Renderer/CommandList.h"
 #include "Pikzel/Renderer/DebugLine.h"
 #include "Pikzel/Renderer/Format.h"
 #include "Pikzel/Renderer/Texture.h"
@@ -17,16 +18,17 @@
 #include "PikzelEd/ViewportGrid.h"
 #include "PikzelImGui/ImGuiRenderer.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace Pikzel {
 
 class CameraSystem;
-class CommandList;
 class GraphicsDevice;
 class JiggleSystem;
 class SceneRenderer;
@@ -77,13 +79,14 @@ struct ViewportExposure {
 // Picking
 // -------
 // Clicking the viewport selects the entity under the mouse; Ctrl+click adds it to the selection, or
-// takes it out. The scene renderer draws entity
-// ids into an integer texture (SceneRenderer::RenderEntityIds), only at the clicked pixel,
-// and that pixel is copied into a buffer the CPU can read. The CPU cannot read it at once: the
-// GPU runs a frame or two behind. Each frame in flight has its own buffer, and a frame's
-// buffer is read when its in-flight slot comes round again, by which time the swap chain has
-// waited for the GPU to finish that frame. The selection therefore changes a couple of frames
-// after the click, which is not noticeable, and nothing ever waits for the GPU.
+// takes it out. Shift+left drag selects every entity visible in a box, and Ctrl+Shift+left drag adds
+// them. A click is a box of one pixel, so both work the same way: the scene renderer draws entity ids
+// into an integer texture (SceneRenderer::RenderEntityIds), only inside the box, and those pixels
+// are copied into a buffer the CPU can read. The CPU cannot read it at once: the GPU runs a frame or
+// two behind. Each pick has a buffer of its own, which is read when its frame's in-flight slot comes
+// round again, by which time the swap chain has waited for the GPU to finish that frame. The
+// selection therefore changes a couple of frames after the click, which is not noticeable, and
+// nothing ever waits for the GPU.
 //
 // Camera preview
 // --------------
@@ -206,10 +209,14 @@ private:
    void DrawPreview(const Scene& scene, Entity camera, ImVec2 imagePosition, ImVec2 imageSize);
    // Renders the scene through camera into the preview's textures.
    void RenderPreview(const Scene& scene, Entity camera, CommandList& commandList);
-   // Records the entity id pass for the requested pick, and the copy of its pixel.
+   // Records the entity id pass for the requested pick, and the copy of its pixels.
    void RecordPick(const Scene& scene, CommandList& commandList, uint32_t inFlightIndex);
-   // Reads the entity a pick made with this in-flight slot found, if there was one.
-   void CollectPick(const Scene& scene, uint32_t inFlightIndex);
+   // Reads the ids a pick made with this in-flight slot found, if there was one.
+   void CollectPick(uint32_t inFlightIndex);
+   // Starts, draws and ends a box select, over the image at position and size. Called right after the
+   // button that takes the viewport's mouse. isActive is whether the button is held, and isDrag
+   // whether the mouse has strayed far enough since it was pressed not to be a click.
+   void UpdateBoxSelect(const EditorContext& context, bool isActive, bool isDrag, ImVec2 position, ImVec2 size);
    void HandleGizmoShortcuts();
    // Draws a dot at the middle of each of entity's jiggle colliders, over the image at
    // position and size, and returns the one under the mouse, if any. Empty unless the IK view is
@@ -272,8 +279,8 @@ private:
    bool m_IsPreviewPlaced = false;
 
    EditorCamera m_Camera;
-   // Whether the camera was being moved by a drag that started in the viewport, as of the end
-   // of the last frame. While it is, the gizmo ignores the mouse.
+   // Whether a drag that started in the viewport was moving the camera, or selecting a box, as of
+   // the end of the last frame. While it is, the gizmo ignores the mouse.
    bool m_IsCameraMoving = false;
    TransformGizmo m_Gizmo;
    EntityEditRecorder m_GizmoEditRecorder;
@@ -285,30 +292,50 @@ private:
    // JiggleDebug::colliderJoints). Kept between frames only to reuse their memory.
    std::vector<Transform> m_ColliderJoints;
 
-   // A pixel of the viewport's textures that was clicked, to be picked from in the next
-   // Render.
+   // What a pick does to the selection with the entities it finds.
+   enum class PickMode {
+      // A click or box: selects them alone, or nothing if there are none.
+      Replace,
+      // Ctrl+click: adds the entity, or takes it out.
+      Toggle,
+      // Ctrl+Shift+drag: adds them.
+      Add,
+   };
+   // A click, or a box dragged, to be picked from in the next Render.
    struct PickRequest {
-      uint32_t x = 0;
-      uint32_t y = 0;
-      // Whether Ctrl was held, to add what is found to the selection or take it out, rather than
-      // selecting it alone. Kept with the pick, as the key may be up by the time it is read back.
-      bool isToggle = false;
+      // Opposite corners, the same for a click, in pixels of the image.
+      std::array<float, 2> from = {0.0f, 0.0f};
+      std::array<float, 2> to = {0.0f, 0.0f};
+      PickMode mode = PickMode::Replace;
    };
    std::optional<PickRequest> m_PickRequest;
-   // Per frame in flight: a buffer the clicked pixel's id is copied into, and the pick recorded in
-   // that frame that awaits reading, if there is one.
-   std::vector<Buffer> m_PickBuffers;
-   std::vector<std::optional<PickRequest>> m_PendingPicks;
-   // The bytes between rows in the pick buffers. One row is copied, but the copy still needs
-   // an aligned row pitch.
-   uint32_t m_PickRowPitch = 0;
-   // A finished pick's result, for OnImGui to make the selection: the entity clicked, or null
-   // for empty space.
+   // A pick that has been recorded and awaits reading, with the buffer its ids are copied into. The
+   // buffer is made for the pick, since a box over a 4K viewport needs 32 MB, which would be a waste
+   // to keep for each frame in flight.
+   struct PendingPick {
+      Buffer buffer;
+      ScissorRect region;
+      // The bytes between rows in the buffer.
+      uint32_t rowPitch = 0;
+      PickMode mode = PickMode::Replace;
+   };
+   // One per frame in flight.
+   std::vector<std::optional<PendingPick>> m_PendingPicks;
+   // A finished pick's result, for OnImGui to make the selection.
    struct PickResult {
-      Entity entity;
-      bool isToggle = false;
+      std::unordered_set<uint32_t> ids;
+      PickMode mode = PickMode::Replace;
    };
    std::optional<PickResult> m_PickResult;
+   // A left drag that began with Shift held, until the button is released or Esc cancels it. It is a
+   // click until the mouse strays far enough.
+   struct BoxSelect {
+      // Where it began, relative to the image, in ImGui's display units.
+      ImVec2 start = {0.0f, 0.0f};
+      // Whether Ctrl was held then. Kept, like Shift, as the keys may be up before the button is.
+      bool isAdding = false;
+   };
+   std::optional<BoxSelect> m_BoxSelect;
    // The active entity and its descendants, as of OnImGui, for Render to outline, and the other
    // selected entities and theirs, which are outlined more faintly. Selecting a model's root
    // outlines the whole model.

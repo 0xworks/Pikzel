@@ -11,6 +11,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/EntityEdits.h"
+#include "PikzelEd/EntityPicking.h"
 #include "PikzelEd/Toasts.h"
 #include "PikzelImGui/AssetDragDrop.h"
 #include "PikzelImGui/DuotoneIcons.h"
@@ -146,12 +147,6 @@ ViewportPanel::ViewportPanel(GraphicsDevice& device, const ImGuiRenderer& imGuiR
 , m_PendingPicks(framesInFlight)
 , m_AutoExposure(device, framesInFlight)
 , m_PreviewAutoExposure(device, framesInFlight) {
-   // One 4-byte id, in a row padded to the alignment copies need.
-   const uint32_t alignment = device.GetTextureCopyRowAlignment();
-   m_PickRowPitch = (static_cast<uint32_t>(sizeof(uint32_t)) + alignment - 1) / alignment * alignment;
-   for (uint32_t i = 0; i < framesInFlight; ++i) {
-      m_PickBuffers.emplace_back(device, BufferSettings{.size = m_PickRowPitch, .isHostReadable = true});
-   }
 }
 
 
@@ -159,7 +154,7 @@ void
 ViewportPanel::RenderScene(const Scene& scene, const std::span<const DebugLine> debugLines, CommandList& commandList, const uint32_t inFlightIndex, const ViewportGameUi* gameUi) {
    // Before anything else: a pick made in this slot's previous frame is finished now, even if
    // the panel is hidden this frame.
-   CollectPick(scene, inFlightIndex);
+   CollectPick(inFlightIndex);
 
    if (!m_IsImagePlaced) {
       return;
@@ -439,13 +434,7 @@ ViewportPanel::RenderPreview(const Scene& scene, const Entity camera, CommandLis
 
 void
 ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, const uint32_t inFlightIndex) {
-   // The panel may have been resized since the click.
-   const ScissorRect pixel = {
-      .x = static_cast<int32_t>(std::min(m_PickRequest->x, m_EntityIdTexture.GetWidth() - 1)),
-      .y = static_cast<int32_t>(std::min(m_PickRequest->y, m_EntityIdTexture.GetHeight() - 1)),
-      .width = 1,
-      .height = 1,
-   };
+   const ScissorRect region = GetPickRegion(m_PickRequest->from, m_PickRequest->to, m_EntityIdTexture.GetWidth(), m_EntityIdTexture.GetHeight());
 
    // The id pass reuses the depth texture, which the scene was just rendered into: the
    // DepthAttachment-to-DepthAttachment barrier orders the id pass's depth writes after the
@@ -455,26 +444,78 @@ ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, const ui
    commandList.TransitionTexture(m_EntityIdTexture, m_IsEntityIdTextureNew ? TextureState::Undefined : TextureState::CopySource, TextureState::ColorAttachment);
    m_IsEntityIdTextureNew = false;
 
-   m_SceneRenderer.RenderEntityIds(scene, GetSceneView(scene), commandList, m_EntityIdTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), pixel);
+   m_SceneRenderer.RenderEntityIds(scene, GetSceneView(scene), commandList, m_EntityIdTexture.GetRenderTarget(), m_DepthTexture.GetRenderTarget(), region);
 
    commandList.TransitionTexture(m_EntityIdTexture, TextureState::ColorAttachment, TextureState::CopySource);
-   commandList.CopyTextureToBuffer(m_EntityIdTexture, pixel, m_PickBuffers[inFlightIndex], m_PickRowPitch);
-   m_PendingPicks[inFlightIndex] = m_PickRequest;
+   // Copies need each row of 4-byte ids to start at an aligned address.
+   const uint32_t alignment = m_Device.GetTextureCopyRowAlignment();
+   const uint32_t rowPitch = (region.width * static_cast<uint32_t>(sizeof(uint32_t)) + alignment - 1) / alignment * alignment;
+   Buffer buffer(m_Device, {.size = static_cast<uint64_t>(rowPitch) * region.height, .isHostReadable = true});
+   commandList.CopyTextureToBuffer(m_EntityIdTexture, region, buffer, rowPitch);
+   m_PendingPicks[inFlightIndex] = PendingPick{.buffer = std::move(buffer), .region = region, .rowPitch = rowPitch, .mode = m_PickRequest->mode};
 }
 
 
 void
-ViewportPanel::CollectPick(const Scene& scene, const uint32_t inFlightIndex) {
-   const std::optional<PickRequest> pick = std::exchange(m_PendingPicks[inFlightIndex], std::nullopt);
+ViewportPanel::CollectPick(const uint32_t inFlightIndex) {
+   const std::optional<PendingPick> pick = std::exchange(m_PendingPicks[inFlightIndex], std::nullopt);
    if (!pick) {
       return;
    }
 
-   uint32_t id = 0;
-   m_PickBuffers[inFlightIndex].Read(std::as_writable_bytes(std::span(&id, 1)));
-   // Ids are handles plus one, with 0 for empty space (see SceneRenderer::RenderEntityIds).
-   // The entity may have been destroyed since, in which case nothing is found.
-   m_PickResult = PickResult{.entity = id == 0 ? Entity{} : scene.FindEntityByHandle(id - 1), .isToggle = pick->isToggle};
+   PickResult result = {.mode = pick->mode};
+   std::vector<uint32_t> row(pick->region.width);
+   for (uint32_t y = 0; y < pick->region.height; ++y) {
+      pick->buffer.Read(std::as_writable_bytes(std::span(row)), static_cast<uint64_t>(y) * pick->rowPitch);
+      CollectEntityIds(row, result.ids);
+   }
+   m_PickResult = std::move(result);
+}
+
+
+void
+ViewportPanel::UpdateBoxSelect(const EditorContext& context, const bool isActive, const bool isDrag, const ImVec2 position, const ImVec2 size) {
+   // Not where a click would not select: while it gives the game the mouse, or the game has it.
+   const bool isSelecting = !m_CapturesOnClick && !context.isInputCaptured;
+   const ImGuiIO& io = ImGui::GetIO();
+   const ImVec2 mouse = {io.MousePos.x - position.x, io.MousePos.y - position.y};
+   // A left press while another button already holds the viewport, to fly with Shift say, does not
+   // activate it again, so it starts no box.
+   if (isSelecting && io.KeyShift && ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+      m_BoxSelect = BoxSelect{.start = mouse, .isAdding = io.KeyCtrl};
+   }
+   if (!m_BoxSelect) {
+      return;
+   }
+   // ImGui lets go of the button on Esc as well, so the rest of the drag does not move the camera.
+   if (!isSelecting || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+      m_BoxSelect.reset();
+      return;
+   }
+
+   const ImVec2 start = m_BoxSelect->start;
+   if (isActive) {
+      if (isDrag) {
+         const ImVec2 end = {std::clamp(mouse.x, 0.0f, size.x), std::clamp(mouse.y, 0.0f, size.y)};
+         const ImVec2 min = {position.x + std::min(start.x, end.x), position.y + std::min(start.y, end.y)};
+         const ImVec2 max = {position.x + std::max(start.x, end.x), position.y + std::max(start.y, end.y)};
+         ImDrawList* drawList = ImGui::GetWindowDrawList();
+         drawList->AddRectFilled(min, max, ImGui::GetColorU32(Theme::WithAlpha(Theme::Accent, 0.15f)));
+         drawList->AddRect(min, max, ImGui::GetColorU32(Theme::Accent), 0.0f, 1_lp);
+      }
+      return;
+   }
+   if (isDrag && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+      // As for a click, the gizmo goes back to the entity.
+      m_SelectedCollider.reset();
+      const ImVec2 scale = io.DisplayFramebufferScale;
+      m_PickRequest = PickRequest{
+         .from = {start.x * scale.x, start.y * scale.y},
+         .to = {mouse.x * scale.x, mouse.y * scale.y},
+         .mode = m_BoxSelect->isAdding ? PickMode::Add : PickMode::Replace,
+      };
+   }
+   m_BoxSelect.reset();
 }
 
 
@@ -570,12 +611,22 @@ ViewportPanel::OnImGui(EditorContext& context) {
       HandleGizmoShortcuts();
    }
    // A pick finished since the last frame: select what it found, or nothing if it found
-   // empty space. A Ctrl+click on empty space, most likely a near miss, changes nothing.
+   // empty space. A Ctrl+click on empty space, most likely a near miss, changes nothing, and nor
+   // does adding an empty box.
    if (const std::optional<PickResult> pick = std::exchange(m_PickResult, std::nullopt)) {
-      if (!pick->isToggle) {
-         context.selection.Set(pick->entity);
-      } else if (!pick->entity.IsNull()) {
-         context.selection.Toggle(pick->entity);
+      std::vector<Entity> entities = FindPickedEntities(context.scene, pick->ids);
+      switch (pick->mode) {
+         case PickMode::Replace:
+            context.selection.Set(std::move(entities));
+            break;
+         case PickMode::Toggle:
+            for (const Entity entity : entities) {
+               context.selection.Toggle(entity);
+            }
+            break;
+         case PickMode::Add:
+            context.selection.Add(entities);
+            break;
       }
    }
 
@@ -611,7 +662,7 @@ ViewportPanel::OnImGui(EditorContext& context) {
    if (m_SelectedCollider && *m_SelectedCollider >= m_ColliderJoints.size()) {
       m_SelectedCollider.reset();
    }
-   if (m_SelectedCollider && !context.isInputCaptured && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
+   if (m_SelectedCollider && !m_BoxSelect && !context.isInputCaptured && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
       m_SelectedCollider.reset();
    }
 
@@ -670,7 +721,7 @@ ViewportPanel::OnImGui(EditorContext& context) {
       isHovered = ImGui::IsItemHovered();
       isActive = ImGui::IsItemActive();
 
-      // A left click that did not turn into a drag (an orbit) picks the entity under the
+      // A left click that did not turn into a drag (an orbit, or a box) picks the entity under the
       // mouse. The button reports the click when the button is released over it. How far
       // the mouse strayed while held is checked, rather than where it ended up, so an orbit
       // that comes back to where it started does not count as a click.
@@ -686,12 +737,10 @@ ViewportPanel::OnImGui(EditorContext& context) {
          // Picking something else, or nothing, hands the gizmo back to the entity.
          m_SelectedCollider.reset();
          const ImVec2 mouse = ImGui::GetMousePos();
-         m_PickRequest = PickRequest{
-            .x = static_cast<uint32_t>(std::max(0.0f, (mouse.x - position.x) * framebufferScale.x)),
-            .y = static_cast<uint32_t>(std::max(0.0f, (mouse.y - position.y) * framebufferScale.y)),
-            .isToggle = clickIo.KeyCtrl,
-         };
+         const std::array<float, 2> pixel = {(mouse.x - position.x) * framebufferScale.x, (mouse.y - position.y) * framebufferScale.y};
+         m_PickRequest = PickRequest{.from = pixel, .to = pixel, .mode = clickIo.KeyCtrl ? PickMode::Toggle : PickMode::Replace};
       }
+      UpdateBoxSelect(context, isActive, isDrag, position, size);
    }
    m_IsCameraMoving = isActive;
 
@@ -719,9 +768,11 @@ ViewportPanel::OnImGui(EditorContext& context) {
    // the mouse looks around, WASD moves, Q and E go down and up, Shift goes faster, and the
    // wheel sets the speed. The keys only count while the right button is held, so they stay
    // free for other uses. Through the game camera, the editor camera stays where it is: moving
-   // it unseen would only be confusing when switching back.
+   // it unseen would only be confusing when switching back. It also stays put while a box is being
+   // dragged, so that what is in the box does not move.
    const ImGuiIO& io = ImGui::GetIO();
-   const bool isCameraControlled = (isActive || isHovered) && !isViewingGameCamera;
+   const bool isCameraFixed = isViewingGameCamera || m_BoxSelect;
+   const bool isCameraControlled = (isActive || isHovered) && !isCameraFixed;
    const bool isFlying = isCameraControlled && isActive && ImGui::IsMouseDown(ImGuiMouseButton_Right);
    const auto axis = [isFlying](const ImGuiKey negative, const ImGuiKey positive) {
       if (!isFlying) {
@@ -733,7 +784,7 @@ ViewportPanel::OnImGui(EditorContext& context) {
    m_Camera.Update({
       .deltaX = isDragging ? io.MouseDelta.x : 0.0f,
       .deltaY = isDragging ? io.MouseDelta.y : 0.0f,
-      .scroll = (isHovered || isFlying) && !isViewingGameCamera ? io.MouseWheel : 0.0f,
+      .scroll = (isHovered || isFlying) && !isCameraFixed ? io.MouseWheel : 0.0f,
       .isOrbiting = isDragging && !isFlying && ImGui::IsMouseDown(ImGuiMouseButton_Left),
       .isPanning = isDragging && !isFlying && ImGui::IsMouseDown(ImGuiMouseButton_Middle),
       .isFlying = isFlying,

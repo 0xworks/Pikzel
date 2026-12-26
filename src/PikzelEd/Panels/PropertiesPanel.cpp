@@ -316,7 +316,7 @@ PropertiesPanel::OnImGui(EditorContext& context) {
    bool isChanged = false;
    if (const std::size_t count = context.selection.GetEntities().size(); count > 1) {
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-      ImGui::TextWrapped("%s", std::format("{} entities are selected. These are the properties of {}, the last one clicked, and editing them changes only it.", count, GetEntityLabel(scene, entity)).c_str());
+      ImGui::TextWrapped("%s", std::format("{} entities are selected. These are the properties of {}, the active one, and editing them changes only it.", count, GetEntityLabel(scene, entity)).c_str());
       ImGui::Spacing();
    }
    std::string editDescription = std::format("Edit {}", GetEntityLabel(scene, entity));

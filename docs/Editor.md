@@ -12,7 +12,7 @@ Without a project, the editor starts with the project launcher (see [Choosing a 
 
 The editor is split in two. `src/PikzelEd` is the editor program: its panels, viewport, undo history and project handling. `src/PikzelImGui` is a static library holding what any program with an ImGui interface built on the engine needs: the ImGui layer and its renderer backend, the theme and fonts, the standard widgets, and the widgets for described fields. Code inside an executable cannot be linked by another program, so keeping these in a library lets examples and other tools (the `NodeGraph` example's graph editor, a future asset viewer) look and behave like the editor without linking it. `examples/HelloImGui` is the smallest such program: an `ImGuiLayer` over a window and swap chain, and a struct edited through `DrawField`. The engine library itself has no ImGui dependency.
 
-Within `src/PikzelEd`, the code that changes a document but draws nothing is a small static library of its own, `PikzelEdCore`: `EditorContext`, `EntitySelection`, `UndoHistory`, `SnapshotHistory`, the entity edits and commands, the prefab edits, `EntityClipboard`, `GroupTransform`, `Autosave` and `DocumentFile`. The queue of asset compiles, `AssetCompileQueue`, is there too. The editor links it, and so do the unit tests (`tests/Editor`), which could not link code inside the editor's executable. This is the code that can lose a user's work if it is wrong, so it is the part most worth testing. It links the engine and the asset pipeline and not ImGui, so using ImGui in it fails to build. `EditorDocument` stays in the executable, since it asks ImGui and the gizmo whether an edit is under way.
+Within `src/PikzelEd`, the code that changes a document but draws nothing is a small static library of its own, `PikzelEdCore`: `EditorContext`, `EntitySelection`, `EntityPicking`, `UndoHistory`, `SnapshotHistory`, the entity edits and commands, the prefab edits, `EntityClipboard`, `GroupTransform`, `Autosave` and `DocumentFile`. The queue of asset compiles, `AssetCompileQueue`, is there too. The editor links it, and so do the unit tests (`tests/Editor`), which could not link code inside the editor's executable. This is the code that can lose a user's work if it is wrong, so it is the part most worth testing. It links the engine and the asset pipeline and not ImGui, so using ImGui in it fails to build. `EditorDocument` stays in the executable, since it asks ImGui and the gizmo whether an edit is under way.
 
 | Type | File | Responsibility |
 |---|---|---|
@@ -45,6 +45,7 @@ Within `src/PikzelEd`, the code that changes a document but draws nothing is a s
 | `DrawFileChangePopup`, `DrawFileChangeNotice` | `PikzelEd/FileChangeControls.h` | How the editor and its panels tell the user of that, and ask what to do. |
 | `UndoHistory`, `EntityEditRecorder` | `PikzelEd/UndoHistory.h` | Undo and redo steps, as before-and-after entity snapshots; turning in-place edits into steps. |
 | `EntitySelection` | `PikzelEd/EntitySelection.h` | The entities selected in a document, one of them active (see [Selecting several entities](#selecting-several-entities)). |
+| `GetPickRegion`, `CollectEntityIds`, `FindPickedEntities` | `PikzelEd/EntityPicking.h` | The parts of picking that need no GPU: which pixels a click or box covers, and which entities the ids in them are (see [Picking](#picking)). |
 | `EntityClipboard` | `PikzelEd/EntityClipboard.h` | The entities last cut or copied, shared by the editor's documents (see [Copy and paste](#copy-and-paste)). |
 | `CreateEntity`, `DuplicateEntities`, `DeleteEntities`, `ReparentEntities`, `PasteEntities` | `PikzelEd/EntityEdits.h` | Creating, duplicating, deleting, reparenting, copying and pasting entities, each as one undo step; also adding prefab instances and reverting their overrides. |
 | `CreatePrefabFromEntity`, `ApplyInstanceToPrefab`, `UpdateChangedPrefabInstances` | `PikzelEd/PrefabEdits.h` | Making a prefab from an entity, applying an instance to its prefab, and having the scene's instances follow a changed prefab, each as one undo step (see [Prefabs](#prefabs)). |
@@ -170,7 +171,7 @@ An `ImTextureID` is the address of the `DescriptorSet` that binds the texture. `
 The scene is rendered off screen into a texture the size of the viewport panel, and the panel draws that texture as an ImGui image. Each frame has two steps, because ImGui decides layout while the UI is built, but GPU work is recorded only once a frame begins:
 
 1. While the UI is built, `ViewportPanel::OnImGui` works out the panel's size, recreates the textures if it changed, places the image, draws the transform gizmo, and handles camera input and clicks.
-2. In the frame, `ViewportPanel::RenderScene` renders the scene into the texture, outlines the selection (see [The selection outline](#the-selection-outline)), and, after a click, runs the entity id pass (see [Picking](#picking)).
+2. In the frame, `ViewportPanel::RenderScene` renders the scene into the texture, outlines the selection (see [The selection outline](#the-selection-outline)), and, after a click or a box select, runs the entity id pass (see [Picking](#picking)).
 
 ```
 BeginFrame (ImGui)  ->  build UI  ->  UpdateWorldTransforms  ->  SwapChain::BeginFrame
@@ -188,6 +189,8 @@ Camera input comes from an invisible button covering the panel. Once a drag star
 | Input | Action |
 |---|---|
 | Left drag | Orbit around the target |
+| Shift + left drag | Select what is in the box (see [Box select](#box-select)); the camera stays still |
+| Ctrl + Shift + left drag | Add what is in the box to the selection |
 | Middle drag | Pan: move the target across the view |
 | Wheel | Zoom toward or away from the target |
 | Right drag | Fly: look around from where the camera is |
@@ -243,19 +246,31 @@ Clicking an entity in the viewport selects it; clicking empty space clears the s
 
 **Finding what is under the mouse.** There are two usual ways. One casts a ray from the camera through the mouse and intersects it with every mesh's triangles on the CPU. That needs a CPU copy of all the geometry, an acceleration structure (a bounding volume hierarchy) to be fast in a large scene, and a CPU repeat of anything the GPU does to vertices, such as skinning once characters animate. The other asks the GPU, which already knows exactly what it drew: render each entity's id instead of its color, and read back the pixel under the mouse. Pikzel does the second. It needs no extra data, and it picks exactly what is visible, including through the holes in cut-out materials.
 
-`SceneRenderer::RenderEntityIds` draws every mesh into an `R32Uint` texture, writing the entity's handle plus one, so that the cleared value 0 means "nothing". It reuses the shadow pass's vertex shader, since it too needs only positions and texture coordinates, with the camera's view-projection in place of a light's; its fragment shader tests cut-out alpha and returns the id. Blended surfaces are drawn as if opaque, so clicking a window picks the window. The pass runs only on the frame after a click, and a one-pixel scissor rectangle around the mouse means only that pixel is shaded: the cost is little more than transforming the vertices.
+`SceneRenderer::RenderEntityIds` draws every mesh into an `R32Uint` texture, writing the entity's handle plus one, so that the cleared value 0 means "nothing". It reuses the shadow pass's vertex shader, since it too needs only positions and texture coordinates, with the camera's view-projection in place of a light's; its fragment shader tests cut-out alpha and returns the id. Blended surfaces are drawn as if opaque, so clicking a window picks the window. The pass runs only on the frame after a click or a box select, and a scissor rectangle means only the pixels asked for are shaded: for a click, which is one pixel, the cost is little more than transforming the vertices.
 
 **Getting the result back.** The CPU cannot read GPU memory the moment a command is recorded: the frame has not run yet, and the GPU runs a frame or two behind. Waiting for it (`WaitIdle`) would stall the editor for a frame on every click. Instead:
 
-1. The clicked pixel is copied (`CommandList::CopyTextureToBuffer`) into a small host-readable buffer, one per frame in flight.
+1. The clicked pixel, or the box's pixels, are copied (`CommandList::CopyTextureToBuffer`) into a host-readable buffer made for the pick.
 2. When that in-flight slot comes round again, `SwapChain::BeginFrame` has already waited for the GPU to finish the frame that used it, so `ViewportPanel::RenderScene` reads the buffer then (`CollectPick`).
-3. The next time the UI is built, the selection changes to the entity found, or has it added or taken out if Ctrl was held when the click was made.
+3. The next time the UI is built, the ids are turned into entities, and the selection changes to them, or has them added or taken out if Ctrl was held.
 
 The selection therefore changes two or three frames after the click, which is too short to notice, and nothing ever waits for the GPU. The same pattern suits any small GPU result the CPU needs: occlusion query counts, GPU timings, or the depth under the mouse.
 
 The id is turned back into an entity with `Scene::FindEntityByHandle`, which checks that the entity still exists: a handle includes the entity's version, so if it was destroyed between the click and the readback, nothing is selected rather than whichever entity took its slot.
 
 Clicking picks the entity whose mesh was hit, which for an imported model is the node inside it rather than the model's root. Selecting the root, or cycling up the hierarchy with repeated clicks, can come later if it proves useful.
+
+### Box select
+
+Shift+left drag in the viewport draws a box, and selects every entity visible in it when the button is released. Ctrl+Shift+left drag adds them to the selection instead. An empty box clears the selection; an empty adding box changes nothing, as a Ctrl+click on empty space does. Esc cancels. The keys count when the button goes down, so they can be let go during the drag. Plain left drag was taken, by orbiting. A press on the gizmo, a collider's dot or the toolbar starts no box, and Shift+click without a drag is a click. Shift also makes flying faster, but that is with the right button held, when a left press starts nothing. Wherever a click does not select, because it gives the game the mouse or the game has it, neither does a box. The prefab editor's viewport is a `ViewportPanel` too, so it works there as well.
+
+A click is a box of one pixel, and both go through the same id pass and readback. What a box selects is therefore what clicking every pixel in it would: an entity counts if any of it is visible in the box, however little, and one hidden behind another does not. Entities without a mesh, such as lights and cameras, cannot be clicked, so a box does not select them either, although a camera's frustum is drawn.
+
+**Why not project bounds?** The other way is to project each entity's bounding box onto the screen on the CPU, and see which overlap the box. It costs almost nothing, and needs no readback. But it also selects what is hidden, such as everything inside a building when dragging over its wall, and what only its bounds put in the box, such as a diagonal beam nowhere near it. Editors that work so tend to add a "visible only" option. Reading ids back gives the same answer as clicking, with code that was already there.
+
+**Cost.** The ids are 4 bytes a pixel, so a box over the whole of a 3840 x 2160 viewport reads back 32 MB. Going through them takes about 9 ms on the CPU in an optimised build, once, when the box is let go, and the copy about 2 ms on the GPU; the usual smaller box takes proportionally less. That is not enough to be noticed, so there is no need to look at fewer pixels, which would miss small entities, to have a compute shader list the ids, or to use another thread. The buffer is made for each pick and freed once read, since keeping one that size for each frame in flight would waste far more than making it costs (under 1 ms).
+
+**The active entity** is the last one found, in the order the hierarchy lists them, so that the same entities give the same active one wherever the camera is and whichever way the box was dragged. When adding, only entities not selected yet count: the last of those becomes active, as a Ctrl+clicked one does, and if there are none the active one stays.
 
 ## The selection outline
 
@@ -320,7 +335,7 @@ The Play button in the middle of the menu bar, Play > Play, or Ctrl+P runs the s
 
 **The game camera.** While playing, the viewport shows the scene through the active `Camera` entity, as the world's `CameraSystem` decides (see [SceneRenderer.md](SceneRenderer.md#choosing-the-camera)), as the game will, using the camera's own exposure. The grid, the camera frustums and the transform gizmo are left out of that view, since they are editing aids, and the editor camera stays where it was. Alt+C, Play > Editor Camera, or the toolbar's *Game Camera* toggle switches to the editor camera to look around the scene mid-play, and back again, as Unreal's eject does. Alt+C works while the game has the mouse and keyboard, and switching to the editor camera gives them back, since the editor camera needs the mouse; through it, a click selects as it does while editing, rather than giving the game control. Switching back leaves the mouse with the editor until the viewport is clicked. Each play starts with the game camera. A scene with no camera is seen through the editor camera, and the toggle's tooltip says how to add one. Stopping play clears the cameras pushed while playing (they are the world's runtime state), so the next play starts from the primary camera. When a scene has several cameras and not exactly one is marked Primary, the properties panel warns over each camera's fields.
 
-Cameras have no mesh, so they cannot be seen or clicked in the viewport. Through the editor camera, every camera's frustum is drawn instead, out to a metre in front of it, with a triangle over its top edge to show which way is up; the selected camera's is drawn in the accent color. Its shape uses the viewport's aspect ratio, which is what the game would use in a window of that size. Select a camera in the hierarchy to move it with the gizmo.
+Cameras have no mesh, so they cannot be seen, clicked or box selected in the viewport. Through the editor camera, every camera's frustum is drawn instead, out to a metre in front of it, with a triangle over its top edge to show which way is up; the selected camera's is drawn in the accent color. Its shape uses the viewport's aspect ratio, which is what the game would use in a window of that size. Select a camera in the hierarchy to move it with the gizmo.
 
 **Camera preview.** While a camera is selected and the scene is seen through the editor camera, an inset in the bottom-right corner shows the scene through it, named after the camera, at a quarter of the viewport's size. It has the viewport's aspect ratio, which is what the camera would show in a game window of that shape, and uses the camera's own exposure, with no grid, frustums or outline. It is a second view of the same scene in the same frame, rendered by the same `SceneRenderer` (see [SceneRenderer.md](SceneRenderer.md#several-views-per-frame)), so it costs a second pass over the scene, shadows included, but no second copy of the scene's assets.
 
@@ -346,7 +361,7 @@ A step is applied in two passes: first every entity with a state on the side bei
 
 ### Selecting several entities
 
-Each document has a set of selected entities (`EntitySelection`), one of which is **active**: the last one clicked. Whatever works on one entity works on the active one: the properties panel, the camera preview, the gizmo's handles. In the hierarchy a click selects one entity, Ctrl+click adds one or takes it out, and Shift+click selects every visible row from the last one clicked to this one. In the viewport it is a click and Ctrl+click.
+Each document has a set of selected entities (`EntitySelection`), one of which is **active**: the last one clicked, or the last in the hierarchy of those a box found. Whatever works on one entity works on the active one: the properties panel, the camera preview, the gizmo's handles. In the hierarchy a click selects one entity, Ctrl+click adds one or takes it out, and Shift+click selects every visible row from the last one clicked to this one. In the viewport it is a click and Ctrl+click, or a box dragged with Shift, which adds to the selection if Ctrl is held too (see [Box select](#box-select)).
 
 Pressing the mouse on one of several selected rows does not select it alone until the button is released, since the press may be the start of dragging them all. Right-clicking one keeps the others too, so the menu acts on them all.
 
@@ -570,7 +585,6 @@ Prefabs (see [Scene.md](Scene.md#prefabs)) are made, placed and edited from the 
 - **Prefabs**: nested prefabs and variants (see [Scene.md](Scene.md#not-yet)); editing a prefab in context, with the scene around it (the prefab editor shows it beside the scene instead); and applying one override, rather than the whole instance, to the prefab. An entity of an instance cannot be reparented outside it, since the instance would not know where it went.
 
 - **Editing several entities' properties at once**: the properties panel changes only the active one.
-- **Box selection** in the viewport, by dragging a rectangle.
 - **Merging steps**: typing in a field and tabbing to the next one is a step per field, and nudging a value with the keyboard is a step per press. Consecutive steps on the same entity could be merged within a short time.
 - **More from the asset browser**: moving sources between folders (with their `.meta` files), and choosing a different asset for a `MeshInstance` in the properties panel.
 - **Placing dropped models** under the mouse, on the surface there, rather than where the model's file put them.

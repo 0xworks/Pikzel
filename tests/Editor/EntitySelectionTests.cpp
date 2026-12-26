@@ -52,6 +52,26 @@ TEST_CASE("The last entity selected is the active one", "[Editor][Selection]") {
 }
 
 
+TEST_CASE("Adding entities keeps those selected, and makes the last new one active", "[Editor][Selection]") {
+   pk::Scene scene(1);
+   const pk::Entity a = scene.CreateEntity("A");
+   const pk::Entity b = scene.CreateEntity("B");
+   const pk::Entity c = scene.CreateEntity("C");
+   pk::EntitySelection selection;
+   selection.Set(b);
+
+   selection.Add(std::vector{a, c, b});
+   CHECK(GetEntities(selection) == std::vector{b, a, c});
+   CHECK(selection.GetActive() == c);
+
+   // Nothing, or nothing new, leaves the active one as it was.
+   selection.SetActive(a);
+   selection.Add({});
+   selection.Add(std::vector{b, c});
+   CHECK(GetEntities(selection) == std::vector{b, c, a});
+}
+
+
 TEST_CASE("A range of rows can be selected in either direction", "[Editor][Selection]") {
    pk::Scene scene(1);
    std::vector<pk::Entity> rows;

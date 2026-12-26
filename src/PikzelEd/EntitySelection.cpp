@@ -8,6 +8,46 @@
 
 namespace Pikzel {
 
+namespace {
+
+// Walks the hierarchy from its roots, listing those of entities it meets. With isTopmostOnly, it goes
+// no further down once it finds one. It visits the whole scene, but so does drawing the hierarchy
+// panel, every frame. One entity, the usual selection, needs no walk.
+std::vector<Entity>
+FindInHierarchy(const Scene& scene, const std::span<const Entity> entities, const bool isTopmostOnly) {
+   if (entities.empty()) {
+      return {};
+   }
+   if (entities.size() == 1) {
+      return scene.IsValid(entities.front()) ? std::vector{entities.front()} : std::vector<Entity>();
+   }
+
+   std::vector<Entity> roots;
+   scene.Each<const Hierarchy>([&roots](const Entity entity, const Hierarchy& hierarchy) {
+      if (hierarchy.Parent.IsNull()) {
+         roots.push_back(entity);
+      }
+   });
+   const std::unordered_set<Entity> wanted(entities.begin(), entities.end());
+   std::vector<Entity> found;
+   const auto visit = [&](this const auto& self, const Entity entity) -> void {
+      if (wanted.contains(entity)) {
+         found.push_back(entity);
+         if (isTopmostOnly) {
+            return;
+         }
+      }
+      scene.ForEachChild(entity, self);
+   };
+   for (const Entity root : roots) {
+      visit(root);
+   }
+   return found;
+}
+
+}
+
+
 bool
 EntitySelection::IsEmpty() const {
    return m_Entities.empty();
@@ -55,6 +95,18 @@ EntitySelection::Set(std::vector<Entity> entities) {
 
 
 void
+EntitySelection::Add(const std::span<const Entity> entities) {
+   PKZL_ASSERT(!std::ranges::contains(entities, Entity()), "A null entity cannot be selected");
+   std::unordered_set<Entity> selected(m_Entities.begin(), m_Entities.end());
+   for (const Entity entity : entities) {
+      if (selected.insert(entity).second) {
+         m_Entities.push_back(entity);
+      }
+   }
+}
+
+
+void
 EntitySelection::Toggle(const Entity entity) {
    PKZL_ASSERT(!entity.IsNull(), "A null entity cannot be selected");
    if (std::erase(m_Entities, entity) == 0) {
@@ -95,37 +147,15 @@ EntitySelection::RemoveInvalid(const Scene& scene) {
 }
 
 
-// Walks the hierarchy from its roots, going no further down once it finds one of the entities.
-// That gives the topmost ones and their order in one go. It visits the whole scene, but so does
-// drawing the hierarchy panel, every frame. One entity, the usual selection, needs no walk.
 std::vector<Entity>
 GetTopmostEntities(const Scene& scene, const std::span<const Entity> entities) {
-   if (entities.empty()) {
-      return {};
-   }
-   if (entities.size() == 1) {
-      return scene.IsValid(entities.front()) ? std::vector{entities.front()} : std::vector<Entity>();
-   }
+   return FindInHierarchy(scene, entities, true);
+}
 
-   std::vector<Entity> roots;
-   scene.Each<const Hierarchy>([&roots](const Entity entity, const Hierarchy& hierarchy) {
-      if (hierarchy.Parent.IsNull()) {
-         roots.push_back(entity);
-      }
-   });
-   const std::unordered_set<Entity> wanted(entities.begin(), entities.end());
-   std::vector<Entity> topmost;
-   const auto visit = [&](this const auto& self, const Entity entity) -> void {
-      if (wanted.contains(entity)) {
-         topmost.push_back(entity);
-      } else {
-         scene.ForEachChild(entity, self);
-      }
-   };
-   for (const Entity root : roots) {
-      visit(root);
-   }
-   return topmost;
+
+std::vector<Entity>
+SortByHierarchy(const Scene& scene, const std::span<const Entity> entities) {
+   return FindInHierarchy(scene, entities, false);
 }
 
 }

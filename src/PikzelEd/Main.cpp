@@ -8,6 +8,7 @@
 // Models from the project's Assets folder are added to the scene by dragging them from the asset browser, and HDR
 // panoramas light it through the SkyLight component.
 // In the viewport, left drag orbits, middle drag pans, the mouse wheel zooms, and holding the right button flies.
+// Clicking selects, and Shift+left drag selects what is in a box; with Ctrl held as well, both add to the selection.
 
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Filesystem.h"

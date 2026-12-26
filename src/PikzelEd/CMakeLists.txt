@@ -26,6 +26,8 @@ target_sources(
       EntityCommands.cpp
       EntityEdits.h
       EntityEdits.cpp
+      EntityPicking.h
+      EntityPicking.cpp
       EntitySelection.h
       EntitySelection.cpp
       GroupTransform.h

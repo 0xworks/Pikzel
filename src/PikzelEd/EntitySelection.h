@@ -9,7 +9,7 @@ namespace Pikzel {
 
 class Scene;
 
-// The entities selected in a document, one of which is active: the last one clicked.
+// The entities selected in a document, one of which is active: the last one selected.
 //
 // Whatever acts on a set (deleting, duplicating, reparenting, moving with the gizmo) acts on all of
 // them. Whatever can only be about one entity (the properties panel, the point the gizmo sits at,
@@ -33,6 +33,9 @@ public:
    void Set(Entity entity);
    // Selects entities, making the last of them active. None may be null, or there twice.
    void Set(std::vector<Entity> entities);
+   // Adds those of entities that are not selected yet, in their order, so that the last one added
+   // becomes active. If all of them were selected already, nothing changes.
+   void Add(std::span<const Entity> entities);
    // Adds entity and makes it active, or removes it if it was selected, as Ctrl+click does.
    void Toggle(Entity entity);
    // Makes entity, which must be selected, the active one, keeping the rest selected.
@@ -58,5 +61,9 @@ private:
 //
 // Must not be called while the scene is being iterated.
 std::vector<Entity> GetTopmostEntities(const Scene& scene, std::span<const Entity> entities);
+
+// All of entities in hierarchy order, each once. As for GetTopmostEntities, entities no longer in the
+// scene are left out, and the scene must not be being iterated.
+std::vector<Entity> SortByHierarchy(const Scene& scene, std::span<const Entity> entities);
 
 }
