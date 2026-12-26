@@ -95,9 +95,16 @@ RotationEditor::EditValue(rtm::quatf& rotation) {
    } else if (QuatToArray(rotation) != m_Rotation) {
       degrees = ToEulerDegrees(rotation, m_Degrees);
    }
+   const std::array<float, 3> before = degrees;
    const EditResult result = Widgets::Vec3Value(degrees, 0.0f, {.speed = 0.5f, .format = "%.1f\xC2\xB0"});
    if (result) {
       rotation = FromEulerDegrees(degrees);
+      m_LastEdit = EulerAngleEdit{.rotation = QuatToArray(rotation), .before = before};
+      for (std::size_t i = 0; i < degrees.size(); ++i) {
+         if (degrees[i] != before[i]) {
+            m_LastEdit->degrees[i] = degrees[i];
+         }
+      }
    }
    // Rotations that are only shown must not take the place of the one being edited.
    if (result || isRemembered) {

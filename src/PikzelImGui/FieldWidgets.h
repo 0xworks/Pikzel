@@ -2,11 +2,13 @@
 
 #include "PikzelImGui/Widgets.h"
 
+#include "Pikzel/Core/EulerAngles.h"
 #include "Pikzel/Core/Guid.h"
 
 #include <rtm/quatf.h>
 
 #include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -45,6 +47,11 @@ public:
    // The angles alone, for a row the caller started (see Widgets::Row).
    EditResult EditValue(rtm::quatf& rotation);
 
+   // The last edit made, for making it to other rotations too. Nothing if there has been none.
+   const std::optional<EulerAngleEdit>& GetLastEdit() const {
+      return m_LastEdit;
+   }
+
 private:
    // Which quaternion was last edited (by address, and by the ImGui id of its row, as copies being
    // edited can share an address), its value (x, y, z, w) when last shown, and its angles. The value
@@ -54,6 +61,7 @@ private:
    unsigned int m_Row = 0;
    std::array<float, 4> m_Rotation = {0.0f, 0.0f, 0.0f, 1.0f};
    std::array<float, 3> m_Degrees = {};
+   std::optional<EulerAngleEdit> m_LastEdit;
 };
 
 // Draws one property row, inside a PropertyTable, for the field of object (an instance of the

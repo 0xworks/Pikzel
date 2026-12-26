@@ -1,6 +1,7 @@
 #include "PikzelImGui/Widgets.h"
 #include "Pikzel/Renderer/Color.h"
 #include "PikzelImGui/DuotoneIcons.h"
+#include "PikzelImGui/Icons.h"
 #include "PikzelImGui/LogicalPixels.h"
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
@@ -25,6 +26,8 @@ constexpr float s_DegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
 // The tooltip for the next row (see SetNextRowTooltip). Held here, as ImGui holds the next
 // item's width: the UI is drawn on one thread, and a row takes it as soon as it is begun.
 std::string s_NextRowTooltip;
+// Likewise, the tooltip of its mark (see SetNextRowMark). Empty for no mark.
+std::string s_NextRowMark;
 
 
 // Starts a property row: the label in the first column, then moves to the second column and
@@ -35,9 +38,23 @@ BeginRow(const char* label) {
    ImGui::TableNextRow();
    ImGui::TableSetColumnIndex(0);
    ImGui::AlignTextToFramePadding();
+   // The mark goes first, where a narrow column does not cut it off, and is one item with the label,
+   // so that the tooltip is shown over both.
+   const bool isMarked = !s_NextRowMark.empty();
+   if (isMarked) {
+      ImGui::BeginGroup();
+      const ScopedColor color(ImGuiCol_Text, Theme::BrandIndigoLight);
+      ImGui::TextUnformatted(PKZL_ICON_NOT_EQUALS);
+      ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+   }
    {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::TextUnformatted(label);
+   }
+   if (isMarked) {
+      ImGui::EndGroup();
+      s_NextRowTooltip += (s_NextRowTooltip.empty() ? "" : "\n\n") + s_NextRowMark;
+      s_NextRowMark.clear();
    }
    // Before the value's width is set: showing a tooltip begins a window, which clears it.
    if (!s_NextRowTooltip.empty()) {
@@ -221,6 +238,12 @@ ItemTooltip(const std::string_view text) {
 void
 SetNextRowTooltip(const std::string_view tooltip) {
    s_NextRowTooltip = tooltip;
+}
+
+
+void
+SetNextRowMark(const std::string_view tooltip) {
+   s_NextRowMark = tooltip;
 }
 
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PikzelEd/MultiEdit.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/UndoHistory.h"
 #include "Pikzel/Asset/AssetId.h"
@@ -16,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,8 +39,14 @@ struct Script;
 struct Socket;
 struct Transform;
 
-// Shows the active entity's components and lets them be edited, added and removed. When several
-// entities are selected, a note says so, as edits still change only the active one.
+// Shows the active entity's components and lets them be edited, added and removed.
+//
+// When several entities are selected, it shows the components they all have, with the active entity's
+// values and a mark by those that differ, and an edit is made to all of them, as one undo step. The
+// widgets still edit the active entity alone: what they change in a component is then copied to the
+// others (see MultiEdit.h), so a section need only mark its rows (MarkRow). Edits whose result depends
+// on the entity, such as fitting a collider to its meshes, are made to each of the others instead
+// (BeginEditingOthers).
 //
 // The panel lists components from the ComponentRegistry rather than naming their types, so
 // it shows any registered component, including ones the editor has never heard of. Each
@@ -80,6 +88,17 @@ protected:
    void OnImGui(EditorContext& context) override;
 
 private:
+   // Finds the entities selected besides the active one, and how they differ from it.
+   void UpdateOthers(const EditorContext& context, Entity active);
+   // Call before changing the other selected entities, which it returns: has the change recorded with
+   // the edit to the active one, and not copied from it too.
+   std::span<const Entity> BeginEditingOthers(const EditorContext& context);
+   // Marks the next row if the value it shows of the component being drawn differs between the selected
+   // entities: a field, or one of its parts (see FieldComparison::differingParts).
+   void MarkRow(std::string_view field, std::string_view part = {}) const;
+   // Says how many of the selected entities an edit to a field of the component being drawn is not made
+   // to, and why, if there are any.
+   void DrawUnsharedNote(std::string_view field) const;
    EditResult DrawComponent(const ComponentDescription& description, void* component, const EditorContext& context);
    // Draws each field with its widget (see PikzelImGui/FieldWidgets.h), except entity fields, which
    // need the scene to name and choose entities.
@@ -124,6 +143,19 @@ private:
 
    EntityEditRecorder m_EditRecorder;
 
+   // The selected entities other than the active one, and how they differ from it, as of the last time
+   // they were compared (see UpdateOthers).
+   std::vector<Entity> m_Others;
+   Entity m_ComparedActive;
+   EntityComparison m_Comparison;
+   double m_ComparedAt = 0.0;
+   bool m_IsComparisonStale = false;
+   MultiEdit m_MultiEdit;
+   // While drawing a component, how it differs: null if one entity is selected.
+   const ComponentComparison* m_DrawnComparison = nullptr;
+   // Whether the section being drawn has made its edit to the others itself.
+   bool m_IsEditMadeToOthers = false;
+
    // The overrides of the selected entity's prefab instance, and which prefab entity the selected
    // entity was made from (zero if it was added to the instance, or is in none). Found again each
    // frame no edit is under way (see UpdatePrefabOverrides).
@@ -133,7 +165,7 @@ private:
    // While drawing a component, the fields of it the instance overrides, which DrawFields marks.
    std::vector<std::string_view> m_OverriddenFields;
    // A revert asked for while drawing, made once the panel is drawn. An empty component reverts
-   // the whole instance.
+   // the whole instance; any other is reverted on the other selected entities too.
    struct PendingRevert {
       Entity entity;
       std::string component;

@@ -193,6 +193,20 @@ EntityEditRecorder::Begin(const Scene& scene, const ComponentRegistry& registry,
 
 
 void
+EntityEditRecorder::Include(const Scene& scene, const ComponentRegistry& registry, const std::span<const Entity> entities) {
+   std::unordered_set<Id> captured;
+   for (const EntitySnapshot& snapshot : m_Before) {
+      captured.insert(snapshot.id);
+   }
+   for (const Entity entity : entities) {
+      if (captured.insert(scene.Get<const Id>(entity)).second) {
+         m_Before.push_back(CaptureEntity(scene, registry, entity));
+      }
+   }
+}
+
+
+void
 EntityEditRecorder::End(EditorContext& context, const bool isChanged, const bool isUnderWay, const std::string_view description) {
    if (isChanged && !m_IsChanged) {
       m_IsChanged = true;

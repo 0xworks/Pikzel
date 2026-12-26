@@ -203,6 +203,7 @@ if(TARGET Pikzel::PikzelEdCore)
          Editor/EntityPickingTests.cpp
          Editor/EntitySelectionTests.cpp
          Editor/GroupTransformTests.cpp
+         Editor/MultiEditTests.cpp
          Editor/PrefabEditsTests.cpp
          Editor/SnapshotHistoryTests.cpp
          Editor/UndoHistoryTests.cpp

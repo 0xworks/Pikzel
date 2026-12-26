@@ -452,7 +452,7 @@ TEST_CASE("Reverting a prefab instance's changes is one step", "[Editor][EntityE
 
    SECTION("One field") {
       editor.context.selection.Set(lamp.bulb);
-      pk::RevertPrefabChange(editor.context, lamp.bulb, "Light", "intensity");
+      pk::RevertPrefabChange(editor.context, std::array{lamp.bulb}, "Light", "intensity");
       CHECK(scene.Get<pk::Light>(lamp.bulb).Intensity == 100.0f);
       CHECK(scene.Get<pk::Light>(lamp.bulb).Range == 3.0f);
       CHECK(scene.IsValid(moth));
@@ -461,7 +461,7 @@ TEST_CASE("Reverting a prefab instance's changes is one step", "[Editor][EntityE
    }
 
    SECTION("One component") {
-      pk::RevertPrefabChange(editor.context, lamp.bulb, "Light", {});
+      pk::RevertPrefabChange(editor.context, std::array{lamp.bulb}, "Light", {});
       CHECK(scene.Get<pk::Light>(lamp.bulb).Intensity == 100.0f);
       CHECK(scene.Get<pk::Light>(lamp.bulb).Range == prefabRange);
       CHECK(scene.IsValid(moth));
@@ -488,9 +488,9 @@ TEST_CASE("Reverting does nothing without the prefab, or outside an instance", "
    editor.history.Clear();
    const std::string before = editor.GetState();
 
-   pk::RevertPrefabChange(editor.context, room, "Name", "value");
+   pk::RevertPrefabChange(editor.context, std::array{room}, "Name", "value");
    editor.prefabs.Clear();
-   pk::RevertPrefabChange(editor.context, lamp.bulb, "Light", {});
+   pk::RevertPrefabChange(editor.context, std::array{lamp.bulb}, "Light", {});
    pk::RevertPrefabChanges(editor.context, lamp.root);
    CHECK(editor.GetState() == before);
    CHECK_FALSE(editor.history.CanUndo());

@@ -78,6 +78,8 @@ struct ComponentDescription {
    // entity does not have it, and replaces its value if it does; value must hold this type.
    std::any (*copy)(const Scene& scene, Entity entity) = nullptr;
    void (*assign)(Scene& scene, Entity entity, const std::any& value) = nullptr;
+   // The component a value from copy holds, for reading its fields. Null if value is empty.
+   const void* (*getValue)(const std::any& value) = nullptr;
 
    // For a component that holds references to entities where its fields cannot describe them,
    // such as a Script's field values, which are inside a JSON object: calls visit with each of
@@ -243,6 +245,9 @@ public:
          } else if constexpr (!CoreComponent<T>) {
             scene.Add<T>(entity, component);
          }
+      };
+      description.getValue = [](const std::any& value) -> const void* {
+         return std::any_cast<T>(&value);
       };
       return ComponentBuilder<T>(description);
    }

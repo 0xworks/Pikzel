@@ -11,9 +11,9 @@ class Scene;
 
 // The entities selected in a document, one of which is active: the last one selected.
 //
-// Whatever acts on a set (deleting, duplicating, reparenting, moving with the gizmo) acts on all of
-// them. Whatever can only be about one entity (the properties panel, the point the gizmo sits at,
-// the camera preview) is about the active one.
+// Whatever acts on a set (deleting, duplicating, reparenting, moving with the gizmo, editing
+// properties) acts on all of them. Whatever can only be about one entity (the values the properties
+// panel shows, the point the gizmo sits at, the camera preview) is about the active one.
 //
 // The entities are kept in the order they were selected, with the active one last, so that when it
 // is deselected or destroyed, the one selected before it becomes active. The order means nothing

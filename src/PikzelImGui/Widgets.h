@@ -116,6 +116,11 @@ void ItemTooltip(std::string_view text);
 // a caller drawing a field through a widget that begins its own row can still describe it.
 void SetNextRowTooltip(std::string_view tooltip);
 
+// Marks the next row's label with a "not equal" sign, for a value that stands for several that
+// differ, as when several entities are edited at once. tooltip says so in full, and is shown after the
+// row's own. Empty clears it.
+void SetNextRowMark(std::string_view tooltip);
+
 // The EditResult of an ImGui field the caller drew, for one too specific to be one of these.
 // Call it straight after the field. A field edited over several frames (a drag, typing) also
 // gets a border in Theme::EditingOutline while it is in use, as every field here does, so the

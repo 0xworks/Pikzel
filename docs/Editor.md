@@ -44,6 +44,7 @@ Within `src/PikzelEd`, the code that changes a document but draws nothing is a s
 | `DocumentFile` | `PikzelEd/DocumentFile.h` | Notices when an open document's file is changed outside the editor (see [Files changed outside the editor](#scene-files)). |
 | `DrawFileChangePopup`, `DrawFileChangeNotice` | `PikzelEd/FileChangeControls.h` | How the editor and its panels tell the user of that, and ask what to do. |
 | `UndoHistory`, `EntityEditRecorder` | `PikzelEd/UndoHistory.h` | Undo and redo steps, as before-and-after entity snapshots; turning in-place edits into steps. |
+| `MultiEdit`, `CompareEntities` | `PikzelEd/MultiEdit.h` | Copying what an edit changed on the active entity to the other selected ones, and finding which fields differ between them (see [Editing several entities at once](#editing-several-entities-at-once)). |
 | `EntitySelection` | `PikzelEd/EntitySelection.h` | The entities selected in a document, one of them active (see [Selecting several entities](#selecting-several-entities)). |
 | `GetPickRegion`, `CollectEntityIds`, `FindPickedEntities` | `PikzelEd/EntityPicking.h` | The parts of picking that need no GPU: which pixels a click or box covers, and which entities the ids in them are (see [Picking](#picking)). |
 | `EntityClipboard` | `PikzelEd/EntityClipboard.h` | The entities last cut or copied, shared by the editor's documents (see [Copy and paste](#copy-and-paste)). |
@@ -361,7 +362,7 @@ A step is applied in two passes: first every entity with a state on the side bei
 
 ### Selecting several entities
 
-Each document has a set of selected entities (`EntitySelection`), one of which is **active**: the last one clicked, or the last in the hierarchy of those a box found. Whatever works on one entity works on the active one: the properties panel, the camera preview, the gizmo's handles. In the hierarchy a click selects one entity, Ctrl+click adds one or takes it out, and Shift+click selects every visible row from the last one clicked to this one. In the viewport it is a click and Ctrl+click, or a box dragged with Shift, which adds to the selection if Ctrl is held too (see [Box select](#box-select)).
+Each document has a set of selected entities (`EntitySelection`), one of which is **active**: the last one clicked, or the last in the hierarchy of those a box found. Whatever can only show one entity shows the active one: the values in the properties panel, the camera preview, the gizmo's handles. In the hierarchy a click selects one entity, Ctrl+click adds one or takes it out, and Shift+click selects every visible row from the last one clicked to this one. In the viewport it is a click and Ctrl+click, or a box dragged with Shift, which adds to the selection if Ctrl is held too (see [Box select](#box-select)).
 
 Pressing the mouse on one of several selected rows does not select it alone until the button is released, since the press may be the start of dragging them all. Right-clicking one keeps the others too, so the menu acts on them all.
 
@@ -371,7 +372,7 @@ Pressing the mouse on one of several selected rows does not select it alone unti
 
 **The gizmo** moves the others as if they were children of the active entity (`GroupTransform`): turning it swings them around it, and scaling it spreads them out. Their places are worked out from where everything was when the drag began, not from the last frame, so nothing drifts over a long drag, and dragging back to the start puts everything back. An entity turned at an angle to a stretched pivot would need shearing, which transforms do not have, so it takes the pivot's scale along its own axes, as a child would.
 
-**Properties show the active entity alone**, with a note saying how many are selected, and edits change only it.
+**Properties** show the active entity's values, and edits change every selected entity (see [Editing several entities at once](#editing-several-entities-at-once)).
 
 The selection holds handles, which are only good while the entities exist. Whatever destroys entities removes them from it (`RemoveInvalid`), the game's own destruction is noticed before the panels are drawn, and undo and redo set it afresh from the step's `Id`s.
 
@@ -389,6 +390,34 @@ The tree is drawn from inside `Scene::ForEachChild`, which must not see the hier
 
 Siblings cannot be reordered: the scene keeps no sibling order of its own yet, and an entity given a new parent always becomes its last child. Undoing a deletion or a reparent likewise puts the entity back as its parent's last child.
 
+### Editing several entities at once
+
+With several entities selected, the properties panel shows the components they all have, with the active entity's values, and names the components only some of them have. A field whose value is not the same on all of them is marked with ≠ before its label. Changing a field changes it on all of them, as one undo step, and undoing gives each its own old value back.
+
+**Every edit sets a value.** Typing or dragging, an edited field ends up the same on every entity, and only the part that was edited is copied: dragging a position's Y gives them all that Y and leaves each its own X and Z. This is the one rule for every field, `Transform` included. The alternative for positions, moving each by the same amount, is what the gizmo does, and having both in the panel would leave the user to remember which field does which. A color is copied whole, since it is picked as one thing. `Transform` is local, so if an entity and something below it are both selected, both are set, and the lower one also moves with the upper.
+
+**Rotations** are copied an angle at a time too, on the angles each entity's own rotation is shown as. `MultiEdit` remembers those angles between edits, as the panel does for the active entity, so that dragging past 90° does not make an entity jump to another set of angles for the same rotation. The first time, it takes the set closest to the active entity's angles, so that entities turned the same way are still turned the same way after the edit.
+
+**How it works.** The widgets know nothing of other entities. The panel copies each component of the active entity just before drawing its section, compares it with the component just after, and copies the fields that changed to the others (`MultiEdit::CopyChanges`). Only what the widgets did falls between the two, so a clip, the physics or a script moving the active entity is never taken for an edit. The alternative, giving each widget a list of values to change, would have put the selection into every widget and hand-written section.
+
+Some edits have a result that depends on the entity, so the section makes them on each entity instead of having the active one's result copied: fitting a collider or character to its model, adding a component (which is fitted in the same way), clamping a spot light's inner cone, and reverting to a prefab.
+
+**What is not copied.** Some values mean nothing on another entity, or something else. Where an edit is left out for some of the entities, the panel says how many and why.
+
+| Edited | Copied to |
+|---|---|
+| Name | None: the panel edits the active entity's name alone. |
+| A reference to an entity | All but the entity it refers to, which would refer to itself. |
+| An element of a list | Entities whose list was the same before the edit, as elements of different lists do not correspond. |
+| A joint | Entities with the same skeleton. |
+| An animation graph's input | `Animator`s with the same graph. |
+| A script's field | Scripts of the same class. |
+| A material | Meshes that have that material slot. |
+
+**Prefabs.** Overrides are found by comparing an instance with its prefab, so an edit to several instances becomes an override on each with nothing more to do. The `*` marks are about the active entity, and the prefab bar, whose buttons are about one instance, is hidden. Reverting a field or component from its header's menu reverts it on every selected instance.
+
+**Cost.** The others are only captured for undo when an edit is about to change them (`EntityEditRecorder::Include`), and are compared for the ≠ marks a few times a second rather than every frame, so a selection of hundreds costs little while nothing is being edited.
+
 ### Copy and paste
 
 Ctrl+C, Ctrl+X and Ctrl+V, or their items in Edit and the hierarchy's menus, copy, cut and paste the selected entities with their descendants. A paste is one undo step and selects what it pasted; a cut is one step too, and a copy none.
@@ -405,7 +434,7 @@ Pasting makes new entities with new `Id`s, even after a cut. So cutting and past
 
 ### How edits are recorded
 
-**Recording in-place edits.** By the time a widget reports a change, the old value is gone. `EntityEditRecorder` therefore captures the state of the entities the panel edits (the active one for properties, the topmost selected ones for the gizmo) before it draws, every frame, for as long as no edit is under way; for each entity that is a copy of a few components, which costs nothing measurable. When an edit finishes, the state captured before it and the state now become one step. An edit is under way while any widget is held (a drag, a text field being typed in), or, for the gizmo, while ImGuizmo reports a drag, so a drag lasting a hundred frames is one step. Single-click edits, such as checkboxes and menu items, finish in the frame they happen. This asks whether any item is active rather than using each widget's `isStarted` and `isFinished`, because clicking a field without changing it starts an edit that never reports finishing, and because the panel's own actions (Add Component, Remove Component) are not widgets with an `EditResult`.
+**Recording in-place edits.** By the time a widget reports a change, the old value is gone. `EntityEditRecorder` therefore captures the state of the entities the panel edits (the active one for properties, the topmost selected ones for the gizmo) before it draws, every frame, for as long as no edit is under way; for each entity that is a copy of a few components, which costs nothing measurable. Other selected entities that an edit in the properties panel is about to change are added to the capture just before it changes them (`Include`). When an edit finishes, the state captured before it and the state now become one step. An edit is under way while any widget is held (a drag, a text field being typed in), or, for the gizmo, while ImGuizmo reports a drag, so a drag lasting a hundred frames is one step. Single-click edits, such as checkboxes and menu items, finish in the frame they happen. This asks whether any item is active rather than using each widget's `isStarted` and `isFinished`, because clicking a field without changing it starts an edit that never reports finishing, and because the panel's own actions (Add Component, Remove Component) are not widgets with an `EditResult`.
 
 Undo and redo are ignored in the middle of an edit, which has not been recorded yet: undoing underneath it would restore an earlier state that the edit, once recorded, would then overwrite. While a text field has focus, Ctrl+Z goes to the field's own undo, and Ctrl+C, X and V to its text, since the editor's shortcuts use ImGui's global route, which only gets keys that no focused item claims.
 
@@ -584,7 +613,6 @@ Prefabs (see [Scene.md](Scene.md#prefabs)) are made, placed and edited from the 
 
 - **Prefabs**: nested prefabs and variants (see [Scene.md](Scene.md#not-yet)); editing a prefab in context, with the scene around it (the prefab editor shows it beside the scene instead); and applying one override, rather than the whole instance, to the prefab. An entity of an instance cannot be reparented outside it, since the instance would not know where it went.
 
-- **Editing several entities' properties at once**: the properties panel changes only the active one.
 - **Merging steps**: typing in a field and tabbing to the next one is a step per field, and nudging a value with the keyboard is a step per press. Consecutive steps on the same entity could be merged within a short time.
 - **More from the asset browser**: moving sources between folders (with their `.meta` files), and choosing a different asset for a `MeshInstance` in the properties panel.
 - **Placing dropped models** under the mouse, on the surface there, rather than where the model's file put them.

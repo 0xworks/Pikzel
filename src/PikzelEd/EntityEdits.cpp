@@ -105,19 +105,28 @@ FindInstancePrefab(EditorContext& context, const Entity instanceRoot) {
 }
 
 
-// Captures the instance before and after change, and records the step. An instance's entities
-// are all below its root, so its subtree holds every entity a change to it can touch.
+// Captures instances before and after change, and records the step. An instance's entities are all
+// below its root, so its subtree holds every entity a change to it can touch.
 template<typename Change>
 void
-RecordInstanceEdit(EditorContext& context, const Entity instanceRoot, std::string description, Change&& change) {
+RecordInstancesEdit(EditorContext& context, const std::span<const Entity> instanceRoots, std::string description, std::vector<Id> subjects, Change&& change) {
    Scene& scene = context.scene;
-   std::vector<EntitySnapshot> before = CaptureSubtree(scene, context.components, instanceRoot);
+   const auto capture = [&] {
+      std::vector<EntitySnapshot> snapshots;
+      for (const Entity root : instanceRoots) {
+         if (scene.IsValid(root)) {
+            snapshots.append_range(CaptureSubtree(scene, context.components, root));
+         }
+      }
+      return snapshots;
+   };
+   std::vector<EntitySnapshot> before = capture();
    change();
    scene.UpdateWorldTransforms();
-   RecordEntitiesEdit(context, std::move(description), std::move(before), CaptureSubtree(scene, context.components, instanceRoot));
+   RecordEntitiesEdit(context, std::move(description), std::move(before), capture(), std::move(subjects));
    context.selection.RemoveInvalid(scene);
-   if (context.selection.IsEmpty()) {
-      context.selection.Set(instanceRoot);
+   if (context.selection.IsEmpty() && scene.IsValid(instanceRoots.front())) {
+      context.selection.Set(instanceRoots.front());
    }
 }
 
@@ -356,16 +365,35 @@ InstantiatePrefabAsset(EditorContext& context, const AssetId prefab, const Entit
 
 
 void
-RevertPrefabChange(EditorContext& context, const Entity entity, const std::string_view component, const std::string_view field) {
-   const Entity root = FindPrefabInstanceRoot(context.scene, entity);
-   const Scene* prefab = root.IsNull() ? nullptr : FindInstancePrefab(context, root);
-   if (prefab == nullptr) {
+RevertPrefabChange(EditorContext& context, const std::span<const Entity> entities, const std::string_view component, const std::string_view field) {
+   Scene& scene = context.scene;
+   // Several of the entities may be in one instance.
+   std::vector<Entity> roots;
+   for (const Entity entity : entities) {
+      const Entity root = FindPrefabInstanceRoot(scene, entity);
+      if (!root.IsNull() && !std::ranges::contains(roots, root) && FindInstancePrefab(context, root) != nullptr) {
+         roots.push_back(root);
+      }
+   }
+   if (roots.empty()) {
       return;
    }
-   const std::string label = GetEntityLabel(context.scene, entity);
+   const std::string label = GetEntitiesLabel(scene, entities);
    const std::string description = field.empty() ? std::format("Revert {} {}", label, component) : std::format("Revert {} {}.{}", label, component, field);
-   RecordInstanceEdit(context, root, description, [&] {
-      RevertPrefabOverride(context.scene, context.components, root, *prefab, entity, component, field);
+   std::vector<Id> subjects = entities.size() > 1 ? GetSubjects(context, entities) : std::vector<Id>();
+   RecordInstancesEdit(context, roots, description, std::move(subjects), [&] {
+      for (const Entity entity : entities) {
+         const Entity root = scene.IsValid(entity) ? FindPrefabInstanceRoot(scene, entity) : Entity{};
+         if (!std::ranges::contains(roots, root)) {
+            continue;
+         }
+         // One that cannot be reverted must not stop the step being recorded for the others.
+         try {
+            RevertPrefabOverride(scene, context.components, root, *FindInstancePrefab(context, root), entity, component, field);
+         } catch (const std::exception& e) {
+            PKZL_LOG_WARN("Cannot revert {}: {}", GetEntityLabel(scene, entity), e.what());
+         }
+      }
    });
 }
 
@@ -376,7 +404,7 @@ RevertPrefabChanges(EditorContext& context, const Entity instanceRoot) {
    if (prefab == nullptr) {
       return;
    }
-   RecordInstanceEdit(context, instanceRoot, std::format("Revert {}", GetEntityLabel(context.scene, instanceRoot)), [&] {
+   RecordInstancesEdit(context, {&instanceRoot, 1}, std::format("Revert {}", GetEntityLabel(context.scene, instanceRoot)), {}, [&] {
       RevertPrefabInstance(context.scene, context.components, instanceRoot, *prefab);
    });
 }
@@ -387,7 +415,7 @@ RevertPrefabChanges(EditorContext& context, const Entity instanceRoot) {
 // all, has been. Steps are small (one instance, or a few), so repeated passes are quick enough
 // and simpler than building the graph.
 void
-RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<EntitySnapshot> before, std::vector<EntitySnapshot> after) {
+RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<EntitySnapshot> before, std::vector<EntitySnapshot> after, std::vector<Id> subjects) {
    std::unordered_map<Id, std::size_t> beforeIndex;
    std::unordered_map<Id, std::size_t> afterIndex;
    std::vector<Id> order;
@@ -434,7 +462,7 @@ RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<
       }
    }
 
-   SceneEdit edit{.description = std::move(description)};
+   SceneEdit edit{.description = std::move(description), .subjects = std::move(subjects)};
    edit.changes.reserve(sorted.size());
    for (const Id id : sorted) {
       EntityChange change;

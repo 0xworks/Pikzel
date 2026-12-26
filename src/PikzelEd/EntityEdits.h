@@ -53,9 +53,10 @@ Entity InstantiateModelAsset(EditorContext& context, AssetId model, Entity paren
 // loaded, or if the context's scene is itself a prefab (EditorContext::isPrefab).
 Entity InstantiatePrefabAsset(EditorContext& context, AssetId prefab, Entity parent);
 
-// Reverts the change the instance entity is part of has made to one component of entity (see
-// RevertPrefabOverride): just field, or the whole component if field is empty. Records the step.
-void RevertPrefabChange(EditorContext& context, Entity entity, std::string_view component, std::string_view field);
+// Reverts the changes that prefab instances have made to one component of entities, which are part of
+// them (see RevertPrefabOverride): just field, or the whole component if field is empty. Those that
+// have not changed it, or are in no instance, stay as they are. Records one step.
+void RevertPrefabChange(EditorContext& context, std::span<const Entity> entities, std::string_view component, std::string_view field);
 
 // Reverts every change made to the instance whose root is instanceRoot, its added entities
 // included (see RevertPrefabInstance), and records the step.
@@ -67,8 +68,9 @@ void RevertPrefabChanges(EditorContext& context, Entity instanceRoot);
 // parents before their children both ways (undoing and redoing), whichever hierarchy each side
 // had, if there is one: none is when a parent and child swapped places, which UndoHistory allows
 // for. Entities captured more than once on a side (an instance inside another, captured with
-// both) count once.
-void RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<EntitySnapshot> before, std::vector<EntitySnapshot> after);
+// both) count once. subjects are the entities the user acted on, if there are several (see
+// SceneEdit::subjects).
+void RecordEntitiesEdit(EditorContext& context, std::string description, std::vector<EntitySnapshot> before, std::vector<EntitySnapshot> after, std::vector<Id> subjects = {});
 
 // Makes the context's scene match contents as one step: for recovering a document's unsaved changes
 // from its auto-saved copy, and for reverting it to its file, either of which can then be undone. The

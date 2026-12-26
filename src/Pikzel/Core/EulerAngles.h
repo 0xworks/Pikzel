@@ -3,6 +3,7 @@
 #include <rtm/types.h>
 
 #include <array>
+#include <optional>
 
 // Rotations as three angles, which people can reason about, where the engine stores quaternions.
 //
@@ -24,5 +25,17 @@ rtm::quatf FromEulerDegrees(const std::array<float, 3>& degrees);
 // turned a little, or zero for the simplest. With Y at 90 or -90 (gimbal lock), X and Z turn about the
 // same axis, so X is taken from reference and Z makes up the rest.
 std::array<float, 3> ToEulerDegrees(const rtm::quatf& rotation, const std::array<float, 3>& reference = {});
+
+// An edit to some of a rotation's angles, for making the same edit to other rotations: the two
+// quaternions alone do not say which of the angles was edited.
+struct EulerAngleEdit {
+   // The rotation the edit made (x, y, z, w).
+   std::array<float, 4> rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+   // The angles before the edit. Another rotation's angles are taken from the set closest to them, so
+   // that rotations that were the same still are after the edit.
+   std::array<float, 3> before = {};
+   // What each angle, X, Y and Z, was set to, for those that were changed.
+   std::array<std::optional<float>, 3> degrees;
+};
 
 }

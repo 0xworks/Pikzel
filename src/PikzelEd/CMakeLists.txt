@@ -32,6 +32,8 @@ target_sources(
       EntitySelection.cpp
       GroupTransform.h
       GroupTransform.cpp
+      MultiEdit.h
+      MultiEdit.cpp
       PrefabEdits.h
       PrefabEdits.cpp
       SnapshotHistory.h

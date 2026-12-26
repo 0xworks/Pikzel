@@ -37,6 +37,7 @@
 #include <rtm/vector4f.h>
 
 #include <algorithm>
+#include <any>
 #include <array>
 #include <cfloat>
 #include <cmath>
@@ -69,30 +70,30 @@ IsHiddenReading(const FieldDescription& field, const EditorContext& context) {
 }
 
 
-// The collision mesh made from what the selected entity draws: its own mesh's or, if the entities
-// below it draw a whole model, the model's. Null if there is none, as for a built-in primitive, a
-// skinned mesh, or the meshes of several models. meshBounds is the box around what it draws.
+// The collision mesh made from what entity draws: its own mesh's or, if the entities below it draw a
+// whole model, the model's. Null if there is none, as for a built-in primitive, a skinned mesh, or the
+// meshes of several models. meshBounds is the box around what it draws.
 AssetId
-FindCollisionMesh(const EditorContext& context, const BoundingBox& meshBounds) {
+FindCollisionMesh(const EditorContext& context, const Entity entity, const BoundingBox& meshBounds) {
    const Scene& scene = context.scene;
    const AssetDatabase& assets = context.assetDatabase;
-   if (const MeshInstance* instance = scene.TryGet<MeshInstance>(context.selection.GetActive())) {
+   if (const MeshInstance* instance = scene.TryGet<MeshInstance>(entity)) {
       const AssetId id = GetCollisionMeshId(instance->Mesh);
       return assets.FindAsset(id) != nullptr ? id : AssetId{};
    }
 
    AssetId model;
    bool isOneModel = true;
-   const auto visit = [&](this const auto& self, const Entity entity) -> void {
-      if (const MeshInstance* instance = scene.TryGet<MeshInstance>(entity)) {
+   const auto visit = [&](this const auto& self, const Entity part) -> void {
+      if (const MeshInstance* instance = scene.TryGet<MeshInstance>(part)) {
          const AssetInfo* mesh = assets.FindAsset(instance->Mesh);
          const AssetId source = mesh != nullptr ? mesh->sourceId : AssetId{};
          isOneModel = isOneModel && !source.IsNull() && (model.IsNull() || model == source);
          model = source;
       }
-      scene.ForEachChild(entity, self);
+      scene.ForEachChild(part, self);
    };
-   visit(context.selection.GetActive());
+   visit(entity);
    const AssetId id = GetCollisionMeshId(model);
    if (!isOneModel || model.IsNull() || assets.FindAsset(id) == nullptr) {
       return {};
@@ -114,25 +115,40 @@ FindCollisionMesh(const EditorContext& context, const BoundingBox& meshBounds) {
 }
 
 
-// Fits collider around the meshes of the selected entity and its descendants, in their bind pose
+// Fits collider, which is entity's, around the meshes of entity and its descendants, in their bind pose
 // (see ComputeMeshBounds and FitCollider), or, for a convex hull or mesh, gives it the collision mesh
 // made from them. Returns whether there were any to fit it to.
 bool
-FitColliderToMeshes(const EditorContext& context, Collider& collider) {
-   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection.GetActive(), context.assetManager);
+FitColliderToMeshes(const EditorContext& context, const Entity entity, Collider& collider) {
+   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, entity, context.assetManager);
    if (!bounds) {
       return false;
    }
    if (collider.Shape == ColliderShape::ConvexHull || collider.Shape == ColliderShape::Mesh) {
-      const AssetId mesh = FindCollisionMesh(context, *bounds);
+      const AssetId mesh = FindCollisionMesh(context, entity, *bounds);
       if (mesh.IsNull()) {
          return false;
       }
       collider.Mesh = mesh;
       return true;
    }
-   FitCollider(collider, bounds->min, bounds->max, context.scene.ComputeWorldTransform(context.selection.GetActive()).Scale);
+   FitCollider(collider, bounds->min, bounds->max, context.scene.ComputeWorldTransform(entity).Scale);
    return true;
+}
+
+
+// Sizes entity's character capsule to the meshes of entity and its descendants (see
+// FitCharacterController). Returns how far above its origin the model's feet are, or nothing if there
+// were no meshes to fit it to.
+std::optional<float>
+FitCharacterToMeshes(const EditorContext& context, const Entity entity, CharacterController& controller) {
+   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, entity, context.assetManager);
+   if (!bounds) {
+      return std::nullopt;
+   }
+   const rtm::vector4f scale = context.scene.ComputeWorldTransform(entity).Scale;
+   FitCharacterController(controller, bounds->min, bounds->max, scale);
+   return GetCharacterFootOffset(bounds->min, scale);
 }
 
 
@@ -314,12 +330,14 @@ PropertiesPanel::OnImGui(EditorContext& context) {
    // description of whatever changed first.
    m_EditRecorder.Begin(scene, context.components, entity);
    bool isChanged = false;
-   if (const std::size_t count = context.selection.GetEntities().size(); count > 1) {
-      const ScopedColor color(ImGuiCol_Text, Theme::Warning);
-      ImGui::TextWrapped("%s", std::format("{} entities are selected. These are the properties of {}, the active one, and editing them changes only it.", count, GetEntityLabel(scene, entity)).c_str());
+   UpdateOthers(context, entity);
+   const bool isEditingSeveral = !m_Others.empty();
+   if (isEditingSeveral) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::TextWrapped("%s", std::format("Editing {} entities. The values are those of {}, and " PKZL_ICON_NOT_EQUALS " marks those that differ. Changing one sets it on all of them, except the name.", m_Others.size() + 1, GetEntityLabel(scene, entity)).c_str());
       ImGui::Spacing();
    }
-   std::string editDescription = std::format("Edit {}", GetEntityLabel(scene, entity));
+   std::string editDescription = std::format("Edit {}", GetEntitiesLabel(scene, context.selection.GetEntities()));
 
    // Identity first: who this entity is. The name is the panel's heading, rather than a
    // section of its own. Name is an optional component, so an entity without one gets one
@@ -334,7 +352,10 @@ PropertiesPanel::OnImGui(EditorContext& context) {
       editDescription = "Rename Entity";
    }
    UpdatePrefabOverrides(context, entity);
-   DrawPrefabBar(context, entity);
+   // The bar is about one instance, and its buttons act on that one alone.
+   if (!isEditingSeveral) {
+      DrawPrefabBar(context, entity);
+   }
    ImGui::Spacing();
 
    // A component removed from its section's menu is removed after the loop, so that nothing
@@ -345,7 +366,8 @@ PropertiesPanel::OnImGui(EditorContext& context) {
          continue;
       }
       void* component = description.tryGet(scene, entity);
-      if (component == nullptr) {
+      m_DrawnComparison = m_Comparison.FindShared(description);
+      if (component == nullptr || (isEditingSeveral && m_DrawnComparison == nullptr)) {
          continue;
       }
 
@@ -357,7 +379,7 @@ PropertiesPanel::OnImGui(EditorContext& context) {
       const std::string header = m_OverriddenFields.empty() ? description.label : std::format("{} *###{}", description.label, description.label);
       const bool isOpen = Widgets::Section(header.c_str());
       if (!m_OverriddenFields.empty()) {
-         ImGui::SetItemTooltip("%s", m_OverriddenFields.front().empty() ? "Added in this prefab instance" : "Changed in this prefab instance");
+         ImGui::SetItemTooltip("%s", m_OverriddenFields.front().empty() ? (isEditingSeveral ? "Added in the active entity's prefab instance" : "Added in this prefab instance") : (isEditingSeveral ? "Changed in the active entity's prefab instance" : "Changed in this prefab instance"));
       }
       // Right-clicking the section's header opens its menu. Core components, which every
       // entity has, cannot be removed.
@@ -366,6 +388,9 @@ PropertiesPanel::OnImGui(EditorContext& context) {
          if (!m_OverriddenFields.empty()) {
             if (ImGui::MenuItem(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert to Prefab")) {
                m_PendingRevert = PendingRevert{.entity = entity, .component = std::string(description.name)};
+            }
+            if (isEditingSeveral) {
+               ImGui::SetItemTooltip("On every selected entity whose prefab instance changed it");
             }
             for (const std::string_view fieldName : m_OverriddenFields) {
                const FieldDescription* field = fieldName.empty() ? nullptr : description.FindField(fieldName);
@@ -383,20 +408,42 @@ PropertiesPanel::OnImGui(EditorContext& context) {
          ImGui::EndPopup();
       }
       if (isOpen) {
-         isChanged |= static_cast<bool>(DrawComponent(description, component, context));
+         // Compared with a copy made here, so that only what the widgets change is copied to the others.
+         const std::any before = isEditingSeveral ? description.copy(scene, entity) : std::any();
+         m_IsEditMadeToOthers = false;
+         const EditResult edit = DrawComponent(description, component, context);
+         if (edit && isEditingSeveral && !m_IsEditMadeToOthers) {
+            m_MultiEdit.CopyChanges(scene, description, before, entity, BeginEditingOthers(context), m_RotationEditor.GetLastEdit());
+         }
+         isChanged |= static_cast<bool>(edit);
       }
       m_OverriddenFields.clear();
    }
+   m_DrawnComparison = nullptr;
    if (toRemove != nullptr) {
+      RemoveComponent(scene, *toRemove, BeginEditingOthers(context));
       toRemove->remove(scene, entity);
       editDescription = std::format("Remove {}", toRemove->label);
       isChanged = true;
+   }
+
+   if (!m_Comparison.unshared.empty()) {
+      std::string names;
+      for (const ComponentDescription* description : m_Comparison.unshared) {
+         names += (names.empty() ? "" : ", ") + description->label;
+      }
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::Spacing();
+      ImGui::TextWrapped("On only some of the entities, and so not shown: %s", names.c_str());
    }
 
    ImGui::Spacing();
    if (const ComponentDescription* added = DrawAddComponent(context)) {
       editDescription = std::format("Add {}", added->label);
       isChanged = true;
+   }
+   if (isChanged && !ImGui::IsAnyItemActive()) {
+      m_IsComparisonStale = true;
    }
 
    // A widget held down (a drag, a text field being typed in) is an edit still under way.
@@ -407,9 +454,87 @@ PropertiesPanel::OnImGui(EditorContext& context) {
       if (revert->component.empty()) {
          RevertPrefabChanges(context, revert->entity);
       } else {
-         RevertPrefabChange(context, revert->entity, revert->component, revert->field);
+         std::vector<Entity> entities = m_Others;
+         entities.push_back(revert->entity);
+         RevertPrefabChange(context, entities, revert->component, revert->field);
+         m_IsComparisonStale = true;
       }
    }
+}
+
+
+// Comparing every field of a few hundred entities takes a millisecond or so, too long to do every
+// frame for marks that people glance at, so it is done a few times a second, and at once when the
+// selection changes or an edit ends. Nothing but what is shown depends on it: edits look at the
+// entities as they are.
+void
+PropertiesPanel::UpdateOthers(const EditorContext& context, const Entity active) {
+   constexpr double comparisonInterval = 0.2;
+   std::vector<Entity> others;
+   for (const Entity entity : context.selection.GetEntities()) {
+      if (entity != active && context.scene.IsValid(entity)) {
+         others.push_back(entity);
+      }
+   }
+   if (active != m_ComparedActive || others != m_Others) {
+      m_ComparedActive = active;
+      m_Others = std::move(others);
+      m_MultiEdit.Clear();
+      m_IsComparisonStale = true;
+   }
+   if (m_Others.empty()) {
+      m_Comparison = {};
+      return;
+   }
+   if (const double time = ImGui::GetTime(); m_IsComparisonStale || time >= m_ComparedAt + comparisonInterval) {
+      m_Comparison = CompareEntities(context.scene, context.components, active, m_Others);
+      m_ComparedAt = time;
+      m_IsComparisonStale = false;
+   }
+}
+
+
+std::span<const Entity>
+PropertiesPanel::BeginEditingOthers(const EditorContext& context) {
+   m_EditRecorder.Include(context.scene, context.components, m_Others);
+   m_IsEditMadeToOthers = true;
+   return m_Others;
+}
+
+
+void
+PropertiesPanel::MarkRow(const std::string_view field, const std::string_view part) const {
+   const FieldComparison* comparison = m_DrawnComparison != nullptr ? m_DrawnComparison->FindField(field) : nullptr;
+   const bool isDiffering = comparison != nullptr && (part.empty() ? comparison->isDiffering : comparison->IsPartDiffering(part));
+   Widgets::SetNextRowMark(isDiffering ? "Differs between the selected entities. This is the active one's." : "");
+}
+
+
+void
+PropertiesPanel::DrawUnsharedNote(const std::string_view field) const {
+   const FieldComparison* comparison = m_DrawnComparison != nullptr ? m_DrawnComparison->FindField(field) : nullptr;
+   if (comparison == nullptr || comparison->unsharedCount == 0) {
+      return;
+   }
+   const char* reason = "";
+   switch (comparison->unsharedReason) {
+      case UnsharedReason::Skeleton:
+         reason = "have another skeleton";
+         break;
+      case UnsharedReason::Graph:
+         reason = "play another graph";
+         break;
+      case UnsharedReason::ScriptClass:
+         reason = "have another script class";
+         break;
+      case UnsharedReason::List:
+         reason = "have another list";
+         break;
+      case UnsharedReason::None:
+         break;
+   }
+   const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+   ImGui::TextWrapped("Not changed on %zu of the other entities, which %s.", comparison->unsharedCount, reason);
 }
 
 
@@ -674,14 +799,10 @@ public:
    OverrideRows()
    : m_ButtonWidth(ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f) {}
 
-   // tooltip, if any, is shown on hovering over the label. It is set here, before the value's
-   // width: showing a tooltip begins a window, which clears the width set for the next item, so a
-   // tooltip set between the two would widen the value over the button while it shows.
+   // tooltip, if any, is shown on hovering over the label.
    void BeginRow(const char* label, const char* tooltip = nullptr) {
+      Widgets::SetNextRowTooltip(tooltip != nullptr ? tooltip : "");
       Widgets::Row(label);
-      if (tooltip != nullptr) {
-         Widgets::ItemTooltip(tooltip);
-      }
       m_ButtonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - m_ButtonWidth;
       ImGui::SetNextItemWidth(-(m_ButtonWidth + ImGui::GetStyle().ItemInnerSpacing.x));
    }
@@ -790,6 +911,9 @@ PropertiesPanel::DrawFields(const ComponentDescription& description, void* compo
       // For the rows drawn here rather than by DrawField, which sets it itself. Not a list's: its
       // first row is its first element's.
       Widgets::SetNextRowTooltip(field.type == FieldType::List ? std::string_view() : field.settings.tooltip);
+      if (field.type != FieldType::List) {
+         MarkRow(field.name);
+      }
       if (field.type == FieldType::Id && field.settings.hint == FieldHint::Entity && field.settings.isEditable) {
          const ScopedId id(field.label.c_str());
          Widgets::Row(field.label.c_str());
@@ -815,6 +939,10 @@ PropertiesPanel::DrawFields(const ComponentDescription& description, void* compo
          ImVec4 tint = Theme::Accent;
          tint.w = 0.25f;
          ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(tint));
+      }
+      if (const FieldComparison* comparison = m_DrawnComparison != nullptr ? m_DrawnComparison->FindField(field.name) : nullptr; comparison != nullptr && comparison->unsharedCount > 0) {
+         Widgets::Row("");
+         DrawUnsharedNote(field.name);
       }
    }
    return result;
@@ -866,6 +994,7 @@ PropertiesPanel::DrawListField(const FieldDescription& field, void* component, c
          removal = i;
       }
    }
+   MarkRow(field.name);
    Widgets::Row(field.label.c_str());
    if (ImGui::SmallButton(PKZL_ICON_PLUS " Add")) {
       field.ResizeList(component, field.GetListSize(component) + 1);
@@ -917,6 +1046,7 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
       if (!table) {
          return result;
       }
+      MarkRow("className");
       result |= DrawScriptClassRow("Class", script.ClassName, context);
    }
 
@@ -932,6 +1062,7 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
    // A heading of their own, as for a graph's inputs: the fields are named by the script, and one
    // called "Class" must not be mistaken for the component's own.
    ImGui::SeparatorText("Script Fields");
+   DrawUnsharedNote("fields");
    const PropertyTable table("ScriptFields");
    if (!table) {
       return result;
@@ -958,8 +1089,10 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
          if (const ScriptFieldEntry* liveEntry = findEntry(live, field.name); liveEntry != nullptr && liveEntry->value && liveEntry->value->type == field.type && liveEntry->value->isList == field.isList) {
             value = *liveEntry->value;
          }
+         const ScriptFieldValue shown = value;
 
          const ScopedId id(field.name.c_str());
+         MarkRow("fields", field.name);
          rows.BeginRow(field.label.c_str(), field.tooltip.c_str());
          EditResult edit;
          if (field.isList) {
@@ -967,6 +1100,9 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
             // element follows.
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(DescribeScriptListSize(value.items.size()).c_str());
+            if (m_DrawnComparison != nullptr) {
+               ImGui::SetItemTooltip("A change to a list is made only to the selected entities whose list is the same.");
+            }
          } else {
             // std::optional<ScopedColor> muted;
             // if (!isSet) {
@@ -1009,12 +1145,14 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
             if (isLive) {
                context.scriptSystem->SetScriptField(context.selection.GetActive(), field.name, field.defaultValue);
             }
+            RemoveScriptFieldValue(context, BeginEditingOthers(context), script.ClassName, field.name, &field);
             result |= Widgets::GetInstantResult(true);
          } else if (edit) {
             script.Fields = SetScriptField(script.Fields, field.name, value);
             if (isLive) {
                context.scriptSystem->SetScriptField(context.selection.GetActive(), field.name, value);
             }
+            m_MultiEdit.CopyScriptField(context, BeginEditingOthers(context), script.ClassName, field, shown, value, m_RotationEditor.GetLastEdit());
             result |= edit;
          }
       }
@@ -1028,6 +1166,7 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
       }
       const ScopedId id(entry.name.c_str());
       const std::string reason = DescribeStaleScriptField(entry, script.ClassName, description);
+      MarkRow("fields", entry.name);
       rows.BeginRow(entry.name.c_str(), reason.c_str());
       {
          const ScopedColor muted(ImGuiCol_Text, Theme::TextMuted);
@@ -1039,6 +1178,7 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
       ImGui::SetItemTooltip("%s", reason.c_str());
       if (isRemoved) {
          script.Fields = RemoveScriptField(script.Fields, entry.name);
+         RemoveScriptFieldValue(context, BeginEditingOthers(context), script.ClassName, entry.name, nullptr);
          result |= Widgets::GetInstantResult(true);
       }
    }
@@ -1197,20 +1337,34 @@ PropertiesPanel::DrawScriptFieldValue(const ScriptFieldDescription& field, Scrip
 // A Collider's fields, refitted around the entity's meshes when its shape changes, as a new
 // Collider is (see DrawAddComponent): a box's half extents say nothing about the radius of a
 // capsule around the same model. Fit to Meshes refits it on request, after the model's pose or
-// the collider's fields have changed.
+// the collider's fields have changed. With several entities selected, each one's collider is fitted to
+// its own meshes.
 EditResult
 PropertiesPanel::DrawCollider(const ComponentDescription& description, Collider& collider, const EditorContext& context) {
+   const Entity entity = context.selection.GetActive();
    const ColliderShape shape = collider.Shape;
    EditResult result = DrawFields(description, &collider, context);
    if (collider.Shape != shape) {
-      FitColliderToMeshes(context, collider);
+      FitColliderToMeshes(context, entity, collider);
+      for (const Entity other : BeginEditingOthers(context)) {
+         if (Collider* otherCollider = context.scene.TryGet<Collider>(other)) {
+            otherCollider->Shape = collider.Shape;
+            FitColliderToMeshes(context, other, *otherCollider);
+         }
+      }
    }
-   if (ImGui::Button("Fit to Meshes", {ImGui::GetContentRegionAvail().x, 0.0f}) && FitColliderToMeshes(context, collider)) {
-      result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
+   if (ImGui::Button("Fit to Meshes", {ImGui::GetContentRegionAvail().x, 0.0f})) {
+      bool isFitted = FitColliderToMeshes(context, entity, collider);
+      for (const Entity other : BeginEditingOthers(context)) {
+         if (Collider* otherCollider = context.scene.TryGet<Collider>(other)) {
+            isFitted |= FitColliderToMeshes(context, other, *otherCollider);
+         }
+      }
+      result |= Widgets::GetInstantResult(isFitted);
    }
    ImGui::SetItemTooltip("Sizes and centres the shape around the meshes of this entity and the entities below it, in their bind pose. For a convex hull or mesh, chooses the collision mesh made from them.");
    if (collider.Shape == ColliderShape::ConvexHull || collider.Shape == ColliderShape::Mesh) {
-      const RigidBody* body = context.scene.TryGet<RigidBody>(context.selection.GetActive());
+      const RigidBody* body = context.scene.TryGet<RigidBody>(entity);
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       if (collider.Mesh.IsNull()) {
          ImGui::TextWrapped("Nothing collides with this until it has a collision mesh. Every imported model has one for each of its meshes that is not skinned, and one for the whole model, unless Cook Collision is off in its import settings.");
@@ -1229,8 +1383,14 @@ PropertiesPanel::DrawCollider(const ComponentDescription& description, Collider&
 EditResult
 PropertiesPanel::DrawCharacterController(const ComponentDescription& description, CharacterController& controller, const EditorContext& context) {
    EditResult result = DrawFields(description, &controller, context);
-   if (ImGui::Button("Fit to Model", {ImGui::GetContentRegionAvail().x, 0.0f}) && FitCharacter(context, controller)) {
-      result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
+   if (ImGui::Button("Fit to Model", {ImGui::GetContentRegionAvail().x, 0.0f})) {
+      bool isFitted = FitCharacter(context, controller);
+      for (const Entity other : BeginEditingOthers(context)) {
+         if (CharacterController* otherController = context.scene.TryGet<CharacterController>(other)) {
+            isFitted |= FitCharacterToMeshes(context, other, *otherController).has_value();
+         }
+      }
+      result |= Widgets::GetInstantResult(isFitted);
    }
    ImGui::SetItemTooltip("Sizes the capsule to the meshes of this entity and the entities below it, in their bind pose: as tall as the model, and as thick as its body.");
 
@@ -1246,21 +1406,17 @@ PropertiesPanel::DrawCharacterController(const ComponentDescription& description
 }
 
 
-// Sizes the selected entity's character capsule to its meshes (see FitCharacterController), and
-// remembers where the model's feet were, for the warning. Measuring loads each mesh asset, too slow
-// to repeat every frame, so the warning is as of the last fit. Returns whether there were meshes
-// to fit it to.
+// Fits the active entity's character capsule, and remembers where the model's feet were, for the
+// warning. Measuring loads each mesh asset, too slow to repeat every frame, so the warning is as of the
+// last fit. Returns whether there were meshes to fit it to.
 bool
 PropertiesPanel::FitCharacter(const EditorContext& context, CharacterController& controller) {
-   const std::optional<BoundingBox> bounds = ComputeMeshBounds(context.scene, context.selection.GetActive(), context.assetManager);
-   if (!bounds) {
-      m_FootOffset.reset();
-      return false;
+   const Entity entity = context.selection.GetActive();
+   m_FootOffset.reset();
+   if (const std::optional<float> offset = FitCharacterToMeshes(context, entity, controller)) {
+      m_FootOffset = FootOffset{.entity = entity, .offset = *offset};
    }
-   const rtm::vector4f scale = context.scene.ComputeWorldTransform(context.selection.GetActive()).Scale;
-   FitCharacterController(controller, bounds->min, bounds->max, scale);
-   m_FootOffset = FootOffset{.entity = context.selection.GetActive(), .offset = GetCharacterFootOffset(bounds->min, scale)};
-   return true;
+   return m_FootOffset.has_value();
 }
 
 
@@ -1273,16 +1429,19 @@ PropertiesPanel::DrawTransform(Transform& transform) {
    }
 
    std::array<float, 3> translation = ToArray(transform.Translation);
+   MarkRow("translation");
    if (const EditResult edit = Widgets::Vec3("Translation", translation); edit) {
       transform.Translation = ToVector(translation);
       result |= edit;
    }
 
+   MarkRow("rotation");
    result |= m_RotationEditor.Edit("Rotation", transform.Rotation);
 
    // Unlike the generated rows, scale resets to 1 rather than 0, which is what makes
    // Transform worth a hand-written section.
    std::array<float, 3> scale = ToArray(transform.Scale);
+   MarkRow("scale");
    if (const EditResult edit = Widgets::Vec3("Scale", scale, 1.0f); edit) {
       transform.Scale = ToVector(scale);
       result |= edit;
@@ -1302,25 +1461,31 @@ PropertiesPanel::DrawLight(Light& light) {
    // In LightType's order.
    static constexpr const char* typeNames[] = {"Directional", "Point", "Spot"};
    int type = static_cast<int>(light.Type);
+   MarkRow("type");
    if (const EditResult edit = Widgets::Combo("Type", type, typeNames); edit) {
       light.Type = static_cast<LightType>(type);
       result |= edit;
    }
 
+   MarkRow("color");
    result |= Widgets::LinearColor("Color", light.Color);
 
    // Intensities span many orders of magnitude (a candle is about 1 cd, the sun 100,000 lux),
    // so they drag on a logarithmic scale, and the unit follows the type of light.
    const bool isDirectional = light.Type == LightType::Directional;
+   MarkRow("intensity");
    result |= Widgets::Float("Intensity", light.Intensity, {.speed = 0.002f, .min = 0.0f, .max = 1e6f, .format = isDirectional ? "%.1f lux" : "%.2f cd", .isLogarithmic = true});
 
    // Range and cone angles are shown only for the lights they apply to.
    if (!isDirectional) {
+      MarkRow("range");
       result |= Widgets::OptionalFloat("Range", light.Range, 10.0f, {.speed = 0.002f, .min = 0.01f, .max = 1e4f, .format = "%.2f m", .isLogarithmic = true});
    }
 
    if (light.Type == LightType::Spot) {
+      MarkRow("innerConeAngle");
       result |= Widgets::Angle("Inner Cone", light.InnerConeAngle, 0.0f, 90.0f);
+      MarkRow("outerConeAngle");
       result |= Widgets::Angle("Outer Cone", light.OuterConeAngle, 0.0f, 90.0f);
       // The light fades from the inner angle to the outer one, so the inner cannot be wider.
       light.InnerConeAngle = std::min(light.InnerConeAngle, light.OuterConeAngle);
@@ -1358,6 +1523,7 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
    }
    {
       const ScopedId id("Panorama");
+      MarkRow("panorama");
       Widgets::Row("Panorama");
       bool isChanged = false;
       if (ImGui::BeginCombo("##Value", preview.c_str())) {
@@ -1396,6 +1562,7 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
    if (skyLight.Panorama.IsNull()) {
       static constexpr std::array s_SkyTypeNames = {"Gradient", "Atmosphere"};
       int type = static_cast<int>(skyLight.Type);
+      MarkRow("type");
       const EditResult typeResult = Widgets::Combo("Sky", type, s_SkyTypeNames);
       ImGui::SetItemTooltip("Gradient: the sky color above the horizon and the ground color below.\nAtmosphere: sunlight from the brightest directional light, scattered by air and haze.");
       if (typeResult.isChanged) {
@@ -1404,13 +1571,17 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
       result |= typeResult;
 
       if (!isAtmosphere) {
+         MarkRow("skyColor");
          result |= Widgets::LinearColor("Sky Color", skyLight.SkyColor);
       }
+      MarkRow("groundColor");
       result |= Widgets::LinearColor("Ground Color", skyLight.GroundColor);
       if (isAtmosphere) {
          ImGui::SetItemTooltip("The ground's albedo: the fraction of light it reflects, seen below the horizon and lighting the sky from below.");
+         MarkRow("airDensity");
          result |= Widgets::Float("Air Density", skyLight.AirDensity, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
          ImGui::SetItemTooltip("Air molecules, as a multiple of Earth's. They scatter blue light more than red: the blue sky and red sunsets.");
+         MarkRow("haze");
          result |= Widgets::Float("Haze", skyLight.Haze, {.speed = 0.01f, .min = 0.0f, .max = 50.0f, .format = "%.2f"});
          ImGui::SetItemTooltip("Dust and droplets, as a multiple of a clear day's. They whiten the sky and make the glow around the sun.");
 
@@ -1430,9 +1601,11 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
    // are tens of cd/m^2, a clear sky thousands), so it drags on a logarithmic scale. The
    // atmosphere's brightness comes from its sun, so it has none.
    if (!isAtmosphere) {
+      MarkRow("intensity");
       result |= Widgets::Float("Intensity", skyLight.Intensity, {.speed = 0.002f, .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2", .isLogarithmic = true});
       ImGui::SetItemTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
    }
+   MarkRow("isBackgroundVisible");
    result |= Widgets::Checkbox("Show Background", skyLight.IsBackgroundVisible);
    return result;
 }
@@ -1467,12 +1640,17 @@ PropertiesPanel::DrawSocket(Socket& socket, const EditorContext& context) {
       Widgets::Text("Skeleton", std::format("{} (on {})", DescribeAsset(context.assetDatabase, pose->Skeleton, "None"), GetEntityLabel(scene, parent)));
    }
 
+   MarkRow("joint");
    if (skeleton == nullptr) {
       result = Widgets::InputText("Joint", socket.Joint);
    } else {
       const ScopedId id("Joint");
       Widgets::Row("Joint");
       result = JointCombo(socket.Joint, m_SocketJoints, m_JointSearch, std::format("The parent's skeleton has no joint named '{}', so the entity is placed as an ordinary child", socket.Joint));
+   }
+   if (const FieldComparison* comparison = m_DrawnComparison != nullptr ? m_DrawnComparison->FindField("joint") : nullptr; comparison != nullptr && comparison->unsharedCount > 0) {
+      Widgets::Row("");
+      DrawUnsharedNote("joint");
    }
    return result;
 }
@@ -1515,6 +1693,7 @@ PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& c
       Widgets::Text("Mesh", "None");
       return result;
    }
+   MarkRow("mesh");
    Widgets::Text("Mesh", DescribeMeshAsset(assets, instance.Mesh));
    ImGui::SetItemTooltip("mesh %s", std::format("{}", instance.Mesh).c_str());
 
@@ -1549,6 +1728,7 @@ PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& c
       const std::string ownName = std::format("{} (mesh's own)", own ? DescribeMeshAsset(assets, *own) : std::string("Default"));
       const std::optional<AssetId> current = FindMaterialOverride(instance, i);
 
+      MarkRow("materials", std::to_string(i));
       Widgets::Row(label.c_str());
       ImGui::SetNextItemWidth(-FLT_MIN);
       std::optional<AssetId> chosen;
@@ -1574,6 +1754,7 @@ PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& c
       ImGui::SetItemTooltip("The material this part of the mesh is drawn with on this entity only. Choose one, or drag a material here from the asset browser; choose the mesh's own to undo it.");
       if (chosen && chosen != current.value_or(AssetId{})) {
          SetMaterialOverride(instance, i, *chosen);
+         SetMaterialOverrides(context, BeginEditingOthers(context), i, *chosen);
          // A choice or a drop is a whole edit at once.
          result |= EditResult{.isChanged = true, .isStarted = true, .isFinished = true};
       }
@@ -1614,6 +1795,7 @@ PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) 
    // it, and the animation system reports a clip that does not fit when the graph plays.
    {
       const ScopedId id("Graph");
+      MarkRow("graph");
       Widgets::Row("Graph");
       bool isChanged = false;
       if (ImGui::BeginCombo("##Value", describe(animator.Graph, "None (play the clip)").c_str())) {
@@ -1650,6 +1832,7 @@ PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) 
    ImGui::BeginDisabled(!animator.Graph.IsNull());
    {
       const ScopedId id("Clip");
+      MarkRow("clip");
       Widgets::Row("Clip");
       const bool isChanged = ChooseClip(animator.Clip, "None (rest pose)", skeleton, assets);
       ImGui::SetItemTooltip("A clip made for the skeleton, or none for its rest pose. Double-click a clip in the asset browser to look at it closely in the clip viewer.");
@@ -1657,12 +1840,15 @@ PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) 
       result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
    }
 
+   MarkRow("isLooping");
    result |= Widgets::Checkbox("Loop", animator.IsLooping);
    ImGui::EndDisabled();
 
+   MarkRow("speed");
    result |= Widgets::Float("Speed", animator.Speed, {.speed = 0.01f, .min = -10.0f, .max = 10.0f, .format = "%.2fx"});
    ImGui::SetItemTooltip("1 plays the clip, or the graph, as authored; a negative speed plays it backwards.");
 
+   MarkRow("isRootMotionApplied");
    result |= Widgets::Checkbox("Apply Root Motion", animator.IsRootMotionApplied);
    ImGui::SetItemTooltip("Whether the animation's root motion moves the entity in play mode. Off, clips play in place and gameplay moves the character (see PlayerCharacter's Speed Input Source).");
    return result;
@@ -1701,6 +1887,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
    // A heading of their own, as the graph names its inputs, and one called "Speed" must not be
    // mistaken for the Animator's own Speed above.
    ImGui::SeparatorText("Graph Inputs");
+   DrawUnsharedNote("inputs");
    const PropertyTable table("GraphInputs");
    if (!table) {
       return result;
@@ -1719,6 +1906,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
    // its default. A Bool input's value, held as 1 or 0, is shown as a checkbox.
    const auto drawRow = [&](const std::string& name, float& value, const AnimationGraphInput* input, const bool /*isMuted*/, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
+      MarkRow("inputs", name);
       rows.BeginRow(name.c_str());
       {
          // std::optional<ScopedColor> muted;
@@ -1748,6 +1936,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
    // the edit. A Quaternion is shown as angles in degrees, as a Transform's rotation is.
    const auto drawVectorRow = [&](const std::string& name, std::array<float, 4>& value, const AnimationVectorType type, const bool /*isMuted*/, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
+      MarkRow(type == AnimationVectorType::Vector3 ? "vector3Inputs" : "quaternionInputs", name);
       rows.BeginRow(name.c_str());
       {
          // std::optional<ScopedColor> muted;
@@ -1778,6 +1967,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
    const AssetInfo* skeleton = FindAnimatedSkeletonAsset(context.scene, context.assetDatabase, context.selection.GetActive());
    const auto drawClipRow = [&](const std::string& name, AssetId& clip, const bool /*isMuted*/, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
+      MarkRow("clipInputs", name);
       rows.BeginRow(name.c_str());
       {
          // std::optional<ScopedColor> muted;
@@ -1793,6 +1983,7 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
    // Draws one IK target, the entity it follows, and reports the edit.
    const auto drawTargetRow = [&](const std::string& name, Id& target, const bool /*isMuted*/, const char* buttonLabel, const bool isButtonEnabled) -> bool {
       const ScopedId id(name.c_str());
+      MarkRow("targets", name);
       rows.BeginRow(name.c_str());
       {
          // std::optional<ScopedColor> muted;
@@ -1813,6 +2004,11 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
          Widgets::Row(input.name.c_str());
          if (ImGui::Button(PKZL_ICON_LIGHTNING " Fire")) {
             animator.Triggers.push_back(input.name);
+            for (const Entity other : m_Others) {
+               if (Animator* otherAnimator = context.scene.TryGet<Animator>(other); otherAnimator != nullptr && otherAnimator->Graph == animator.Graph) {
+                  otherAnimator->Triggers.push_back(input.name);
+               }
+            }
          }
          ImGui::SetItemTooltip("Fire the trigger in the next update.");
          continue;
@@ -1849,10 +2045,13 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
       if (isReset) {
          animator.Vector3Inputs.erase(input.name);
          animator.QuaternionInputs.erase(input.name);
-      } else if (value != before && isVector3) {
-         animator.Vector3Inputs[input.name] = rtm::vector_load3(value.data());
       } else if (value != before) {
-         animator.QuaternionInputs[input.name] = rtm::quat_load(value.data());
+         if (isVector3) {
+            animator.Vector3Inputs[input.name] = rtm::vector_load3(value.data());
+         } else {
+            animator.QuaternionInputs[input.name] = rtm::quat_load(value.data());
+         }
+         m_MultiEdit.CopyGraphVector(context.scene, BeginEditingOthers(context), animator.Graph, input, before, value, m_RotationEditor.GetLastEdit());
       }
    }
 
@@ -1971,10 +2170,10 @@ PropertiesPanel::DrawGraphInputs(Animator& animator, const EditorContext& contex
 }
 
 
-// A button that lists the registered components the entity does not have yet, and adds the
-// one chosen, with its default values (a Collider or CharacterController is then fitted to the
-// entity's meshes). Core components are never listed, since every entity
-// has them, and nor is Name, which the heading adds.
+// A button that lists the registered components that any of the selected entities does not have yet,
+// and adds the one chosen, with its default values, to each that lacks it (a Collider or
+// CharacterController is then fitted to the entity's meshes). Core components are never listed, since
+// every entity has them, and nor is Name, which the heading adds.
 const ComponentDescription*
 PropertiesPanel::DrawAddComponent(const EditorContext& context) {
    const float width = ImGui::GetContentRegionAvail().x;
@@ -1991,28 +2190,43 @@ PropertiesPanel::DrawAddComponent(const EditorContext& context) {
    if (!ImGui::BeginPopup("AddComponent")) {
       return nullptr;
    }
+   std::vector<Entity> entities = m_Others;
+   entities.push_back(context.selection.GetActive());
    const ComponentDescription* added = nullptr;
    bool isAnyListed = false;
    for (const ComponentDescription& description : context.components.GetComponents()) {
-      if (description.isCore || description.type == typeid(Name) || description.type == typeid(PrefabInstance) || description.type == typeid(PrefabSource) || description.has(context.scene, context.selection.GetActive())) {
+      if (description.isCore || description.type == typeid(Name) || description.type == typeid(PrefabInstance) || description.type == typeid(PrefabSource)) {
+         continue;
+      }
+      const bool isOnAll = std::ranges::all_of(entities, [&](const Entity entity) {
+         return description.has(context.scene, entity);
+      });
+      if (isOnAll) {
          continue;
       }
       isAnyListed = true;
       if (ImGui::MenuItem(description.label.c_str())) {
-         description.add(context.scene, context.selection.GetActive());
+         BeginEditingOthers(context);
          added = &description;
          // A collider or character starts out sized to the entity's meshes, rather than as a 1 m
          // box or a 1.8 m capsule, which would rarely fit a model.
-         if (description.type == typeid(Collider)) {
-            FitColliderToMeshes(context, context.scene.Get<Collider>(context.selection.GetActive()));
-         } else if (description.type == typeid(CharacterController)) {
-            FitCharacter(context, context.scene.Get<CharacterController>(context.selection.GetActive()));
+         for (const Entity entity : AddMissingComponent(context.scene, description, entities)) {
+            if (description.type == typeid(Collider)) {
+               FitColliderToMeshes(context, entity, context.scene.Get<Collider>(entity));
+            } else if (description.type == typeid(CharacterController)) {
+               CharacterController& controller = context.scene.Get<CharacterController>(entity);
+               if (entity == context.selection.GetActive()) {
+                  FitCharacter(context, controller);
+               } else {
+                  FitCharacterToMeshes(context, entity, controller);
+               }
+            }
          }
       }
    }
    if (!isAnyListed) {
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
-      ImGui::TextUnformatted("The entity has every component");
+      ImGui::TextUnformatted(m_Others.empty() ? "The entity has every component" : "The entities have every component");
    }
    ImGui::EndPopup();
    return added;

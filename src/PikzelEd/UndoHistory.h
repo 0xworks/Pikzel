@@ -29,7 +29,8 @@ struct EntityChange {
 struct SceneEdit {
    std::string description;
    // Parents before their children (see CaptureSubtree), unless some swapped places, when no order
-   // has them first both before and after.
+   // has them first both before and after, or none of them moved (see EntityEditRecorder), when any
+   // order will do.
    std::vector<EntityChange> changes;
    // The entities the user acted on, for undoing and redoing to select those that then exist, the
    // last of them active: a deletion of three entities selects all three when undone, but not their
@@ -113,12 +114,20 @@ private:
 // An edit is under way while a widget is held (a drag, a text field being typed in), so a
 // whole drag becomes one step rather than one per frame. Single-click edits, such as a
 // checkbox, finish in the frame they happen.
+//
+// Entities that are changed by the caller once a widget reports an edit, rather than by the widget
+// itself, need not be captured every frame: Include captures them when there is something to do, which
+// is what lets the properties panel edit hundreds of entities at once at no cost between edits.
 class EntityEditRecorder {
 public:
    // Call before drawing anything that may edit entity, or entities. Captures their state, unless
    // an edit is under way.
    void Begin(const Scene& scene, const ComponentRegistry& registry, Entity entity);
    void Begin(const Scene& scene, const ComponentRegistry& registry, std::span<const Entity> entities);
+
+   // Call between Begin and End, before changing entities other than those Begin was given: adds them
+   // to the step, capturing the state of each the first time it is included in an edit.
+   void Include(const Scene& scene, const ComponentRegistry& registry, std::span<const Entity> entities);
 
    // Call after. isChanged says whether anything was changed this frame, and isUnderWay
    // whether an edit is still in progress. Once there have been changes and the edit is no
