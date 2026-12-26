@@ -173,7 +173,7 @@ CompileMathGraph(const Pikzel::Graph& graph, const Pikzel::NodeRegistry& registr
    // evaluation only ever sees slots.
    const auto resolveInput = [&](const Pikzel::Node& node, const Pikzel::NodeDescription& description, const std::string_view pinName) {
       const Pikzel::PinDescription& pin = *description.FindPin(pinName);
-      const Pikzel::InputSource source = Pikzel::ResolveInput(graph, node.id, description, pin);
+      const Pikzel::PinSource source = Pikzel::ResolveInput(graph, node.id, description, pin);
       if (source.IsLinked()) {
          // Nodes are visited in topological order, so the upstream node has been compiled.
          return nodeOutputs.at(source.link->from.node);

@@ -91,16 +91,16 @@ TEST_CASE("Inputs resolve to a link, an inline value, or nothing", "[Graph]") {
    pk::CreateLink(graph, registry, {constant, "result"}, {add, "a"});
 
    const pk::NodeDescription& addDescription = *registry.FindNode("math.add");
-   const pk::InputSource a = pk::ResolveInput(graph, add, addDescription, *addDescription.FindPin("a"));
+   const pk::PinSource a = pk::ResolveInput(graph, add, addDescription, *addDescription.FindPin("a"));
    CHECK(a.IsLinked());
    CHECK(a.link->from == pk::PinRef{constant, "result"});
 
-   const pk::InputSource b = pk::ResolveInput(graph, add, addDescription, *addDescription.FindPin("b"));
+   const pk::PinSource b = pk::ResolveInput(graph, add, addDescription, *addDescription.FindPin("b"));
    CHECK(b.IsInline());
    CHECK(b.field->name == "b");
 
    const pk::NodeDescription& outputDescription = *registry.FindNode("math.output");
-   const pk::InputSource value = pk::ResolveInput(graph, output, outputDescription, *outputDescription.FindPin("value"));
+   const pk::PinSource value = pk::ResolveInput(graph, output, outputDescription, *outputDescription.FindPin("value"));
    CHECK_FALSE(value.IsLinked());
    CHECK_FALSE(value.IsInline());
 

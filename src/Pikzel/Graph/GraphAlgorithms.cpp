@@ -187,9 +187,9 @@ FindLinksTo(const Graph& graph, const PinRef& to) {
 }
 
 
-InputSource
+PinSource
 ResolveInput(const Graph& graph, const NodeId node, const NodeDescription& description, const PinDescription& pin) {
-   InputSource source;
+   PinSource source;
    for (const Link& link : graph.GetLinks()) {
       if (link.to.node == node && link.to.pin == pin.name) {
          source.link = &link;

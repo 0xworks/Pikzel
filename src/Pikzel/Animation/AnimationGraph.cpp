@@ -906,7 +906,7 @@ private:
       if (pin == nullptr) {
          return {};
       }
-      const InputSource source = ResolveInput(scope.graph, node.id, description, *pin);
+      const PinSource source = ResolveInput(scope.graph, node.id, description, *pin);
       if (source.IsLinked()) {
          const Node& from = *scope.graph.FindNode(source.link->from.node);
          if (from.type == TargetTransformNodeType) {
@@ -943,7 +943,7 @@ private:
       const NodeDescription& description = *m_Registry.FindNode(node.type);
       // Validation has checked that the target is linked, since it is required, and that what is
       // linked is of its type, which only a target graph input can be.
-      const InputSource source = ResolveInput(scope.graph, node.id, description, *description.FindPin("target"));
+      const PinSource source = ResolveInput(scope.graph, node.id, description, *description.FindPin("target"));
       const Node& from = *scope.graph.FindNode(source.link->from.node);
       scope.reached.insert(from.id);
       const auto target = std::ranges::find(m_TargetInputs, std::any_cast<const GraphInputNode&>(from.properties).Input);
@@ -1439,7 +1439,7 @@ private:
    // The graph input whose node is linked into an input pin, given how the pin's value was
    // resolved. Null if the pin is not linked, or, reporting an error, if it is linked to
    // something else.
-   const GraphInputNode* FindLinkedGraphInput(Scope& scope, const Node& node, const InputSource& source, const std::string_view pinName) {
+   const GraphInputNode* FindLinkedGraphInput(Scope& scope, const Node& node, const PinSource& source, const std::string_view pinName) {
       if (!source.IsLinked()) {
          return nullptr;
       }
@@ -1458,7 +1458,7 @@ private:
    // linked into its clip, or else that of the clip chosen on the node. Nodes that choose the
    // same clip share a slot.
    uint32_t CompileClip(Scope& scope, const Node& node, const NodeDescription& description) {
-      const InputSource source = ResolveInput(scope.graph, node.id, description, *description.FindPin("clip"));
+      const PinSource source = ResolveInput(scope.graph, node.id, description, *description.FindPin("clip"));
       if (source.IsLinked()) {
          const GraphInputNode* input = FindLinkedGraphInput(scope, node, source, "clip");
          if (input == nullptr) {
@@ -1492,7 +1492,7 @@ private:
    // Resolved here, once, so that playing the graph only ever reads slots.
    uint32_t CompileValue(Scope& scope, const Node& node, const NodeDescription& description, const std::string_view pinName) {
       const PinDescription& pin = *description.FindPin(pinName);
-      const InputSource source = ResolveInput(scope.graph, node.id, description, pin);
+      const PinSource source = ResolveInput(scope.graph, node.id, description, pin);
       if (source.IsLinked()) {
          const GraphInputNode* input = FindLinkedGraphInput(scope, node, source, pinName);
          if (input == nullptr) {
@@ -1516,7 +1516,7 @@ private:
    // the node takes no slot: NoAnimationValue.
    uint32_t CompileFlag(Scope& scope, const Node& node, const NodeDescription& description, const std::string_view pinName) {
       const PinDescription& pin = *description.FindPin(pinName);
-      const InputSource source = ResolveInput(scope.graph, node.id, description, pin);
+      const PinSource source = ResolveInput(scope.graph, node.id, description, pin);
       if (source.IsInline() && !source.field->Get<bool>(description.GetProperties(node.properties))) {
          return NoAnimationValue;
       }

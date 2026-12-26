@@ -39,7 +39,7 @@ std::vector<const Link*> FindLinksTo(const Graph& graph, const PinRef& to);
 
 // Where an input gets its value: from upstream through a link, from the field it is bound to, or
 // nowhere (an unbound input that is not linked).
-struct InputSource {
+struct PinSource {
    const Link* link = nullptr;
    const FieldDescription* field = nullptr;
 
@@ -54,7 +54,7 @@ struct InputSource {
 
 // Where the input pin of the given node gets its value. A link takes precedence over a bound
 // field. For an input that allows many links, the first is returned; use FindLinksTo for all.
-InputSource ResolveInput(const Graph& graph, NodeId node, const NodeDescription& description, const PinDescription& pin);
+PinSource ResolveInput(const Graph& graph, NodeId node, const NodeDescription& description, const PinDescription& pin);
 
 // The type of a pin of node. That is the pin's own type, except for the output of a
 // "graph.input" node, whose type is that of the graph input it reads, declared on root (the
