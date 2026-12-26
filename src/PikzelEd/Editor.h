@@ -493,6 +493,9 @@ private:
    // The viewport's exposure, as saved in the same file (see AddViewportSettingsHandler), and
    // before m_ImGui for the same reason.
    ViewportExposure m_SavedViewportExposure;
+   // Which program opens source files, as saved in the same file (see
+   // AddCodeEditorSettingsHandler), and before m_ImGui for the same reason.
+   CodeEditorSettings m_CodeEditor;
    ImGuiLayer m_ImGui;
    // The worker threads for the frame's work, such as stepping physics, and for background
    // work, such as loading and compiling assets. Before the world, the asset manager and
@@ -544,9 +547,6 @@ private:
    PackageJob m_PackageJob;
    // Owned by the world. Null if .NET could not be started.
    ScriptSystem* m_ScriptSystem = nullptr;
-   // Which program opens source files, as saved in the editor's settings file (see
-   // AddCodeEditorSettingsHandler).
-   CodeEditorSettings m_CodeEditor;
    // What every document's context shares (see EditorDocument.h). Before the documents.
    EditorServices m_Services;
    // The scene being edited or played (see "Documents" above): its world, which runs it with the
