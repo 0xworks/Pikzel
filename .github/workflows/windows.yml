@@ -21,6 +21,13 @@ jobs:
       name: Debug build and tests
       runs-on: windows-2025 # has Visual Studio 2026, CMake, Ninja and the .NET SDK
       timeout-minutes: 45 # a run that hangs would otherwise use up the month's allowance
+      env:
+         CMAKE_C_COMPILER_LAUNCHER: ccache
+         CMAKE_CXX_COMPILER_LAUNCHER: ccache
+         CCACHE_DIR: ${{ github.workspace }}/.ccache
+         CCACHE_MAXSIZE: 1G
+         CCACHE_COMPILERCHECK: content # the compiler's date can differ between runners
+         CCACHE_SLOPPINESS: pch_defines,time_macros # needed to cache files that use a precompiled header
       steps:
          - uses: actions/checkout@v7
 
@@ -41,11 +48,50 @@ jobs:
                  }
               }
 
+         # Not on the runner image. The version is pinned, and the download checked against its hash.
+         - name: Install ccache
+           shell: pwsh
+           run: |
+              $name = "ccache-4.14.4-windows-x86_64"
+              $archive = "$env:RUNNER_TEMP\ccache.zip"
+              Invoke-WebRequest "https://github.com/ccache/ccache/releases/download/v4.14.4/$name.zip" -OutFile $archive
+              if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e") { throw "The ccache download does not match its hash" }
+              Expand-Archive $archive "$env:RUNNER_TEMP\ccache"
+              $program = Get-ChildItem "$env:RUNNER_TEMP\ccache" -Recurse -Filter ccache.exe | Select-Object -First 1
+              if (-not $program) { throw "ccache.exe was not found in the download" }
+              $program.DirectoryName >> $env:GITHUB_PATH
+
+         # ccache keeps compiled files, found again by the contents of what went into them. The runner
+         # is a new machine each time, so the cache is stored by GitHub between runs. A stored cache
+         # cannot be changed, so each run saves its own, and starts from the newest there is.
+         - name: Restore the compiler cache
+           uses: actions/cache/restore@v6
+           with:
+              path: ${{ env.CCACHE_DIR }}
+              key: ccache-windows-${{ github.run_id }}-${{ github.run_attempt }}
+              restore-keys: ccache-windows-
+
+         # Debug information is left out, as nobody debugs these builds and it is slow to write: an
+         # empty CMAKE_MSVC_DEBUG_INFORMATION_FORMAT means no /Zi, and the linker flags replace /debug.
          - name: Configure
-           run: cmake --preset windows-x64-debug
+           run: cmake --preset windows-x64-debug "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=" "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=/INCREMENTAL:NO"
 
          - name: Build
-           run: cmake --build --preset windows-x64-debug
+           run: |
+              ccache --zero-stats
+              cmake --build --preset windows-x64-debug
+
+         - name: Show how much came from the compiler cache
+           if: always()
+           run: ccache --show-stats
+
+         # Saved even if the build fails or is cancelled, as what did compile is still of use.
+         - name: Save the compiler cache
+           if: always()
+           uses: actions/cache/save@v6
+           with:
+              path: ${{ env.CCACHE_DIR }}
+              key: ccache-windows-${{ github.run_id }}-${{ github.run_attempt }}
 
          - name: Test
            run: ctest --preset windows-x64-debug --parallel 2

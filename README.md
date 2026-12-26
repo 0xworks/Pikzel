@@ -115,7 +115,7 @@ ctest --preset windows-x64-debug
 
 #### Continuous integration
 
-Pushes to `dev` that change more than Markdown files start clean Debug builds and test runs on Windows and Linux on GitHub Actions (see [`.github/workflows/`](.github/workflows/)). They can also be started by hand from the repository's Actions page. The runners have no GPU. On Linux the rendering tests run on Mesa's software Vulkan driver instead, but on Windows they skip, so still run the tests locally after changing the renderer. Release and D3D12 builds are not covered.
+Pushes to `dev` that change more than Markdown files start Debug builds and test runs, each from a clean checkout, on Windows and Linux on GitHub Actions (see [`.github/workflows/`](.github/workflows/)). They can also be started by hand from the repository's Actions page. The runners have no GPU. On Linux the rendering tests run on Mesa's software Vulkan driver instead, but on Windows they skip, so still run the tests locally after changing the renderer. Release and D3D12 builds are not covered. Compiled files are kept between runs with [ccache](https://ccache.dev), so a run recompiles only what its changes affect, and the builds have no debug information.
 
 
 ### Repository Layout

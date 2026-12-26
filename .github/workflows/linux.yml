@@ -24,20 +24,52 @@ jobs:
       env:
          CC: gcc-15
          CXX: g++-15
+         CMAKE_C_COMPILER_LAUNCHER: ccache
+         CMAKE_CXX_COMPILER_LAUNCHER: ccache
+         CCACHE_DIR: ${{ github.workspace }}/.ccache
+         CCACHE_MAXSIZE: 1G
+         CCACHE_COMPILERCHECK: content # the compiler's date can differ between runners
+         CCACHE_SLOPPINESS: pch_defines,time_macros # needed to cache files that use a precompiled header
       steps:
          - uses: actions/checkout@v7
 
          - name: Install libraries
            run: |
               sudo apt-get update
-              sudo apt-get install --yes --no-install-recommends libdbus-1-dev libwayland-dev wayland-protocols libxkbcommon-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libvulkan1 mesa-vulkan-drivers
+              sudo apt-get install --yes --no-install-recommends ccache libdbus-1-dev libwayland-dev wayland-protocols libxkbcommon-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libvulkan1 mesa-vulkan-drivers
+
+         # ccache keeps compiled files, found again by the contents of what went into them. The runner
+         # is a new machine each time, so the cache is stored by GitHub between runs. A stored cache
+         # cannot be changed, so each run saves its own, and starts from the newest there is.
+         - name: Restore the compiler cache
+           uses: actions/cache/restore@v6
+           with:
+              path: ${{ env.CCACHE_DIR }}
+              key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
+              restore-keys: ccache-linux-
 
          # Warnings are errors here, though not in local Linux builds, so that they do not pile up.
+         # Debug information (-g) is left out, as nobody debugs these builds and it is slow to write.
+         # ccache needs -fpch-preprocess to see that a file uses a precompiled header.
          - name: Configure
-           run: cmake --preset linux-debug -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+           run: cmake --preset linux-debug -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_C_FLAGS_DEBUG=-g0 -DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_CXX_FLAGS=-fpch-preprocess
 
          - name: Build
-           run: cmake --build --preset linux-debug
+           run: |
+              ccache --zero-stats
+              cmake --build --preset linux-debug
+
+         - name: Show how much came from the compiler cache
+           if: always()
+           run: ccache --show-stats
+
+         # Saved even if the build fails or is cancelled, as what did compile is still of use.
+         - name: Save the compiler cache
+           if: always()
+           uses: actions/cache/save@v6
+           with:
+              path: ${{ env.CCACHE_DIR }}
+              key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
 
          - name: Test
            run: ctest --preset linux-debug --parallel 2
