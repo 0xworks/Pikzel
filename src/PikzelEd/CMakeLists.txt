@@ -38,6 +38,8 @@ target_sources(
       EntitySelection.cpp
       GroupTransform.h
       GroupTransform.cpp
+      HierarchySearch.h
+      HierarchySearch.cpp
       MultiEdit.h
       MultiEdit.cpp
       PrefabEdits.h

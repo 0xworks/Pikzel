@@ -290,7 +290,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Transform gizmos, GPU picking and selection outlines
 - [x] Camera frustums and a preview of the selected camera
 - [x] Undo and redo
-- [x] Hierarchy editing
+- [x] Hierarchy editing and search
 - [x] Project launcher and project settings
 - [x] Import settings editing and reimport
 - [x] Clip viewer: scrubbing, frame stepping and event editing

@@ -2,8 +2,11 @@
 
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
+#include "PikzelEd/HierarchySearch.h"
 #include "PikzelEd/Panels/Panel.h"
 
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace Pikzel {
@@ -18,6 +21,11 @@ namespace Pikzel {
 // model), the panel reveals the active entity: it opens the entity's ancestors and scrolls
 // the tree so the entity can be seen. A selection made by clicking in the panel is already in
 // view, so it is left alone, and the panel does not jump while it is being used.
+//
+// Typing in the search box shows only the entities whose names contain what is typed, with their
+// ancestors (see HierarchySearch.h). Everything else works on the rows shown as it does on the whole
+// tree. What is selected stays selected when a search hides it, as it does when its parent is closed, and
+// the panel says so, since deleting, say, acts on it too. Clearing the search reveals the active entity.
 //
 // The tree also edits the hierarchy (see EntityEdits.h):
 //  - right-clicking an entity offers to create a child of it (empty, or a primitive shape), and
@@ -63,6 +71,12 @@ private:
    // Draws a menu of the primitive shapes, which creates the one chosen under parent.
    void DrawCreatePrimitiveMenu(const char* label, Entity parent);
 
+   // The box to search in, and how much of the selection the search hides.
+   void DrawSearch(const EditorContext& context);
+   // The tree, and what clicking, dragging and dropping in the space around it does.
+   void DrawTree(EditorContext& context);
+   // Whether entity has a row, if its ancestors are open: always, unless a search hides it.
+   bool IsShown(Entity entity) const;
    void DrawEntity(EditorContext& context, Entity entity);
    // Selects the entity whose row was just drawn, if it was clicked.
    void HandleEntityClick(EditorContext& context, Entity entity);
@@ -71,6 +85,10 @@ private:
    void ApplyPendingEdit(EditorContext& context);
 
    PendingEdit m_PendingEdit;
+
+   // What is typed into the search box, and what it found this frame, if it is not empty.
+   std::string m_Search;
+   std::optional<HierarchySearchResult> m_SearchResult;
 
    // The active entity as of the end of the last frame the panel was drawn, to notice when
    // something else changes it. Checked when the panel is next drawn, so a selection made

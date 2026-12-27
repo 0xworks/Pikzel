@@ -9,6 +9,8 @@
 #include "PikzelImGui/Scoped.h"
 #include "PikzelImGui/Theme.h"
 
+#include <misc/cpp/imgui_stdlib.h>
+
 // ScrollToItem is part of ImGui's internal API, announced to become public. It scrolls only
 // when the item is out of view, which SetScrollHereY cannot tell. The window-wide drop target
 // (BeginDragDropTargetCustom) is internal too.
@@ -16,7 +18,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
+#include <cstddef>
 #include <cstring>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -95,6 +100,7 @@ HierarchyPanel::HierarchyPanel()
 void
 HierarchyPanel::OnImGui(EditorContext& context) {
    const Scene& scene = context.scene;
+   DrawSearch(context);
 
    // A selection made elsewhere is revealed: its ancestors are opened as the tree is drawn,
    // and the tree is scrolled to it once it has been drawn (see DrawEntity).
@@ -110,6 +116,59 @@ HierarchyPanel::OnImGui(EditorContext& context) {
          m_IsScrollToSelectionPending = true;
       }
    }
+
+   // In a window of its own, so that the search box stays in place when the tree is scrolled.
+   if (ImGui::BeginChild("##Tree")) {
+      DrawTree(context);
+   }
+   ImGui::EndChild();
+
+   // Includes selections made by clicking in the panel this frame, so they are not revealed.
+   // An edit made below changes the selection afterwards, so the entity it creates or moves
+   // is revealed next frame, which opens its new parent.
+   m_KnownActive = context.selection.GetActive();
+
+   ApplyPendingEdit(context);
+}
+
+
+void
+HierarchyPanel::DrawSearch(const EditorContext& context) {
+   ImGui::SetNextItemWidth(-FLT_MIN);
+   const bool isChanged = ImGui::InputTextWithHint("##Search", PKZL_ICON_MAGNIFYING_GLASS " Search", &m_Search, ImGuiInputTextFlags_EscapeClearsAll);
+   ImGui::SetItemTooltip("Show only the entities with this in their name, and what they are under. Esc clears it.");
+   if (m_Search.empty()) {
+      m_SearchResult.reset();
+      if (isChanged) {
+         // The active entity may be one the search was hiding, or be far from what it was showing.
+         m_KnownActive = {};
+      }
+      return;
+   }
+
+   m_SearchResult = SearchHierarchy(context.scene, m_Search);
+   const std::ptrdiff_t hiddenCount = std::ranges::count_if(context.selection.GetEntities(), [this](const Entity entity) {
+      return !IsShown(entity);
+   });
+   const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+   if (m_SearchResult->matches.empty()) {
+      ImGui::TextWrapped("No entity has \"%s\" in its name.", m_Search.c_str());
+   }
+   if (hiddenCount > 0) {
+      ImGui::TextWrapped("%s", std::format("{} selected {} hidden by the search.", hiddenCount, hiddenCount == 1 ? "entity is" : "entities are").c_str());
+   }
+}
+
+
+bool
+HierarchyPanel::IsShown(const Entity entity) const {
+   return !m_SearchResult || m_SearchResult->shown.contains(entity);
+}
+
+
+void
+HierarchyPanel::DrawTree(EditorContext& context) {
+   const Scene& scene = context.scene;
 
    // The roots are the entities without a parent; each draws its children beneath it. They
    // are gathered first, rather than drawn from inside Each, so that nothing a click does
@@ -127,8 +186,15 @@ HierarchyPanel::OnImGui(EditorContext& context) {
 
    m_Rows.clear();
    m_RangeTarget = {};
-   for (const Entity root : roots) {
-      DrawEntity(context, root);
+   {
+      // ImGui remembers which nodes are open by their IDs. Nodes found by a search have IDs of their own,
+      // so opening them to show what is below leaves the tree as it was once the search is cleared.
+      const ScopedId searchId(m_Search.c_str());
+      for (const Entity root : roots) {
+         if (IsShown(root)) {
+            DrawEntity(context, root);
+         }
+      }
    }
    if (!m_RangeTarget.IsNull()) {
       context.selection.SetRange(m_Rows, m_RangeAnchor, m_RangeTarget);
@@ -177,24 +243,23 @@ HierarchyPanel::OnImGui(EditorContext& context) {
       }
       ImGui::EndDragDropTarget();
    }
-
-   // Includes selections made by clicking in the panel this frame, so they are not revealed.
-   // An edit made below changes the selection afterwards, so the entity it creates or moves
-   // is revealed next frame, which opens its new parent.
-   m_KnownActive = context.selection.GetActive();
-
-   ApplyPendingEdit(context);
 }
 
 
 void
 HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
    const Scene& scene = context.scene;
-   const bool hasChildren = !scene.Get<Hierarchy>(entity).FirstChild.IsNull();
+   bool hasChildren = false;
+   scene.ForEachChild(entity, [&](const Entity child) {
+      hasChildren |= IsShown(child);
+   });
 
    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DrawLinesToNodes | ImGuiTreeNodeFlags_FramePadding;
    if (!hasChildren) {
       flags |= ImGuiTreeNodeFlags_Leaf;
+   }
+   if (m_SearchResult) {
+      flags |= ImGuiTreeNodeFlags_DefaultOpen;
    }
    const bool isActive = entity == context.selection.GetActive();
    const bool isSelected = context.selection.Contains(entity);
@@ -223,8 +288,10 @@ HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
       const ScopedStyle spacing(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, 0.0f));
       // Entities of prefab instances are drawn in the accent's lighter shade, as Unity and Godot
       // mark theirs, so that what follows a prefab can be told from what does not. Entities added
-      // to an instance are not: they are the instance's own.
-      const ImVec4 textColor = !isNamed ? Theme::TextDisabled : (scene.Has<PrefabSource>(entity) ? Theme::BrandIndigoLight : Theme::Text);
+      // to an instance are not: they are the instance's own. While searching, ancestors shown only for
+      // what is below them are greyed out.
+      const bool isFound = !m_SearchResult || m_SearchResult->matches.contains(entity);
+      const ImVec4 textColor = !isNamed || !isFound ? Theme::TextDisabled : (scene.Has<PrefabSource>(entity) ? Theme::BrandIndigoLight : Theme::Text);
       const ScopedColor color(ImGuiCol_Text, textColor);
       ImVec4 highlight = ImGui::GetStyleColorVec4(ImGuiCol_Header);
       if (isSelected && !isActive) {
@@ -245,7 +312,9 @@ HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
 
    if (isOpen) {
       scene.ForEachChild(entity, [&](const Entity child) {
-         DrawEntity(context, child);
+         if (IsShown(child)) {
+            DrawEntity(context, child);
+         }
       });
       ImGui::TreePop();
    }
@@ -378,6 +447,10 @@ HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity
 void
 HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
    const PendingEdit edit = std::exchange(m_PendingEdit, {});
+   if (edit.kind != PendingEdit::Kind::None && edit.kind != PendingEdit::Kind::Reparent) {
+      // What is about to be added is unlikely to match the search, and should be seen.
+      m_Search.clear();
+   }
    switch (edit.kind) {
       case PendingEdit::Kind::None:
          break;
