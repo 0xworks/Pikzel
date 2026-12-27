@@ -319,7 +319,9 @@ FitCapsule(const std::span<const rtm::vector4f> points, const rtm::vector4f orig
    std::vector<float> ends;
    for (std::size_t i = 0; i < along.size(); ++i) {
       if (radial[i] <= radius) {
-         const float reach = std::sqrt(radius * radius - radial[i] * radial[i]);
+         // r^2 - d^2, factorised. Written as two squares it can come out just below 0 where d is r, and
+         // its root NaN, if the compiler uses a fused multiply-add, which rounds only one of them.
+         const float reach = std::sqrt((radius - radial[i]) * (radius + radial[i]));
          starts.push_back(along[i] + reach);
          ends.push_back(along[i] - reach);
       }

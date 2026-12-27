@@ -113,8 +113,6 @@ jobs:
            uses: actions/upload-artifact@v7
            with:
               name: failed-${{ matrix.preset }}
-              path: |
-                 build/${{ matrix.preset }}/bin
-                 build/${{ matrix.preset }}/src/Pikzel/CMakeFiles/Pikzel.dir/Asset/RagdollFitting.cpp.o
+              path: build/${{ matrix.preset }}/bin
               if-no-files-found: ignore
               retention-days: 3
