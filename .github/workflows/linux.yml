@@ -98,3 +98,23 @@ jobs:
 
          - name: Test
            run: ctest --preset ${{ matrix.preset }} --parallel 2
+
+         # For failures that do not happen on other machines: what processor this is, whether the tests
+         # pass without its newer instructions in the C library, and the programs, to run elsewhere.
+         - name: Describe the machine, and run the failed tests again
+           if: failure()
+           run: |
+              lscpu
+              ctest --preset ${{ matrix.preset }} --rerun-failed || true
+              GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX512F,-AVX512VL,-AVX512BW,-AVX2,-FMA ctest --preset ${{ matrix.preset }} --rerun-failed || true
+
+         - name: Keep the programs of a failed build
+           if: failure()
+           uses: actions/upload-artifact@v7
+           with:
+              name: failed-${{ matrix.preset }}
+              path: |
+                 build/${{ matrix.preset }}/bin
+                 build/${{ matrix.preset }}/src/Pikzel/CMakeFiles/Pikzel.dir/Asset/RagdollFitting.cpp.o
+              if-no-files-found: ignore
+              retention-days: 3
