@@ -9,6 +9,26 @@
 # different things and may be of any version, except on GitHub Actions, where the Linux workflow
 # makes warnings errors.
 
+# Sanitizers (PKZL_ENABLE_SANITIZERS) build checks into the program that report mistakes as it runs:
+#
+#  - AddressSanitizer: reads and writes outside an allocation or after it was freed, and leaks.
+#  - UndefinedBehaviorSanitizer: signed overflow, misaligned pointers, out-of-range shifts and the like.
+#
+# AddressSanitizer is applied to third-party code too, unlike the settings above, so it is set here,
+# before Dependencies.cmake adds any. A library could otherwise be handed a bad pointer by the
+# engine and misuse it unseen, and a std::vector that crosses between instrumented code and code that
+# is not gives false reports. UndefinedBehaviorSanitizer is only for Pikzel's targets (see the function
+# below), as what it finds in a library is not ours to fix.
+if(PKZL_ENABLE_SANITIZERS)
+   if(MSVC)
+      message(FATAL_ERROR "PKZL_ENABLE_SANITIZERS is only supported with GCC and Clang")
+   endif()
+   # Without optimisation the checks make a program several times slower. A frame pointer is what the
+   # stack traces in the reports are found by.
+   add_compile_options(-fsanitize=address -fno-omit-frame-pointer -O1)
+   add_link_options(-fsanitize=address,undefined)
+endif()
+
 function(pikzel_set_compile_options target)
    target_compile_features(${target} PUBLIC cxx_std_23)
 
@@ -47,5 +67,10 @@ function(pikzel_set_compile_options target)
             # the attributes of the SIMD type beneath it, which makes no difference to the engine.
             -Wno-ignored-attributes
       )
+      if(PKZL_ENABLE_SANITIZERS)
+         # By default undefined behaviour is reported and the program carries on, so a test would still
+         # pass. With no recovery the program ends there with an error, as it does for AddressSanitizer.
+         target_compile_options(${target} PRIVATE -fsanitize=undefined -fno-sanitize-recover=undefined)
+      endif()
    endif()
 endfunction()

@@ -1,5 +1,6 @@
-# Builds the engine from a clean checkout and runs the tests (see "Continuous integration" in
-# README.md). Unlike on Windows the rendering tests run too, on Mesa's software Vulkan driver.
+# Builds the engine from a clean checkout and runs the tests, in Debug and Release builds and in one
+# with sanitizers (see "Continuous integration" in README.md). Unlike on Windows the rendering tests run too, on Mesa's
+# software Vulkan driver.
 name: Linux
 
 on:
@@ -17,10 +18,34 @@ concurrency:
    cancel-in-progress: true
 
 jobs:
-   debug:
-      name: Debug build and tests
+   build:
+      name: ${{ matrix.name }} build and tests
       runs-on: ubuntu-26.04 # the first with GCC 15, whose library has the C++23 features used
-      timeout-minutes: 45 # a run that hangs would otherwise use up the month's allowance
+      timeout-minutes: 60 # a run that hangs would otherwise use up the month's allowance
+      strategy:
+         fail-fast: false # a failure in one build does not stop the others
+         matrix:
+            # Nobody debugs these builds and debug information is slow to write, so the flags replace
+            # CMake's defaults for the build type, which are the same but for -g. The sanitizers keep
+            # the least there is (-g1), for the line numbers in their reports.
+            #
+            # Warnings are errors, though not in local Linux builds, so that they do not pile up. With
+            # the sanitizers they are not: the checks added to the code lead GCC to false warnings.
+            #
+            # The sanitizers make compiling much slower, so only what the tests need is built with them.
+            include:
+               - name: Debug
+                 preset: linux-debug
+                 target: all
+                 flags: -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_C_FLAGS_DEBUG=-g0 -DCMAKE_CXX_FLAGS_DEBUG=-g0
+               - name: Release
+                 preset: linux-release
+                 target: all
+                 flags: -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O2 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -DNDEBUG"
+               - name: Sanitizer
+                 preset: linux-sanitize
+                 target: PikzelTests
+                 flags: -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1
       env:
          CC: gcc-15
          CXX: g++-15
@@ -40,24 +65,24 @@ jobs:
 
          # ccache keeps compiled files, found again by the contents of what went into them. The runner
          # is a new machine each time, so the cache is stored by GitHub between runs. A stored cache
-         # cannot be changed, so each run saves its own, and starts from the newest there is.
+         # cannot be changed, so each run saves its own, and starts from the newest there is. Each build
+         # has its own cache, as they have no compiled files in common. GitHub keeps 10 GB for the
+         # repository, and discards those not used for longest.
          - name: Restore the compiler cache
            uses: actions/cache/restore@v6
            with:
               path: ${{ env.CCACHE_DIR }}
-              key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
-              restore-keys: ccache-linux-
+              key: ccache-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
+              restore-keys: ccache-${{ matrix.preset }}-
 
-         # Warnings are errors here, though not in local Linux builds, so that they do not pile up.
-         # Debug information (-g) is left out, as nobody debugs these builds and it is slow to write.
          # ccache needs -fpch-preprocess to see that a file uses a precompiled header.
          - name: Configure
-           run: cmake --preset linux-debug -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_C_FLAGS_DEBUG=-g0 -DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_CXX_FLAGS=-fpch-preprocess
+           run: cmake --preset ${{ matrix.preset }} -DCMAKE_CXX_FLAGS=-fpch-preprocess ${{ matrix.flags }}
 
          - name: Build
            run: |
               ccache --zero-stats
-              cmake --build --preset linux-debug
+              cmake --build --preset ${{ matrix.preset }} --target ${{ matrix.target }}
 
          - name: Show how much came from the compiler cache
            if: always()
@@ -69,7 +94,7 @@ jobs:
            uses: actions/cache/save@v6
            with:
               path: ${{ env.CCACHE_DIR }}
-              key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
+              key: ccache-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
 
          - name: Test
-           run: ctest --preset linux-debug --parallel 2
+           run: ctest --preset ${{ matrix.preset }} --parallel 2

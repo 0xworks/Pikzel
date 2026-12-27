@@ -87,6 +87,16 @@
          }
       },
       {
+         "name": "linux-sanitize",
+         "displayName": "Linux Sanitize (ASan, UBSan)",
+         "description": "A debug build that reports memory errors and undefined behaviour as it runs (see cmake/CompilerOptions.cmake).",
+         "inherits": "linux-base",
+         "cacheVariables": {
+            "CMAKE_BUILD_TYPE": "Debug",
+            "PKZL_ENABLE_SANITIZERS": "ON"
+         }
+      },
+      {
          "name": "linux-profile",
          "displayName": "Linux Profile (Tracy)",
          "description": "An optimised build instrumented for the Tracy profiler (see docs/Profiling.md).",
@@ -103,6 +113,7 @@
       { "name": "windows-x64-profile", "configurePreset": "windows-x64-profile" },
       { "name": "linux-debug", "configurePreset": "linux-debug" },
       { "name": "linux-release", "configurePreset": "linux-release" },
+      { "name": "linux-sanitize", "configurePreset": "linux-sanitize" },
       { "name": "linux-profile", "configurePreset": "linux-profile" }
    ],
    "testPresets": [
@@ -111,6 +122,7 @@
       { "name": "windows-x64-profile", "configurePreset": "windows-x64-profile", "output": { "outputOnFailure": true } },
       { "name": "linux-debug", "configurePreset": "linux-debug", "output": { "outputOnFailure": true } },
       { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
+      { "name": "linux-sanitize", "configurePreset": "linux-sanitize", "output": { "outputOnFailure": true } },
       { "name": "linux-profile", "configurePreset": "linux-profile", "output": { "outputOnFailure": true } }
    ]
 }

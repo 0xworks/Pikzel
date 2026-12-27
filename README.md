@@ -56,7 +56,7 @@ cmake --preset windows-x64-debug
 cmake --build --preset windows-x64-debug
 ```
 
-On Linux, use the `linux-debug` or `linux-release` preset. The windowing library and the editor's file dialogs need some development packages. On Ubuntu 26.04 these, with the compiler and tools, are:
+On Linux, use the `linux-debug` or `linux-release` preset (or `linux-sanitize`, see [Sanitizers](#sanitizers)). The windowing library and the editor's file dialogs need some development packages. On Ubuntu 26.04 these, with the compiler and tools, are:
 
 ```bash
 sudo apt install g++ cmake ninja-build git dotnet-sdk-10.0 libdbus-1-dev libwayland-dev wayland-protocols libxkbcommon-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
@@ -113,9 +113,36 @@ ctest --preset windows-x64-debug
 ```
 
 
+#### Sanitizers
+
+The `linux-sanitize` preset builds with AddressSanitizer and UndefinedBehaviorSanitizer (`PKZL_ENABLE_SANITIZERS`), which check a program as it runs for memory errors, such as reading past the end of an array, and for undefined behaviour, such as signed overflow. A report ends the program with an error, so it fails a test:
+
+```bash
+cmake --preset linux-sanitize
+```
+
+```bash
+cmake --build --preset linux-sanitize
+```
+
+```bash
+ctest --preset linux-sanitize
+```
+
+See [`cmake/CompilerOptions.cmake`](cmake/CompilerOptions.cmake) for what is checked. On Windows, the preset can be used from WSL.
+
+
 #### Continuous integration
 
-Pushes to `dev` that change more than Markdown files start Debug builds and test runs, each from a clean checkout, on Windows and Linux on GitHub Actions (see [`.github/workflows/`](.github/workflows/)). They can also be started by hand from the repository's Actions page. The runners have no GPU. On Linux the rendering tests run on Mesa's software Vulkan driver instead, but on Windows they skip, so still run the tests locally after changing the renderer. Release and D3D12 builds are not covered. Compiled files are kept between runs with [ccache](https://ccache.dev), so a run recompiles only what its changes affect, and the builds have no debug information.
+Pushes to `dev` that change more than Markdown files start these builds on GitHub Actions, each from a clean checkout and each running all the tests (see [`.github/workflows/`](.github/workflows/)):
+
+| Build | Windows | Linux |
+|---|---|---|
+| Debug | `windows-x64-debug` | `linux-debug` |
+| Release: optimised, with assertions compiled out | `windows-x64-release` | `linux-release` |
+| Sanitizers | | `linux-sanitize` |
+
+They can also be started by hand from the repository's Actions page. The runners have no GPU. On Linux the rendering tests run on Mesa's software Vulkan driver instead, but on Windows they skip, so still run the tests locally after changing the renderer. D3D12 builds are not covered. Compiled files are kept between runs with [ccache](https://ccache.dev), separately for each build, so a run recompiles only what its changes affect. The builds have no debug information, except for the line numbers in the sanitizers' reports.
 
 
 ### Repository Layout

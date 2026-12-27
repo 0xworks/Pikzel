@@ -64,6 +64,10 @@ option(PKZL_ENABLE_PROFILING "Instrument the engine for the Tracy profiler" OFF)
 include(CMakeDependentOption)
 cmake_dependent_option(PKZL_BUILD_TRACY_PROFILER "Build the Tracy profiler GUI, tracy-capture and tracy-csvexport into bin (needs PKZL_ENABLE_PROFILING)" ON "PKZL_ENABLE_PROFILING" OFF)
 
+# AddressSanitizer and UndefinedBehaviorSanitizer (see cmake/CompilerOptions.cmake). The
+# linux-sanitize preset turns it on.
+option(PKZL_ENABLE_SANITIZERS "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC or Clang)" OFF)
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerOptions)
 include(PrecompiledHeaders)

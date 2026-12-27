@@ -1,5 +1,5 @@
-# Builds the engine from a clean checkout and runs the tests (see "Continuous integration" in
-# README.md). The runner has no GPU, so the tests that need one skip.
+# Builds the engine from a clean checkout and runs the tests, in Debug and Release builds (see
+# "Continuous integration" in README.md). The runner has no GPU, so the tests that need one skip.
 name: Windows
 
 on:
@@ -17,10 +17,18 @@ concurrency:
    cancel-in-progress: true
 
 jobs:
-   debug:
-      name: Debug build and tests
+   build:
+      name: ${{ matrix.name }} build and tests
       runs-on: windows-2025 # has Visual Studio 2026, CMake, Ninja and the .NET SDK
-      timeout-minutes: 45 # a run that hangs would otherwise use up the month's allowance
+      timeout-minutes: 60 # a run that hangs would otherwise use up the month's allowance
+      strategy:
+         fail-fast: false # a failure in one build does not stop the other
+         matrix:
+            include:
+               - name: Debug
+                 preset: windows-x64-debug
+               - name: Release
+                 preset: windows-x64-release
       env:
          CMAKE_C_COMPILER_LAUNCHER: ccache
          CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -63,23 +71,26 @@ jobs:
 
          # ccache keeps compiled files, found again by the contents of what went into them. The runner
          # is a new machine each time, so the cache is stored by GitHub between runs. A stored cache
-         # cannot be changed, so each run saves its own, and starts from the newest there is.
+         # cannot be changed, so each run saves its own, and starts from the newest there is. Each build
+         # has its own cache, as they have no compiled files in common. GitHub keeps 10 GB for the
+         # repository, and discards those not used for longest.
          - name: Restore the compiler cache
            uses: actions/cache/restore@v6
            with:
               path: ${{ env.CCACHE_DIR }}
-              key: ccache-windows-${{ github.run_id }}-${{ github.run_attempt }}
-              restore-keys: ccache-windows-
+              key: ccache-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
+              restore-keys: ccache-${{ matrix.preset }}-
 
          # Debug information is left out, as nobody debugs these builds and it is slow to write: an
          # empty CMAKE_MSVC_DEBUG_INFORMATION_FORMAT means no /Zi, and the linker flags replace /debug.
+         # The flags of the build type not being built do nothing.
          - name: Configure
-           run: cmake --preset windows-x64-debug "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=" "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=/INCREMENTAL:NO"
+           run: cmake --preset ${{ matrix.preset }} "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=" "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=/INCREMENTAL:NO" "-DCMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO=/INCREMENTAL:NO"
 
          - name: Build
            run: |
               ccache --zero-stats
-              cmake --build --preset windows-x64-debug
+              cmake --build --preset ${{ matrix.preset }}
 
          - name: Show how much came from the compiler cache
            if: always()
@@ -91,7 +102,7 @@ jobs:
            uses: actions/cache/save@v6
            with:
               path: ${{ env.CCACHE_DIR }}
-              key: ccache-windows-${{ github.run_id }}-${{ github.run_attempt }}
+              key: ccache-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
 
          - name: Test
-           run: ctest --preset windows-x64-debug --parallel 2
+           run: ctest --preset ${{ matrix.preset }} --parallel 2

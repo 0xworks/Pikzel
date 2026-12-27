@@ -151,6 +151,11 @@ target_sources(
       UI/UiWidgetTests.cpp
 )
 
+# How the sanitizers report, in builds that have them (see PKZL_ENABLE_SANITIZERS).
+if(PKZL_ENABLE_SANITIZERS)
+   target_sources(PikzelTests PRIVATE SanitizerOptions.cpp)
+endif()
+
 # The math nodes live with the NodeGraph example, which edits graphs of them; the graph tests
 # compile the same files (see examples/NodeGraph/MathNodes.h).
 target_sources(
