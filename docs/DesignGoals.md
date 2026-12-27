@@ -52,15 +52,14 @@ Many game engines are built with exceptions disabled. Pikzel uses them, for fail
 The usual objections, and how they apply here:
 
 - **Speed.** On 64-bit platforms, entering a `try` block costs no instructions: the compiler emits tables, which are read only when something is thrown. The cost is a larger executable, and some optimisations lost around calls that might throw. Throwing itself is slow, which does not matter for a file that failed to load, but would in a loop that runs every frame. So exceptions are for failures, not for results a caller should expect in normal running.
-- **Hidden control flow.** This is a real cost: a call does not show that it may throw. RAII makes it safe, since whatever is unwound is released, and catching at a few clear boundaries makes it possible to follow.
 - **Consoles and existing code.** Large engines often have toolchains to support, and millions of lines not written to be exception safe. Pikzel has neither.
+- **Hidden control flow.** This is a real cost: a call does not show that it may throw. RAII makes it safe, since whatever is unwound is released, and catching at a few clear boundaries makes it possible to follow.
 
-Those boundaries include:
-
-- **Assets.** A failed load or upload is logged, and that asset marked as failed. The rest of the scene carries on. A lost device is passed on instead, since nothing can be drawn without it.
-- **Jobs.** An exception never escapes a worker thread. It is kept, and rethrown to whoever waits for the job (see [JobSystem.md](JobSystem.md#exceptions)).
-- **Scripts.** Exceptions never cross between C++ and C#. Each side catches its own (see [Scripting.md](Scripting.md#rules)).
-- **The program.** `main` catches what nothing else did, logs it and exits with an error.
+  Those boundaries include:
+  - **Assets.** A failed load or upload is logged, and that asset marked as failed. The rest of the scene carries on. A lost device is passed on instead, since nothing can be drawn without it.
+  - **Jobs.** An exception never escapes a worker thread. It is kept, and rethrown to whoever waits for the job (see [JobSystem.md](JobSystem.md#exceptions)).
+  - **Scripts.** Exceptions never cross between C++ and C#. Each side catches its own (see [Scripting.md](Scripting.md#rules)).
+  - **The program.** `main` catches what nothing else did, logs it and exits with an error.
 
 Exceptions are not the only tool. Programmer errors are mostly assertions, which release builds leave out; some functions throw `std::invalid_argument` instead, where mismatched data should be caught in every build. Where failure is an ordinary answer, a function returns `std::optional` or `std::expected`, so that the caller has to look.
 
