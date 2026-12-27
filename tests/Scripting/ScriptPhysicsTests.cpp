@@ -181,6 +181,7 @@ TEST_CASE("Script queries hit the right entities, filtered by layer", "[Scriptin
                                                 "Query player miss",
                                                 // A 0.5 m sphere from x = 3 touches the crate's side at x = 0.5 after 2 m.
                                                 "Query sphere hit=Crate distance=2.0 normal=(1.00,0.00,0.00)",
+                                                "Query capsule hit=Crate distance=2.0 normalX=1.00",
                                                 "Query overlap count=3 names=Asker,Crate,Floor",
                                                 "Query overlap small count=3 written=True",
                                                 "Query overlap static count=1 names=Floor",

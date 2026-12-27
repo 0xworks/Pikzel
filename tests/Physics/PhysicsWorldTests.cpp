@@ -116,6 +116,46 @@ TEST_CASE("A sphere cast stops where the sphere first touches", "[physics][query
 }
 
 
+TEST_CASE("A capsule cast stops where any part of the capsule first touches", "[physics][query]") {
+   PhysicsFixture fixture;
+   // A beam at the height of the capsule's middle, which spheres at its two ends would pass.
+   const pk::Entity beam = fixture.AddBox(rtm::vector_set(5.0f, 1.0f, 0.0f), rtm::vector_set(0.5f, 0.05f, 2.0f));
+   const pk::Entity wall = fixture.AddBox(rtm::vector_set(8.0f, 1.0f, 0.0f), rtm::vector_set(0.5f, 2.0f, 2.0f));
+   fixture.physics.Update(fixture.scene, 0.0f);
+   const rtm::vector4f bottom = rtm::vector_set(0.0f, 0.3f, 0.0f);
+   const rtm::vector4f top = rtm::vector_set(0.0f, 1.7f, 0.0f);
+   REQUIRE(fixture.physics.CastSphere(bottom, 0.3f, s_Right, 10.0f)->entity == wall);
+   REQUIRE(fixture.physics.CastSphere(top, 0.3f, s_Right, 10.0f)->entity == wall);
+
+   SECTION("The nearest collider is hit") {
+      const std::optional<pk::PhysicsHit> hit = fixture.physics.CastCapsule(bottom, top, 0.3f, s_Right, 10.0f);
+      REQUIRE(hit);
+      CHECK(hit->entity == beam);
+      // The beam's face is at x = 4.5, and the capsule's axis stops a radius short of it.
+      CHECK_THAT(hit->distance, WithinAbs(4.2f, 0.02f));
+      CHECK_THAT(rtm::vector_get_x(hit->normal), WithinAbs(-1.0f, 1e-3f));
+   }
+
+   SECTION("The ignored entity is passed through") {
+      const std::optional<pk::PhysicsHit> hit = fixture.physics.CastCapsule(bottom, top, 0.3f, s_Right, 10.0f, beam);
+      REQUIRE(hit);
+      CHECK(hit->entity == wall);
+   }
+
+   SECTION("Nothing beyond the distance is hit") {
+      CHECK_FALSE(fixture.physics.CastCapsule(bottom, top, 0.3f, s_Right, 4.0f));
+   }
+
+   SECTION("A capsule that starts overlapping hits at once") {
+      const rtm::vector4f inside = rtm::vector_set(4.4f, 0.0f, 0.0f);
+      const std::optional<pk::PhysicsHit> hit = fixture.physics.CastCapsule(rtm::vector_add(bottom, inside), rtm::vector_add(top, inside), 0.3f, s_Right, 1.0f);
+      REQUIRE(hit);
+      CHECK(hit->entity == beam);
+      CHECK(hit->distance == 0.0f);
+   }
+}
+
+
 TEST_CASE("An overlap finds every collider touching the sphere", "[physics][query]") {
    PhysicsFixture fixture;
    const pk::Entity near = fixture.AddBox(rtm::vector_set(1.0f, 0.0f, 0.0f), rtm::vector_set(0.5f));

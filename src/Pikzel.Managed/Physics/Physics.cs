@@ -49,6 +49,21 @@ public static class Physics {
       return isHit != 0;
    }
 
+   // The first collider a capsule touches, swept along direction for up to maxDistance metres:
+   // whether a body has room to move somewhere, before moving it there. start and end are the
+   // centres of the spheres at the capsule's two ends, where the sweep begins, and radius is
+   // theirs, so an upright capsule standing on a point has them radius above it and radius below
+   // its top. The hit's Distance is how far the capsule can move before touching.
+   //
+   // A capsule already overlapping a collider where it starts hits it at a distance of 0. To
+   // sweep a character along the ground, start the capsule clear of the floor.
+   public static unsafe bool CastCapsule(Vector3 start, Vector3 end, float radius, Vector3 direction, float maxDistance, out PhysicsHit hit, uint layerMask = AllLayers, Entity ignored = default) {
+      HitData data = default;
+      int isHit = Bootstrap.Native.CastCapsule(ScriptRuntime.RequireContext(), &start, &end, radius, &direction, maxDistance, ignored.Handle, layerMask, &data);
+      hit = isHit != 0 ? ToHit(data) : default;
+      return isHit != 0;
+   }
+
    // The entities with colliders overlapping a sphere, each once, in no particular order, written
    // into results. Returns how many there are, which may be more than results holds: only the
    // first results.Length are written.

@@ -329,6 +329,7 @@ struct NativeApi {
    // layer's index, or -1.
    int32_t (*castRay)(ScriptContext* context, const ScriptVector3* origin, const ScriptVector3* direction, float maxDistance, uint64_t ignored, uint32_t layerMask, ScriptHit* hit);
    int32_t (*castSphere)(ScriptContext* context, const ScriptVector3* origin, float radius, const ScriptVector3* direction, float maxDistance, uint64_t ignored, uint32_t layerMask, ScriptHit* hit);
+   int32_t (*castCapsule)(ScriptContext* context, const ScriptVector3* start, const ScriptVector3* end, float radius, const ScriptVector3* direction, float maxDistance, uint64_t ignored, uint32_t layerMask, ScriptHit* hit);
    int32_t (*overlapSphere)(ScriptContext* context, const ScriptVector3* center, float radius, uint32_t layerMask, uint64_t* entities, int32_t capacity);
    int32_t (*getSensorOverlaps)(ScriptContext* context, uint64_t sensor, uint64_t* entities, int32_t capacity);
    int32_t (*findCollisionLayer)(ScriptContext* context, const char* name, int32_t length);

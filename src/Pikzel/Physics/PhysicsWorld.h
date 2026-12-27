@@ -349,6 +349,13 @@ public:
    // a projectile with size, or checking that a character fits through a gap.
    std::optional<PhysicsHit> CastSphere(rtm::vector4f origin, float radius, rtm::vector4f direction, float maxDistance, Entity ignored = {}, uint32_t layerMask = AllCollisionLayers) const;
 
+   // Sweeps a capsule along direction (unit length) for up to maxDistance metres, and returns the
+   // first collider it touches: whether a body can move somewhere before it is moved there. The
+   // capsule is given by the centres of the spheres at its two ends, where the sweep starts, and
+   // their radius. The hit's distance is how far the capsule moved before touching. A capsule that
+   // overlaps a collider where it starts hits it at a distance of 0, with no useful normal.
+   std::optional<PhysicsHit> CastCapsule(rtm::vector4f start, rtm::vector4f end, float radius, rtm::vector4f direction, float maxDistance, Entity ignored = {}, uint32_t layerMask = AllCollisionLayers) const;
+
    // Every entity with a collider on a layer in layerMask that overlaps the sphere, each once, in
    // no particular order. Sensors are not included: what is inside a sensor is told by its events.
    std::vector<Entity> OverlapSphere(rtm::vector4f center, float radius, uint32_t layerMask = AllCollisionLayers) const;

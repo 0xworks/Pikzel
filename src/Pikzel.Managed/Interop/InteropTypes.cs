@@ -218,6 +218,7 @@ internal unsafe struct NativeApi {
 
    public delegate* unmanaged<void*, Vector3*, Vector3*, float, ulong, uint, HitData*, int> CastRay;
    public delegate* unmanaged<void*, Vector3*, float, Vector3*, float, ulong, uint, HitData*, int> CastSphere;
+   public delegate* unmanaged<void*, Vector3*, Vector3*, float, Vector3*, float, ulong, uint, HitData*, int> CastCapsule;
    public delegate* unmanaged<void*, Vector3*, float, uint, ulong*, int, int> OverlapSphere;
    public delegate* unmanaged<void*, ulong, ulong*, int, int> GetSensorOverlaps;
    public delegate* unmanaged<void*, byte*, int, int> FindCollisionLayer;

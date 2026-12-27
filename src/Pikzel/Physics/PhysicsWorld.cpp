@@ -1789,6 +1789,24 @@ FindClosest(const b3ShapeId shape, const b3Pos point, const b3Vec3 normal, const
    return fraction;
 }
 
+
+// Sweeps a shape, and returns the first collider it touches. A shape to cast is a "proxy": a few
+// points, relative to origin, rounded by a radius. One point is a sphere, and two are a capsule.
+std::optional<PhysicsHit>
+CastProxy(const b3WorldId worldId, const rtm::vector4f origin, const std::span<const b3Vec3> points, const float radius, const rtm::vector4f direction, const float maxDistance, const Entity ignored, const uint32_t layerMask) {
+   if (B3_IS_NULL(worldId) || maxDistance <= 0.0f) {
+      return std::nullopt;
+   }
+   const b3ShapeProxy proxy{.points = points.data(), .count = static_cast<int>(points.size()), .radius = radius};
+   ClosestHit closest{.ignored = ignored};
+   // Qualified, as this namespace's own ToB3Vector would otherwise hide the one for vector4f.
+   b3World_CastShape(worldId, ToB3Pos(origin), &proxy, Pikzel::ToB3Vector(rtm::vector_mul(direction, maxDistance)), MakeQueryFilter(layerMask), FindClosest, &closest);
+   if (closest.hit) {
+      closest.hit->distance = closest.fraction * maxDistance;
+   }
+   return closest.hit;
+}
+
 }
 
 
@@ -1880,19 +1898,15 @@ PhysicsWorld::CastRay(const rtm::vector4f origin, const rtm::vector4f direction,
 
 std::optional<PhysicsHit>
 PhysicsWorld::CastSphere(const rtm::vector4f origin, const float radius, const rtm::vector4f direction, const float maxDistance, const Entity ignored, const uint32_t layerMask) const {
-   if (B3_IS_NULL(m_Impl->worldId) || maxDistance <= 0.0f) {
-      return std::nullopt;
-   }
-   // A shape to cast is a "proxy": a few points, rounded by a radius. A sphere is one point with
-   // the sphere's radius, relative to the origin passed alongside it.
-   const b3Vec3 centre{0.0f, 0.0f, 0.0f};
-   const b3ShapeProxy proxy{.points = &centre, .count = 1, .radius = radius};
-   ClosestHit closest{.ignored = ignored};
-   b3World_CastShape(m_Impl->worldId, ToB3Pos(origin), &proxy, ToB3Vector(rtm::vector_mul(direction, maxDistance)), MakeQueryFilter(layerMask), FindClosest, &closest);
-   if (closest.hit) {
-      closest.hit->distance = closest.fraction * maxDistance;
-   }
-   return closest.hit;
+   const std::array<b3Vec3, 1> points{b3Vec3{0.0f, 0.0f, 0.0f}};
+   return CastProxy(m_Impl->worldId, origin, points, radius, direction, maxDistance, ignored, layerMask);
+}
+
+
+std::optional<PhysicsHit>
+PhysicsWorld::CastCapsule(const rtm::vector4f start, const rtm::vector4f end, const float radius, const rtm::vector4f direction, const float maxDistance, const Entity ignored, const uint32_t layerMask) const {
+   const std::array<b3Vec3, 2> points{b3Vec3{0.0f, 0.0f, 0.0f}, ToB3Vector(rtm::vector_sub(end, start))};
+   return CastProxy(m_Impl->worldId, start, points, radius, direction, maxDistance, ignored, layerMask);
 }
 
 

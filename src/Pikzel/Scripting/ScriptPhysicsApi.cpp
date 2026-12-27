@@ -317,6 +317,28 @@ CastSphere(ScriptContext* context, const ScriptVector3* origin, const float radi
 }
 
 
+int32_t
+CastCapsule(ScriptContext* context, const ScriptVector3* start, const ScriptVector3* end, const float radius, const ScriptVector3* direction, const float maxDistance, const uint64_t ignored, const uint32_t layerMask, ScriptHit* hit) {
+   return CallSafely("CastCapsule", 0, [&] {
+      if (!IsScriptContextValid(context) || !hit || !std::isfinite(maxDistance) || !std::isfinite(radius) || radius < 0.0f) {
+         return 0;
+      }
+      const std::optional<rtm::vector4f> from = ReadVector(start, "start");
+      const std::optional<rtm::vector4f> to = ReadVector(end, "end");
+      const std::optional<rtm::vector4f> along = ReadDirection(direction);
+      if (!from || !to || !along) {
+         return 0;
+      }
+      const std::optional<PhysicsHit> found = context->physics.CastCapsule(*from, *to, radius, *along, maxDistance, ResolveIgnored(*context, ignored), layerMask);
+      if (!found) {
+         return 0;
+      }
+      WriteHit(*context, *found, *hit);
+      return 1;
+   });
+}
+
+
 // Writes what it finds into the caller's array rather than returning a list, so that managed
 // code can pass a Span on the stack or a buffer it keeps, and a query allocates nothing on either
 // side (see "Queries" in docs/Scripting.md). It returns how many there were, so a caller whose
@@ -667,6 +689,7 @@ SetScriptPhysicsApiFunctions(NativeApi& api) {
 
    api.castRay = &CastRay;
    api.castSphere = &CastSphere;
+   api.castCapsule = &CastCapsule;
    api.overlapSphere = &OverlapSphere;
    api.getSensorOverlaps = &GetSensorOverlaps;
    api.findCollisionLayer = &FindCollisionLayer;

@@ -89,6 +89,8 @@ public class QueryScript : Script {
       // Box3D stops a cast a little short, by its contact skin, so this distance is logged to 0.1 m.
       bool isHit = Physics.CastSphere(new Vector3(3.0f, 1.0f, 0.0f), 0.5f, -Vector3.UnitX, 10.0f, out hit);
       Log.Info(isHit ? $"Query sphere hit={hit.Entity.Name} distance={hit.Distance.ToString("F1", CultureInfo.InvariantCulture)} normal={Format.Vector(hit.Normal)}" : "Query sphere miss");
+      isHit = Physics.CastCapsule(new Vector3(3.0f, 0.8f, 0.0f), new Vector3(3.0f, 1.2f, 0.0f), 0.5f, -Vector3.UnitX, 10.0f, out hit);
+      Log.Info(isHit ? $"Query capsule hit={hit.Entity.Name} distance={hit.Distance.ToString("F1", CultureInfo.InvariantCulture)} normalX={Format.Number(hit.Normal.X)}" : "Query capsule miss");
 
       Span<Entity> found = stackalloc Entity[8];
       int count = Physics.OverlapSphere(new Vector3(0.0f, 1.0f, 0.0f), 3.0f, found);

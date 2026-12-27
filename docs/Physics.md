@@ -473,6 +473,7 @@ Ragdolls are judged by eye, in scenes that put them through what a game would:
 
 - `CastRay(origin, direction, maxDistance, ignored, layerMask)`: the first collider a ray hits.
 - `CastSphere(origin, radius, direction, maxDistance, ignored, layerMask)`: the first collider a moving sphere touches, a ray with thickness.
+- `CastCapsule(start, end, radius, direction, maxDistance, ignored, layerMask)`: the first collider a moving capsule touches, given by the centres of its two end spheres. It answers whether a character has room to move somewhere, which matters while its controller is suspended and nothing else stops it. A capsule that starts out overlapping a collider hits it at a distance of 0, so one swept along the ground should start clear of the floor.
 - `OverlapSphere(center, radius, layerMask)`: every entity with a collider touching a sphere. An overload fills a vector the caller keeps, clearing it first, so a query made every frame need not allocate.
 
 A hit is a `PhysicsHit`: the entity, the point, the surface normal and the distance. Each Box3D shape's user data points at the record of the body it belongs to, which holds the entity, so turning a hit back into an entity costs nothing. The layer mask (all layers by default; `LayerMask(layer)` makes one for one layer) is Box3D's query filter (see "Collision layers"). Sensors are never hit. The entity to ignore, usually the one asking, is skipped in Box3D's callback rather than by a filter, since filters are about kinds of thing, not one entity.
