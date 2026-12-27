@@ -4,6 +4,7 @@
 #include "Pikzel/Animation/Skeleton.h"
 
 #include <rtm/types.h>
+#include <rtm/vqvf.h>
 
 #include <cstdint>
 #include <span>
@@ -89,21 +90,48 @@ struct JointPathFrame {
 // Where the joint is at each of the clip's frames, and how fast it is going: what contacts are
 // found from, for tools to show when a contact is not found where one is expected.
 //
+// Speeds are measured in metres, y up, which a skeleton's own space need not be in: importers often
+// leave a change of units or axes on a node it hangs from. toWorld is the rotation and scale that
+// node and those above it give the skeleton; its translation is not used. Positions stay in the
+// skeleton's space.
+//
 // Throws std::invalid_argument if the clip and skeleton do not have the same number of joints, or
 // the joint is not one of the skeleton's.
-std::vector<JointPathFrame> MeasureJointPath(const Clip& clip, const Skeleton& skeleton, uint16_t joint);
+std::vector<JointPathFrame> MeasureJointPath(const Clip& clip, const Skeleton& skeleton, uint16_t joint, const rtm::vqvf& toWorld = rtm::vqv_identity());
 
 // The contacts of the joints in the clip, sorted by start frame and then by the joints' order in
-// the span. Sampled at the clip's own frames.
+// the span. Sampled at the clip's own frames. toWorld is as for MeasureJointPath.
 //
 // Throws std::invalid_argument if the clip and skeleton do not have the same number of joints, or
 // a joint index is not one of the skeleton's.
-std::vector<ClipContact> FindClipContacts(const Clip& clip, const Skeleton& skeleton, std::span<const uint16_t> joints, const ContactSettings& settings = {});
+std::vector<ClipContact> FindClipContacts(const Clip& clip, const Skeleton& skeleton, std::span<const uint16_t> joints, const ContactSettings& settings = {}, const rtm::vqvf& toWorld = rtm::vqv_identity());
 
 // The joints a skeleton is likely to touch the world with: those named as hands, feet or toes
 // ("hand", "foot", "ball" or "toe", in any case), less their own children of the same kind, so
 // that a hand is watched but not its fingers (Mixamo's "LeftHandIndex1" under "LeftHand"). A
 // starting point for tools, which should let the joints be chosen.
 std::vector<uint16_t> FindLikelyContactJoints(const Skeleton& skeleton);
+
+// Seconds a foot's plant curve takes to rise to 1 before a contact, and to fall to 0 after it.
+constexpr float FootPlantRampDuration = 0.1f;
+
+// A curve (see Curves.h) for each of the skeleton's feet that says when the clip plants it: 1
+// during its contacts and 0 between them, with a ramp either side, so that clips blended together
+// agree gradually on whether a foot is down. Foot placement holds a foot still by it (see "Planted
+// feet" in Scene/FootPlacementSystem.h). A foot with no contacts gets no curve.
+//
+// The curve is named for the part of the body rather than for the joint, so that one name serves
+// characters on different rigs, and a clip retargeted between them: "LeftFootPlant" for the foot
+// NormalizeJointNames calls "foot left", and "RightFootPlant" for the right. Any other foot's (a
+// quadruped's hind foot) is "Plant_" and the joint's name.
+//
+// A clip that loops while a foot is planted has the contact cut in two by its ends. The two count
+// as one towards the minimum duration, whether or not the clip is meant to loop, or a contact of
+// which only a frame or two falls at one end would be let go for that moment in every cycle.
+//
+// toWorld is as for MeasureJointPath.
+//
+// Throws std::invalid_argument if the clip and skeleton do not have the same number of joints.
+std::vector<ClipCurve> MakeFootPlantCurves(const Clip& clip, const Skeleton& skeleton, const ContactSettings& settings = {}, const rtm::vqvf& toWorld = rtm::vqv_identity());
 
 }

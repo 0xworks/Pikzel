@@ -64,9 +64,9 @@ constexpr int64_t s_RecordVersion = 1;
 // that importer produces different output for the same input, so that every source it
 // imports is compiled again.
 constexpr std::string_view s_GltfImporter = "gltf";
-constexpr uint32_t s_GltfImporterVersion = 10; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips; 7: tangents for every textured mesh; 8: image files' textures shared; 9: meshes optimised, textures compressed; 10: collision meshes
+constexpr uint32_t s_GltfImporterVersion = 11; // 2: skins and skeletons; 3: animation clips; 4: root motion and clip events; 5: KHR_materials_specular; 6: additive clips; 7: tangents for every textured mesh; 8: image files' textures shared; 9: meshes optimised, textures compressed; 10: collision meshes; 11: clip curves
 constexpr std::string_view s_FbxImporter = "fbx";
-constexpr uint32_t s_FbxImporterVersion = 7; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips; 4: tangents for every textured mesh; 5: image files' textures shared; 6: meshes optimised, textures compressed; 7: collision meshes
+constexpr uint32_t s_FbxImporterVersion = 8; // 2: Phong gloss maps inverted; specular color maps; 3: additive clips; 4: tangents for every textured mesh; 5: image files' textures shared; 6: meshes optimised, textures compressed; 7: collision meshes; 8: clip curves
 constexpr std::string_view s_HdrImporter = "hdr";
 constexpr uint32_t s_HdrImporterVersion = 1;
 constexpr std::string_view s_GraphImporter = "graph";
@@ -409,6 +409,17 @@ WriteClipSettings(const ClipImportSettings& settings) {
       }
       json["warpWindows"] = std::move(windows);
    }
+   if (!settings.curves.empty()) {
+      Json curves = Json::array();
+      for (const KeyedCurve& curve : settings.curves) {
+         Json keys = Json::array();
+         for (const CurveKey& key : curve.keys) {
+            keys.push_back({{"time", key.time}, {"value", key.value}});
+         }
+         curves.push_back({{"name", curve.name}, {"keys", std::move(keys)}});
+      }
+      json["curves"] = std::move(curves);
+   }
    return json;
 }
 
@@ -466,6 +477,33 @@ ReadClipSettings(const std::string_view clip, const Json& json) {
          }
       }
    }
+   if (const auto curves = json.find("curves"); curves != json.end()) {
+      if (!curves->is_array()) {
+         throw std::runtime_error(std::format("the curves of clip '{}' must be an array", clip));
+      }
+      for (const Json& curve : *curves) {
+         if (!curve.is_object()) {
+            throw std::runtime_error(std::format("a curve of clip '{}' is not an object", clip));
+         }
+         KeyedCurve& added = settings.curves.emplace_back(KeyedCurve{.name = GetOr<std::string>(curve, "name", "")});
+         if (added.name.empty()) {
+            throw std::runtime_error(std::format("a curve of clip '{}' has no name", clip));
+         }
+         const auto keys = curve.find("keys");
+         if (keys == curve.end() || !keys->is_array()) {
+            throw std::runtime_error(std::format("curve '{}' of clip '{}' must have an array of keys", added.name, clip));
+         }
+         for (const Json& key : *keys) {
+            if (!key.is_object()) {
+               throw std::runtime_error(std::format("a key of curve '{}' of clip '{}' is not an object", added.name, clip));
+            }
+            const CurveKey& read = added.keys.emplace_back(CurveKey{.time = GetOr<float>(key, "time", 0.0f), .value = GetOr<float>(key, "value", 0.0f)});
+            if (!std::isfinite(read.time) || !std::isfinite(read.value)) {
+               throw std::runtime_error(std::format("a key of curve '{}' of clip '{}' is not a number", added.name, clip));
+            }
+         }
+      }
+   }
    return settings;
 }
 
@@ -512,6 +550,7 @@ WriteMeta(const MetaFile& meta) {
          {"importLights", meta.settings.isLightImportEnabled},
          {"cookCollision", meta.settings.isCollisionCookingEnabled},
          {"clipSampleRate", meta.settings.clipSampleRate},
+         {"footPlantCurves", meta.settings.areFootPlantCurvesMade},
       };
       // Root motion and clips are written only when there is something to say, so that the
       // .meta of a model without animation stays short.
@@ -581,6 +620,7 @@ ReadMeta(const std::string_view text, const AssetImporter expectedImporter) {
       meta.settings.isLightImportEnabled = GetOr<bool>(*settings, "importLights", meta.settings.isLightImportEnabled);
       meta.settings.isCollisionCookingEnabled = GetOr<bool>(*settings, "cookCollision", meta.settings.isCollisionCookingEnabled);
       meta.settings.clipSampleRate = GetOr<float>(*settings, "clipSampleRate", meta.settings.clipSampleRate);
+      meta.settings.areFootPlantCurvesMade = GetOr<bool>(*settings, "footPlantCurves", meta.settings.areFootPlantCurvesMade);
       if (const auto rootMotion = settings->find("rootMotion"); rootMotion != settings->end()) {
          meta.settings.rootMotion = ReadRootMotion(*rootMotion);
       }

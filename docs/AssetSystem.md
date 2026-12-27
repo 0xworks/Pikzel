@@ -80,7 +80,8 @@ Each source file has a `.meta` file beside it, named after it (`Robot.glb.meta`)
       "scale": 1.0,
       "importLights": true,
       "cookCollision": true,
-      "clipSampleRate": 30.0
+      "clipSampleRate": 30.0,
+      "footPlantCurves": true
    }
 }
 ```
@@ -93,6 +94,7 @@ A model with animations can also say how root motion is taken out of its clips, 
    "importLights": true,
    "cookCollision": true,
    "clipSampleRate": 30.0,
+   "footPlantCurves": true,
    "rootMotion": {"joint": "root", "translation": "xz", "rotation": "yaw", "discard": false},
    "clips": {
       "Walk_Fwd_Loop": {"events": [{"name": "FootDown", "time": 0.4}, {"name": "FootDown", "time": 0.9}]},
@@ -359,7 +361,7 @@ The skeleton's rest pose is its nodes' local transforms, after the import scale 
 
 ### Clips
 
-Each animation becomes a `ClipAsset` for each skeleton it moves, stored in that skeleton's joint order (see [Animation.md](Animation.md#clips)), with its root motion extracted and its events added as its import settings say. The splitter sorts the animation's channels by the skeleton and joint their node is, and resamples each at a fixed rate, the `clipSampleRate` import setting (30 frames a second by default), from the animation's first key to its last. The rate is adjusted slightly so that a whole number of frames spans the animation exactly, putting its first and last frames on its first and last keys, which a looping clip needs to join up without a jump. Every clip of one animation covers the whole animation's time span, so clips of skeletons meant to move together stay together.
+Each animation becomes a `ClipAsset` for each skeleton it moves, stored in that skeleton's joint order (see [Animation.md](Animation.md#clips)), with its root motion extracted and its events, warp windows and [curves](Animation.md#curves) added as its import settings say. The splitter sorts the animation's channels by the skeleton and joint their node is, and resamples each at a fixed rate, the `clipSampleRate` import setting (30 frames a second by default), from the animation's first key to its last. The rate is adjusted slightly so that a whole number of frames spans the animation exactly, putting its first and last frames on its first and last keys, which a looping clip needs to join up without a jump. Every clip of one animation covers the whole animation's time span, so clips of skeletons meant to move together stay together.
 
 Resampling makes glTF's three kinds of interpolation, and channels keyed at different times, into one form that every clip is sampled the same way from. The cost is detail between frames: keys closer together than a frame are smoothed over, and a step becomes a ramp a frame long. A higher sample rate keeps more, for a bigger clip. Each resampled rotation is kept on the same side of the hypersphere as the one before (q and -q are the same rotation), and a track whose frames are all the same is kept as one value.
 

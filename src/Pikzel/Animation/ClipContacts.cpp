@@ -1,5 +1,7 @@
 #include "Pikzel/Animation/ClipContacts.h"
+#include "Pikzel/Animation/Retarget.h"
 
+#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 #include <rtm/vqvf.h>
 
@@ -12,12 +14,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace Pikzel {
 
 namespace {
 
 constexpr std::array<std::string_view, 4> s_ContactKinds = {"hand", "foot", "ball", "toe"};
+constexpr std::size_t s_FootKind = 1;
 
 
 // Which of s_ContactKinds the name is of, if any.
@@ -47,7 +51,7 @@ GetFrameTime(const Clip& clip) {
 
 
 std::vector<JointPathFrame>
-MeasureJointPath(const Clip& clip, const Skeleton& skeleton, const uint16_t joint) {
+MeasureJointPath(const Clip& clip, const Skeleton& skeleton, const uint16_t joint, const rtm::vqvf& toWorld) {
    if (clip.GetJointCount() != skeleton.GetJointCount()) {
       throw std::invalid_argument("The clip was not made for the skeleton: they have different numbers of joints");
    }
@@ -78,7 +82,8 @@ MeasureJointPath(const Clip& clip, const Skeleton& skeleton, const uint16_t join
    for (uint32_t frame = 0; frame < frameCount; ++frame) {
       if (frameCount > 1 && frameTime > 0.0f) {
          const uint32_t from = frame + 1 < frameCount ? frame : frame - 1;
-         const rtm::vector4f velocity = rtm::vector_div(rtm::vector_sub(positions[from + 1], positions[from]), rtm::vector_set(frameTime));
+         const rtm::vector4f step = rtm::quat_mul_vector3(rtm::vector_mul(rtm::vector_sub(positions[from + 1], positions[from]), toWorld.scale), toWorld.rotation);
+         const rtm::vector4f velocity = rtm::vector_div(step, rtm::vector_set(frameTime));
          path[frame].speed = rtm::vector_length3(rtm::vector_set(rtm::vector_get_x(velocity), 0.0f, rtm::vector_get_z(velocity)));
          path[frame].verticalSpeed = rtm::vector_get_y(velocity);
       }
@@ -88,7 +93,7 @@ MeasureJointPath(const Clip& clip, const Skeleton& skeleton, const uint16_t join
 
 
 std::vector<ClipContact>
-FindClipContacts(const Clip& clip, const Skeleton& skeleton, const std::span<const uint16_t> joints, const ContactSettings& settings) {
+FindClipContacts(const Clip& clip, const Skeleton& skeleton, const std::span<const uint16_t> joints, const ContactSettings& settings, const rtm::vqvf& toWorld) {
    if (clip.GetJointCount() != skeleton.GetJointCount()) {
       throw std::invalid_argument("The clip was not made for the skeleton: they have different numbers of joints");
    }
@@ -101,7 +106,7 @@ FindClipContacts(const Clip& clip, const Skeleton& skeleton, const std::span<con
 
    std::vector<ClipContact> contacts;
    for (const uint16_t joint : joints) {
-      const std::vector<JointPathFrame> path = MeasureJointPath(clip, skeleton, joint);
+      const std::vector<JointPathFrame> path = MeasureJointPath(clip, skeleton, joint, toWorld);
       // Whether the step from the frame to the next is slow enough for both to be planted.
       const auto isStepSlow = [&](const uint32_t frame) {
          return path[frame].speed < settings.maxSpeed && std::abs(path[frame].verticalSpeed) < settings.maxVerticalSpeed;
@@ -169,6 +174,64 @@ FindLikelyContactJoints(const Skeleton& skeleton) {
       }
    }
    return result;
+}
+
+
+std::vector<ClipCurve>
+MakeFootPlantCurves(const Clip& clip, const Skeleton& skeleton, const ContactSettings& settings, const rtm::vqvf& toWorld) {
+   const std::span<const std::string> names = skeleton.GetJointNames();
+   const std::vector<std::string> parts = NormalizeJointNames(skeleton);
+   const uint32_t frameCount = clip.GetFrameCount();
+   const float frameTime = GetFrameTime(clip);
+   // Every contact, however short, so that one cut in two by the clip's ends can be told apart.
+   ContactSettings anyDuration = settings;
+   anyDuration.minDuration = 0.0f;
+
+   std::vector<ClipCurve> curves;
+   for (const uint16_t joint : FindLikelyContactJoints(skeleton)) {
+      if (FindContactKind(names[joint]) != s_FootKind) {
+         continue;
+      }
+      std::vector<ClipContact> contacts = FindClipContacts(clip, skeleton, {&joint, 1}, anyDuration, toWorld);
+      if (contacts.empty()) {
+         continue;
+      }
+      const float first = contacts.front().startFrame == 0 ? contacts.front().endTime : 0.0f;
+      const float last = contacts.back().endFrame + 1 == frameCount ? contacts.back().endTime - contacts.back().startTime : 0.0f;
+      std::erase_if(contacts, [&](const ClipContact& contact) {
+         const bool isAtEnd = contact.startFrame == 0 || contact.endFrame + 1 == frameCount;
+         const float duration = isAtEnd ? first + last : contact.endTime - contact.startTime;
+         return duration < settings.minDuration - 1e-4f;
+      });
+      if (contacts.empty()) {
+         continue;
+      }
+
+      std::string name = "Plant_" + names[joint];
+      if (std::ranges::count(parts, parts[joint]) == 1) {
+         if (parts[joint] == "foot left") {
+            name = "LeftFootPlant";
+         } else if (parts[joint] == "foot right") {
+            name = "RightFootPlant";
+         }
+      }
+      ClipCurve& curve = curves.emplace_back(ClipCurve{.name = std::move(name)});
+      for (uint32_t frame = 0; frame < frameCount; ++frame) {
+         const float time = static_cast<float>(frame) * frameTime;
+         float value = 0.0f;
+         for (const ClipContact& contact : contacts) {
+            const float outside = std::max({contact.startTime - time, time - contact.endTime, 0.0f});
+            value = std::max(value, 1.0f - (outside / FootPlantRampDuration));
+         }
+         curve.values.push_back(value);
+      }
+      if (std::ranges::all_of(curve.values, [&](const float value) {
+             return value == curve.values.front();
+          })) {
+         curve.values.resize(1);
+      }
+   }
+   return curves;
 }
 
 }

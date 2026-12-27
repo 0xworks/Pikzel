@@ -3,6 +3,7 @@
 #include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/Curves.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Graph/Graph.h"
 #include "Pikzel/Graph/GraphSerializer.h"
@@ -2002,5 +2003,62 @@ TEST_CASE("IK nodes' joint fields are hinted as naming joints", "[animation][gra
          REQUIRE(field != description->fields.end());
          CHECK(field->settings.hint == pk::FieldHint::Joint);
       }
+   }
+}
+
+
+TEST_CASE("Curves are blended with the poses they came with", "[animation][graph][curves]") {
+   const pk::Clip walk = pk::ReplaceCurves(MakeClip(), {{.name = "LeftFootPlant", .values = {0.0f, 1.0f, 0.0f}}});
+   pk::Clip strafe = pk::ReplaceCurves(MakeStrafeClip(), {{.name = "Smile", .values = {0.5f}}});
+   const pk::Skeleton skeleton = MakeSkeleton();
+   std::array<rtm::vqvf, 1> pose{};
+   AnimationGraphFixture fixture;
+   std::vector<pk::Diagnostic> diagnostics;
+   const auto evaluate = [&](const pk::NodeId root, const std::span<const std::span<const float>> masks = {}) {
+      fixture.LinkToOutput(root);
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      std::vector<const pk::Clip*> clips;
+      for (const pk::AssetId id : compiled->GetClips()) {
+         clips.push_back(id == s_WalkId ? &walk : &strafe);
+      }
+      pk::AnimationGraphInstance instance(*compiled);
+      instance.Update(clips, 0.0f);
+      instance.EvaluatePose(clips, skeleton, pose, masks);
+      return pk::CurveValues(instance.GetCurves().begin(), instance.GetCurves().end());
+   };
+   // The walk at its middle frame, where its foot is planted.
+   const pk::NodeId base = fixture.AddSampleClip(s_WalkId, 0.5f);
+   const pk::NodeId other = fixture.AddSampleClip(s_StrafeId, 0.0f);
+
+   SECTION("In a blend space, by its weights") {
+      const pk::CurveValues curves = evaluate(fixture.AddBlend(base, other, 0.25f));
+      REQUIRE(curves.size() == 2);
+      CHECK_THAT(pk::FindCurveValue(curves, "LeftFootPlant").value(), WithinAbs(0.75f, s_Tolerance));
+      CHECK_THAT(pk::FindCurveValue(curves, "Smile").value(), WithinAbs(0.125f, s_Tolerance));
+   }
+
+   SECTION("In a layer over the whole body, by its weight") {
+      const pk::CurveValues curves = evaluate(fixture.AddLayeredBlend(base, other, 0.5f));
+      CHECK_THAT(pk::FindCurveValue(curves, "LeftFootPlant").value(), WithinAbs(0.5f, s_Tolerance));
+      CHECK_THAT(pk::FindCurveValue(curves, "Smile").value(), WithinAbs(0.25f, s_Tolerance));
+   }
+
+   SECTION("In a layer over part of it, not at all") {
+      const std::array mask = {1.0f};
+      const std::array<std::span<const float>, 1> masks = {mask};
+      const pk::CurveValues curves = evaluate(fixture.AddLayeredBlend(base, other, 1.0f, s_MaskId), masks);
+      CHECK(curves == pk::CurveValues{{.name = "LeftFootPlant", .value = 1.0f}});
+   }
+
+   SECTION("In an additive pose, added") {
+      strafe = pk::MakeAdditiveClip(strafe, std::vector<rtm::vqvf>{rtm::vqv_identity()});
+      const pk::CurveValues curves = evaluate(fixture.AddAdditive(base, other, 1.0f));
+      CHECK(curves == pk::CurveValues{{.name = "LeftFootPlant", .value = 1.0f}, {.name = "Smile", .value = 0.5f}});
+   }
+
+   SECTION("In a mirrored clip, on the other foot") {
+      std::any_cast<pk::SampleClipNode&>(fixture.graph.FindNode(base)->properties).IsMirrored = true;
+      CHECK(evaluate(base) == pk::CurveValues{{.name = "RightFootPlant", .value = 1.0f}});
    }
 }

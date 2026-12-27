@@ -10,10 +10,6 @@
 
 namespace Pikzel {
 
-namespace {
-
-// The name of the joint on the other side of the body from the joint named name, by the naming
-// conventions Skeleton::GetMirrorJoints lists; empty if the name follows none of them.
 std::string
 GetMirrorName(const std::string_view name) {
    static constexpr std::pair<std::string_view, std::string_view> suffixes[] = {{"_l", "_r"}, {"_L", "_R"}, {".l", ".r"}, {".L", ".R"}};
@@ -33,8 +29,6 @@ GetMirrorName(const std::string_view name) {
       }
    }
    return {};
-}
-
 }
 
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Animation/AnimationGraph.h"
+#include "Pikzel/Animation/Curves.h"
 #include "Pikzel/Animation/Inertialization.h"
 #include "Pikzel/Animation/Playback.h"
 
@@ -66,6 +67,9 @@
 // AnimationIK.h), with the chains handed to EvaluatePose. The targets handed with them, which
 // must be given between the passes as they are resolved once root motion is known (see
 // AnimationSystem), are written into the Target Transform nodes' value slots first.
+//
+// The second pass also makes the pose's curves (see Curves.h), node by node beside the pose, so that
+// they are blended by the same weights.
 //
 // One Shots
 // ---------
@@ -356,6 +360,9 @@ public:
    // are neither empty nor one per IK node and target input.
    void EvaluatePose(std::span<const Clip* const> clips, const Skeleton& skeleton, std::span<rtm::vqvf> pose, std::span<const std::span<const float>> masks = {}, const AnimationIKInputs& ik = {});
 
+   // The curves of the pose the last EvaluatePose made (see Curves.h).
+   std::span<const CurveValue> GetCurves() const;
+
    // How far the graph's root motion moved the character in the last update, in the skeleton's
    // model space (see RootMotion.h).
    const rtm::vqvf& GetRootMotion() const;
@@ -416,8 +423,8 @@ private:
    };
 
    // The poses a State Machine keeps for interruptions: the last one it evaluated, during an
-   // Interruptible transition, and the one held since an interruption. Swapped when a transition
-   // is interrupted. Empty until a machine first needs them.
+   // Interruptible transition, and the one held since an interruption, each with its curves.
+   // Swapped when a transition is interrupted. Empty until a machine first needs them.
    //
    // And for inertialization, in a machine with an inertialized transition: the last two poses it
    // showed, the updates they were shown in (as counted by m_UpdateCount) and the step between
@@ -425,6 +432,8 @@ private:
    struct MachinePoses {
       std::vector<rtm::vqvf> last;
       std::vector<rtm::vqvf> held;
+      CurveValues lastCurves;
+      CurveValues heldCurves;
       std::vector<rtm::vqvf> shown;
       std::vector<rtm::vqvf> shownBefore;
       uint64_t shownUpdate = 0;
@@ -498,8 +507,8 @@ private:
    rtm::vqvf PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span);
    // Whether a Play Clip's Mirror flag is on.
    bool IsMirrored(const AnimationGraphNode& node) const;
-   void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
-   void EvaluateStateMachine(const AnimationGraphNode& node, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
+   void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, CurveValues& curves, uint32_t poseBuffer);
+   void EvaluateStateMachine(const AnimationGraphNode& node, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, CurveValues& curves, uint32_t poseBuffer);
    // Adds a State Machine's inertialized offset to the pose it shows, measuring it first if its
    // transition has just started, and keeps the pose for the next one (see "Inertialization").
    void InertializeStateMachine(const AnimationGraphNode& node, std::span<rtm::vqvf> pose);
@@ -546,6 +555,9 @@ private:
    // The poses nodes hold their inputs other than their first in: GetPoseBufferCount() of them,
    // one after another, each of the skeleton's joint count.
    std::vector<rtm::vqvf> m_PoseBuffers;
+   // The curves that go with each pose buffer, and with the graph's pose.
+   std::vector<CurveValues> m_CurveBuffers;
+   CurveValues m_Curves;
    // Room for MirrorPose to work in: two transforms per joint.
    std::vector<rtm::vqvf> m_MirrorScratch;
    // Each IK node's last solve, at its node's ik index, and the chain being solved, kept between

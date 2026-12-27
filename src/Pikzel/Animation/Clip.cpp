@@ -62,10 +62,24 @@ SampleTrack(const ClipTrack& track, const std::span<const T> values, const Frame
    result = interpolate(first[position.before], first[position.after], position.alpha);
 }
 
+
+template<typename T>
+std::vector<T>
+ToVector(const std::span<const T> values) {
+   return std::vector<T>(values.begin(), values.end());
 }
 
 
-Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events, const bool isAdditive, std::vector<ClipWarpWindow> warpWindows)
+// A copy of clip with the root track, warp windows and curves given in place of its own.
+Clip
+CopyClip(const Clip& clip, const std::span<const rtm::vqvf> rootMotion, std::vector<ClipWarpWindow> warpWindows, std::vector<ClipCurve> curves) {
+   return Clip(clip.GetDuration(), clip.GetFrameCount(), ToVector(clip.GetJoints()), ToVector(clip.GetRotations()), ToVector(clip.GetTranslations()), ToVector(clip.GetScales()), ToVector(rootMotion), ToVector(clip.GetEvents()), clip.IsAdditive(), std::move(warpWindows), std::move(curves));
+}
+
+}
+
+
+Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion, std::vector<ClipEvent> events, const bool isAdditive, std::vector<ClipWarpWindow> warpWindows, std::vector<ClipCurve> curves)
 : m_Duration(duration)
 , m_FrameCount(frameCount)
 , m_Joints(std::move(joints))
@@ -75,7 +89,8 @@ Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoin
 , m_RootMotion(std::move(rootMotion))
 , m_Events(std::move(events))
 , m_IsAdditive(isAdditive)
-, m_WarpWindows(std::move(warpWindows)) {
+, m_WarpWindows(std::move(warpWindows))
+, m_Curves(std::move(curves)) {
    if (m_FrameCount == 0) {
       throw std::invalid_argument("A clip must have at least one frame");
    }
@@ -106,6 +121,20 @@ Clip::Clip(const float duration, const uint32_t frameCount, std::vector<ClipJoin
       }
    }
    std::ranges::stable_sort(m_WarpWindows, {}, &ClipWarpWindow::startTime);
+   for (const ClipCurve& curve : m_Curves) {
+      if (curve.values.size() != 1 && curve.values.size() != m_FrameCount) {
+         throw std::invalid_argument(std::format("Curve '{}' has {} values, but a clip of {} frames needs 1 or {}", curve.name, curve.values.size(), m_FrameCount, m_FrameCount));
+      }
+      if (!std::ranges::all_of(curve.values, [](const float value) {
+             return std::isfinite(value);
+          })) {
+         throw std::invalid_argument(std::format("Curve '{}' has a value that is not finite", curve.name));
+      }
+   }
+   std::ranges::sort(m_Curves, {}, &ClipCurve::name);
+   if (const auto repeated = std::ranges::adjacent_find(m_Curves, {}, &ClipCurve::name); repeated != m_Curves.end()) {
+      throw std::invalid_argument(std::format("A clip has more than one curve named '{}'", repeated->name));
+   }
 }
 
 
@@ -175,6 +204,12 @@ Clip::GetWarpWindows() const {
 }
 
 
+std::span<const ClipCurve>
+Clip::GetCurves() const {
+   return m_Curves;
+}
+
+
 bool
 Clip::IsAdditive() const {
    return m_IsAdditive;
@@ -224,6 +259,16 @@ SampleRootMotion(const Clip& clip, const float time) {
 }
 
 
+float
+SampleCurve(const Clip& clip, const ClipCurve& curve, const float time) {
+   if (curve.values.size() == 1) {
+      return curve.values.front();
+   }
+   const FramePosition position = FindFrames(clip, time);
+   return std::lerp(curve.values[position.before], curve.values[position.after], position.alpha);
+}
+
+
 // Each value of a track becomes its difference from the reference's value for that part of
 // that joint. The tracks keep their ranges, so a track that was constant stays constant.
 Clip
@@ -264,16 +309,25 @@ MakeAdditiveClip(const Clip& clip, const std::span<const rtm::vqvf> reference) {
    std::vector<rtm::vqvf> rootMotion(clip.GetRootMotion().begin(), clip.GetRootMotion().end());
    std::vector<ClipEvent> events(clip.GetEvents().begin(), clip.GetEvents().end());
    std::vector<ClipWarpWindow> warpWindows(clip.GetWarpWindows().begin(), clip.GetWarpWindows().end());
-   return Clip(clip.GetDuration(), clip.GetFrameCount(), std::vector<ClipJoint>(joints.begin(), joints.end()), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), true, std::move(warpWindows));
+   return Clip(clip.GetDuration(), clip.GetFrameCount(), std::vector<ClipJoint>(joints.begin(), joints.end()), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), true, std::move(warpWindows), std::vector<ClipCurve>(clip.GetCurves().begin(), clip.GetCurves().end()));
 }
 
 
 Clip
 ReplaceWarpWindows(const Clip& clip, std::vector<ClipWarpWindow> warpWindows) {
-   const auto copy = []<typename T>(const std::span<const T> values) {
-      return std::vector<T>(values.begin(), values.end());
-   };
-   return Clip(clip.GetDuration(), clip.GetFrameCount(), copy(clip.GetJoints()), copy(clip.GetRotations()), copy(clip.GetTranslations()), copy(clip.GetScales()), copy(clip.GetRootMotion()), copy(clip.GetEvents()), clip.IsAdditive(), std::move(warpWindows));
+   return CopyClip(clip, clip.GetRootMotion(), std::move(warpWindows), ToVector(clip.GetCurves()));
+}
+
+
+Clip
+ReplaceCurves(const Clip& clip, std::vector<ClipCurve> curves) {
+   return CopyClip(clip, clip.GetRootMotion(), ToVector(clip.GetWarpWindows()), std::move(curves));
+}
+
+
+Clip
+RemoveRootMotion(const Clip& clip) {
+   return CopyClip(clip, {}, ToVector(clip.GetWarpWindows()), ToVector(clip.GetCurves()));
 }
 
 }

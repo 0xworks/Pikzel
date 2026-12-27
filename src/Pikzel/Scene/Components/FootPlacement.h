@@ -32,6 +32,12 @@ struct FootPlacementLeg {
    // ground, as far as MaxFootAngle, and lifted if that is not enough, rather than leaving its
    // toes inside the step.
    std::string Toe;
+   // The animation curve that says when the foot is planted, such as the "LeftFootPlant" that models
+   // are imported with (see MakeFootPlantCurves in Animation/ClipContacts.h), or empty for none.
+   // With one, a planted foot is held where it came down on the ground until the animation lifts it,
+   // rather than sliding when the character moves at another speed than its clip (see "Planted
+   // feet" in Scene/FootPlacementSystem.h).
+   std::string PlantCurve;
 
    // Set by gameplay, and not saved: a place to plant the foot instead of where the animation and
    // the ground put it, in world space, exactly as given: the ankle's position and rotation. It is
@@ -58,6 +64,16 @@ struct FootPlacementLeg {
    // has no toe ray or the ray found none.
    float ToeOffset = 0.0f;
    bool IsToeGrounded = false;
+   // Whether the foot is held where it was planted, and where that is, in world space. Its height is
+   // not used, as the ground and the animation decide that.
+   bool IsPlanted = false;
+   rtm::vector4f PlantPosition = rtm::vector_zero();
+   // Whether the foot was let go for being held too far from the animation, and so waits for the
+   // animation to lift it before it is planted again.
+   bool IsPlantBroken = false;
+   // How far the foot is moved across the ground from where the animation has it, in world space:
+   // to where it is planted, or, once let go, what is left of that as it eases back.
+   rtm::vector4f PlantOffset = rtm::vector_zero();
 };
 
 // Plants a character's feet on the ground it stands on: slopes, steps, uneven terrain that its
@@ -99,6 +115,10 @@ struct FootPlacement {
    // second is 1 − e^(−speed), so higher is quicker and 0 never moves.
    float BodySpeed = 8.0f;
    float FootSpeed = 15.0f;
+   // The furthest a planted foot is held from where the animation has it, across the ground, in
+   // metres. Further, and it is let go until its next step, so that a character carried off or
+   // turned about does not leave its feet behind.
+   float MaxPlantDistance = 0.25f;
    // How much of the placement shows, from 0 (the animation as it is) to 1.
    float Weight = 1.0f;
    // How far gameplay lowers the body below where the animation and the ground put it, in

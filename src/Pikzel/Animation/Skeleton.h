@@ -96,6 +96,11 @@ private:
    std::vector<uint16_t> m_MirrorJoints;
 };
 
+// The name for the other side of the body from name, by the naming conventions
+// Skeleton::GetMirrorJoints lists; empty if name follows none of them. For joints, and for what else
+// is named for a side (see MirrorCurves in Curves.h).
+std::string GetMirrorName(std::string_view name);
+
 // Takes a pose from joint-local space (each joint relative to its parent) to model space,
 // one forward pass in joint order. local and model must both have one transform per joint
 // of skeleton, and must not overlap.

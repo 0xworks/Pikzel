@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/Curves.h"
 #include "Pikzel/Animation/RootMotion.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Asset/AssetTypes.h"
@@ -64,6 +65,9 @@ struct ClipImportSettings {
    // Stretches of the clip whose root motion gameplay may warp (see Animation/MotionWarping.h).
    // Times in seconds; a window reaching outside the clip is cut to it, and reported.
    std::vector<ClipWarpWindow> warpWindows;
+   // Curves (see Animation/Curves.h) written by hand, with times in seconds. One takes the place of
+   // a foot plant curve of the same name (see ModelImportSettings::areFootPlantCurvesMade).
+   std::vector<KeyedCurve> curves;
 
    bool operator==(const ClipImportSettings&) const = default;
 };
@@ -86,6 +90,11 @@ struct ModelImportSettings {
    // Keys between frames are smoothed over: a sharp movement authored at 60 Hz loses detail
    // at 30.
    float clipSampleRate = 30.0f;
+   // Whether clips are given curves that say when their feet are planted, found from how the feet
+   // move (see MakeFootPlantCurves). They need root motion: in a clip authored in place, planted
+   // feet slide. Root motion that is discarded still counts, as the curves are found first.
+   // Additive clips are given none.
+   bool areFootPlantCurvesMade = true;
    // Root motion for every clip, unless a clip's own settings say otherwise. Characters
    // exported together usually share one rig, and so one root joint.
    RootMotionSettings rootMotion;

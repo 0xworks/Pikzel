@@ -57,7 +57,7 @@ namespace {
 // 34: animation graph Play Clips' Mirror slot.
 // 35: animation graph Two-Bone IK nodes' rotation weight slot.
 // 36: meshes' levels of detail.
-constexpr uint32_t s_AssetFileVersion = 36;
+constexpr uint32_t s_AssetFileVersion = 37;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -712,8 +712,9 @@ ReadData(BinaryReader& reader, SkeletonAsset& asset) {
 
 // A clip's frames, as floats: four per rotation (x, y, z, w), three per translation and scale.
 // Then its root track, seven floats a frame (rotation, then translation: its scale is always
-// 1), its events, each a name and a time, and whether it is additive. Its tracks' ranges, and its events' times, are
-// checked by the clip itself when it is read.
+// 1), its events, each a name and a time, whether it is additive, its warp windows, and its
+// curves, each a name and its values. Its tracks' ranges, its events' times and the rest are checked
+// by the clip itself when it is read.
 void
 WriteData(BinaryWriter& writer, const ClipAsset& asset) {
    const Clip& clip = asset.clip;
@@ -766,6 +767,12 @@ WriteData(BinaryWriter& writer, const ClipAsset& asset) {
       for (const float value : window.contactOffset) {
          writer.Write(value);
       }
+   }
+
+   writer.WriteCount(clip.GetCurves().size());
+   for (const ClipCurve& curve : clip.GetCurves()) {
+      writer.WriteString(curve.name);
+      writer.WriteVector(curve.values);
    }
 }
 
@@ -820,9 +827,16 @@ ReadData(BinaryReader& reader, ClipAsset& asset) {
       }
    }
 
+   // A curve is at least its name's length and its number of values.
+   std::vector<ClipCurve> curves(reader.ReadCount(2 * sizeof(uint32_t)));
+   for (ClipCurve& curve : curves) {
+      curve.name = reader.ReadString();
+      curve.values = reader.ReadVector<float>();
+   }
+
    // The clip checks its own tracks and events.
    try {
-      asset.clip = Clip(duration, frameCount, std::move(joints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), isAdditive, std::move(warpWindows));
+      asset.clip = Clip(duration, frameCount, std::move(joints), std::move(rotations), std::move(translations), std::move(scales), std::move(rootMotion), std::move(events), isAdditive, std::move(warpWindows), std::move(curves));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }

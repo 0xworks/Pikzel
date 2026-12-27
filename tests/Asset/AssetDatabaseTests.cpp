@@ -348,6 +348,8 @@ TEST_CASE("Root motion and clip settings are saved in the .meta file, readably",
    settings.clips["Walk"].events = {{.name = "FootDown", .time = 0.25f}};
    settings.clips["Climb"].warpWindows = {{.name = "Ledge", .startTime = 0.2f, .endTime = 0.6f, .isRotationWarped = false, .contactJoint = "hand_l"}};
    settings.clips["Idle"].rootMotion = pk::RootMotionSettings{.isDiscarded = true};
+   settings.clips["Idle"].curves = {{.name = "Smile", .keys = {{.time = 0.0f, .value = 0.5f}, {.time = 1.0f, .value = 1.0f}}}, {.name = "Empty"}};
+   settings.areFootPlantCurvesMade = false;
    database.SetImportSettings(id, settings);
 
    const std::string meta = ReadText(project.GetModels() / "Triangle.gltf.meta");

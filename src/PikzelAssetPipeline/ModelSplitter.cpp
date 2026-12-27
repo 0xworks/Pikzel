@@ -1,4 +1,5 @@
 #include "PikzelAssetPipeline/ModelSplitter.h"
+#include "Pikzel/Animation/ClipContacts.h"
 #include "Pikzel/Animation/MotionWarping.h"
 #include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Log.h"
@@ -306,6 +307,21 @@ GetSkeletonOrientation(const ModelData& model, const uint32_t rootJointNode) {
 }
 
 
+// The rotation and scale from a skeleton's model space to the world's, for a model placed as it is:
+// its orientation, and the scales of the same nodes, where importers put a change of units. A root
+// joint that is one of the model's root nodes has the import scale in its own frames already (see
+// ResampleJoints); otherwise the scale is on a node above it.
+rtm::vqvf
+GetSkeletonPlacement(const ModelData& model, const uint32_t rootJointNode, const float importScale) {
+   const std::vector<uint32_t> ancestry = GetAncestry(model, rootJointNode);
+   rtm::vector4f scale = rtm::vector_set(ancestry.size() > 1 ? importScale : 1.0f);
+   for (const uint32_t node : ancestry | std::views::drop(1)) {
+      scale = rtm::vector_mul(scale, model.nodes[node].localTransform.scale);
+   }
+   return rtm::vqv_set(GetSkeletonOrientation(model, rootJointNode), rtm::vector_zero(), scale);
+}
+
+
 // Takes root motion out of one joint of a skeleton's frames (see ExtractRootMotion), and
 // returns the root track. The joint's movement is measured in model space, so its ancestors'
 // frames are needed too; parts of a joint no channel drives are at rest. The joint's rotation
@@ -483,6 +499,35 @@ MeasureClipContacts(const Clip& clip, const Skeleton& skeleton, const std::strin
 }
 
 
+// The clip's curves: those its settings give, and its feet's, unless it is to be additive, when a
+// foot's place is only a difference from another. clip still has its root motion. placement is from
+// GetSkeletonPlacement.
+std::vector<ClipCurve>
+MakeClipCurves(const Clip& clip, const Skeleton& skeleton, const rtm::vqvf& placement, const ClipImportSettings* settings, const std::string& clipName, const bool areFootPlantCurvesMade) {
+   std::vector<ClipCurve> curves;
+   const auto hasCurve = [&](const std::string& name) {
+      return std::ranges::contains(curves, name, &ClipCurve::name);
+   };
+   if (settings != nullptr) {
+      for (const KeyedCurve& curve : settings->curves) {
+         if (hasCurve(curve.name)) {
+            PKZL_CORE_LOG_WARN("Clip '{}' has more than one curve named '{}'. Only the first is kept.", clipName, curve.name);
+            continue;
+         }
+         curves.push_back(MakeClipCurve(curve, clip.GetDuration(), clip.GetFrameCount()));
+      }
+   }
+   if (areFootPlantCurvesMade && (settings == nullptr || !settings->additive)) {
+      for (ClipCurve& curve : MakeFootPlantCurves(clip, skeleton, {}, placement)) {
+         if (!hasCurve(curve.name)) {
+            curves.push_back(std::move(curve));
+         }
+      }
+   }
+   return curves;
+}
+
+
 // The reference pose an additive clip's differences are taken from (see AdditiveSettings), one
 // joint-local transform per joint of its skeleton.
 std::vector<rtm::vqvf>
@@ -594,18 +639,23 @@ MakeClips(const ModelData& model, const SkeletonPlan& plan, const AssetId source
          if (!rootMotion.joint.empty()) {
             if (const std::optional<uint16_t> joint = skeletonAsset.skeleton.FindJoint(rootMotion.joint)) {
                rootTrack = ExtractClipRootMotion(frames, skeletonAsset.skeleton, *joint, rootMotion.mask, frameCount, GetSkeletonOrientation(model, rootNode));
-               if (rootMotion.isDiscarded) {
-                  rootTrack.clear();
-               }
             } else {
                PKZL_CORE_LOG_WARN("Clip '{}' has no joint named '{}' to take root motion from. It plays as authored.", clipName, rootMotion.joint);
             }
          }
 
+         // Curves are found while the clip has its root motion, as feet are planted in the world it
+         // moves through, and it is thrown away after that if it is not wanted.
+         Clip packed = PackClip(std::move(frames), duration, frameCount, std::move(rootTrack), MakeClipEvents(clipSettings, clipName, duration), MakeClipWarpWindows(clipSettings, clipName, duration));
+         packed = ReplaceCurves(packed, MakeClipCurves(packed, skeletonAsset.skeleton, GetSkeletonPlacement(model, rootNode, settings.scale), clipSettings, clipName, settings.areFootPlantCurvesMade));
+         if (rootMotion.isDiscarded) {
+            packed = RemoveRootMotion(packed);
+         }
+
          ClipAsset clip{
             .name = clipName,
             .skeleton = result.skeletons[skeleton].id,
-            .clip = MeasureClipContacts(PackClip(std::move(frames), duration, frameCount, std::move(rootTrack), MakeClipEvents(clipSettings, clipName, duration), MakeClipWarpWindows(clipSettings, clipName, duration)), skeletonAsset.skeleton, clipName),
+            .clip = MeasureClipContacts(packed, skeletonAsset.skeleton, clipName),
          };
          const ImportedAsset<ClipAsset>& imported = result.clips.emplace_back(MakeSubAsset(sourceId, keys.MakeKey("Clip", animation.name, i), std::move(clip)));
          modelAsset.skeletons[skeleton].clips.push_back(imported.id);

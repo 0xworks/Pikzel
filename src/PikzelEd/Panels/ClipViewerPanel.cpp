@@ -1,4 +1,5 @@
 #include "PikzelEd/Panels/ClipViewerPanel.h"
+#include "Pikzel/Animation/Curves.h"
 #include "Pikzel/Animation/Mirror.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Asset/AssetTypes.h"
@@ -56,14 +57,14 @@ AddLighting(Scene& scene) {
 }
 
 
-// The events and warp windows of the clip named clipName in a model's import settings.
+// The events, warp windows and curves of the clip named clipName in a model's import settings.
 ClipViewerPanel::Markers
 GetSavedMarkers(const AssetSource& source, const std::string& clipName) {
    const auto found = source.settings.clips.find(clipName);
    if (found == source.settings.clips.end()) {
       return {};
    }
-   return {.events = found->second.events, .warpWindows = found->second.warpWindows};
+   return {.events = found->second.events, .warpWindows = found->second.warpWindows, .curves = found->second.curves};
 }
 
 
@@ -123,7 +124,7 @@ SnapToFrame(const Clip& clip, const float seconds) {
 
 
 // Names an edit to the markers from what changed: an event or window added or removed, or one
-// renamed, moved, or (a window) resized or changed in what it warps.
+// renamed, moved, or (a window) resized or changed in what it warps, or a curve's keys.
 std::string
 DescribeMarkerEdit(const ClipViewerPanel::Markers& before, const ClipViewerPanel::Markers& after) {
    if (after.events.size() > before.events.size()) {
@@ -163,6 +164,20 @@ DescribeMarkerEdit(const ClipViewerPanel::Markers& before, const ClipViewerPanel
       }
       if (a != b) {
          return std::format("Edit {}", b.name);
+      }
+   }
+   if (after.curves.size() > before.curves.size()) {
+      return "Add Curve";
+   }
+   if (after.curves.size() < before.curves.size()) {
+      return "Remove Curve";
+   }
+   for (std::size_t i = 0; i < after.curves.size(); ++i) {
+      if (before.curves[i].name != after.curves[i].name) {
+         return std::format("Rename {}", before.curves[i].name);
+      }
+      if (before.curves[i] != after.curves[i]) {
+         return std::format("Edit {}", after.curves[i].name);
       }
    }
    return "Edit Markers";
@@ -222,6 +237,7 @@ ClipViewerPanel::Show(const AssetId clip) {
    m_Saved = {};
    m_SelectedEvent.reset();
    m_SelectedWarpWindow.reset();
+   m_SelectedCurve.clear();
    m_LastEvent.clear();
    m_AreContactsStale = true;
    m_SelectedContact.reset();
@@ -1029,6 +1045,24 @@ ClipViewerPanel::DrawTimeline(const Clip& clip) {
       drawList.AddRectFilled({startX, trackTop}, {std::max(toX(contact.endTime), startX + 2.0f), max.y}, ImGui::GetColorU32(Theme::WithAlpha(Theme::Playing, 0.3f)));
    }
 
+   // The selected curve is drawn over the frames, from the bottom of the lane at 0 (or its lowest
+   // value, below that) to the top at 1 (or its highest).
+   if (!m_SelectedCurve.empty()) {
+      const std::vector<ClipCurve> curves = GetShownCurves(clip);
+      if (const auto curve = std::ranges::find(curves, m_SelectedCurve, &ClipCurve::name); curve != curves.end()) {
+         const auto [lowest, highest] = std::ranges::minmax(curve->values);
+         const float bottom = std::min(lowest, 0.0f);
+         const float range = std::max(highest, 1.0f) - bottom;
+         std::vector<ImVec2> points;
+         for (int64_t frame = 0; frame <= lastFrame; ++frame) {
+            const float value = curve->values.size() == 1 ? curve->values.front() : curve->values[static_cast<std::size_t>(frame)];
+            const float seconds = lastFrame > 0 ? duration * static_cast<float>(frame) / static_cast<float>(lastFrame) : 0.0f;
+            points.push_back({toX(seconds), max.y - 2.0f - ((value - bottom) / range * (laneHeight - 4.0f))});
+         }
+         drawList.AddPolyline(points.data(), static_cast<int>(points.size()), ImGui::GetColorU32(Theme::Playing), 2.0f);
+      }
+   }
+
    // The playhead stays in the frame lane, under the markers, so that it never hides one.
    const float playheadX = toX(animator.Time * duration);
    drawList.AddLine({playheadX, trackTop}, {playheadX, max.y}, ImGui::GetColorU32(Theme::Accent), 2.0f);
@@ -1113,7 +1147,7 @@ ClipViewerPanel::DrawMarkers(const Clip& clip) {
             m_IsApplyRequested = true;
          }
       }
-      ImGui::SetItemTooltip(isBeingCompiled ? "The model is being compiled. The changes can be applied once that is done." : "Save the events and warp windows to the model's .meta file, and reimport it with them.");
+      ImGui::SetItemTooltip(isBeingCompiled ? "The model is being compiled. The changes can be applied once that is done." : "Save the events, warp windows and curves to the model's .meta file, and reimport it with them.");
       ImGui::SameLine();
       if (ImGui::Button(PKZL_ICON_ARROW_COUNTER_CLOCKWISE " Revert")) {
          m_Edited = m_Saved;
@@ -1121,7 +1155,7 @@ ClipViewerPanel::DrawMarkers(const Clip& clip) {
          m_SelectedEvent.reset();
          m_SelectedWarpWindow.reset();
       }
-      ImGui::SetItemTooltip("Go back to the saved events and warp windows. Undo brings the edits back.");
+      ImGui::SetItemTooltip("Go back to the saved events, warp windows and curves. Undo brings the edits back.");
       ImGui::SameLine();
       const ScopedColor color(ImGuiCol_Text, Theme::Warning);
       ImGui::AlignTextToFramePadding();
@@ -1147,6 +1181,11 @@ ClipViewerPanel::DrawMarkers(const Clip& clip) {
    const std::string contactsLabel = std::format("Contacts ({})###Contacts", m_Contacts.size());
    if (ImGui::BeginTabItem(contactsLabel.c_str())) {
       DrawContactTable(clip);
+      ImGui::EndTabItem();
+   }
+   const std::string curvesLabel = std::format("Curves ({})###Curves", GetShownCurves(clip).size());
+   if (ImGui::BeginTabItem(curvesLabel.c_str())) {
+      DrawCurves(clip);
       ImGui::EndTabItem();
    }
    m_ShownList.reset();
@@ -1306,6 +1345,173 @@ ClipViewerPanel::DrawWarpWindowTable(const Clip& clip) {
       m_Edited.warpWindows.erase(m_Edited.warpWindows.begin() + static_cast<std::ptrdiff_t>(*removed));
       m_SelectedWarpWindow.reset();
    }
+}
+
+
+std::vector<ClipCurve>
+ClipViewerPanel::GetShownCurves(const Clip& clip) const {
+   std::vector<ClipCurve> curves;
+   for (const KeyedCurve& curve : m_Edited.curves) {
+      curves.push_back(MakeClipCurve(curve, clip.GetDuration(), clip.GetFrameCount()));
+   }
+   // The clip still has the saved curves in it, including any since removed or renamed here.
+   for (const ClipCurve& curve : clip.GetCurves()) {
+      if (!std::ranges::contains(m_Edited.curves, curve.name, &KeyedCurve::name) && !std::ranges::contains(m_Saved.curves, curve.name, &KeyedCurve::name)) {
+         curves.push_back(curve);
+      }
+   }
+   std::ranges::stable_sort(curves, {}, &ClipCurve::name);
+   return curves;
+}
+
+
+// The curves on the left, and the keys of the selected one, if it was written by hand, on the right.
+void
+ClipViewerPanel::DrawCurves(const Clip& clip) {
+   const Animator& animator = *FindAnimator();
+   const float seconds = animator.Time * clip.GetDuration();
+   const std::vector<ClipCurve> curves = GetShownCurves(clip);
+   if (ImGui::Button(PKZL_ICON_PLUS " Add Curve")) {
+      std::size_t number = m_Edited.curves.size() + 1;
+      const auto isUsed = [&](const std::string& name) {
+         return std::ranges::contains(curves, name, &ClipCurve::name);
+      };
+      while (isUsed(std::format("Curve {}", number))) {
+         ++number;
+      }
+      m_Edited.curves.push_back({.name = std::format("Curve {}", number), .keys = {{.time = SnapToFrame(clip, seconds)}}});
+      m_SelectedCurve = m_Edited.curves.back().name;
+   }
+   ImGui::SetItemTooltip("Add a curve: a named number that changes over the clip, blended with its pose, for gameplay and systems such as foot placement to read.");
+
+   const bool areKeysShown = std::ranges::contains(m_Edited.curves, m_SelectedCurve, &KeyedCurve::name);
+   const ImVec2 available = ImGui::GetContentRegionAvail();
+   const float listWidth = areKeysShown ? available.x * 0.6f : available.x;
+   const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+   std::optional<std::string> removed;
+   if (ImGui::BeginTable("Curves", 4, flags, {listWidth, available.y})) {
+      ImGui::TableSetupScrollFreeze(0, 1);
+      ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0.5f);
+      ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.2f);
+      ImGui::TableSetupColumn("From", ImGuiTableColumnFlags_WidthStretch, 0.3f);
+      ImGui::TableSetupColumn("##Actions", ImGuiTableColumnFlags_WidthFixed);
+      ImGui::TableHeadersRow();
+      for (std::size_t i = 0; i < curves.size(); ++i) {
+         const ScopedId id(static_cast<int>(i));
+         const ClipCurve& curve = curves[i];
+         const bool isWritten = std::ranges::contains(m_Edited.curves, curve.name, &KeyedCurve::name);
+         ImGui::TableNextRow();
+         const SelectedRowColors colors(curve.name == m_SelectedCurve);
+         ImGui::TableNextColumn();
+         if (ImGui::Selectable(curve.name.c_str())) {
+            m_SelectedCurve = curve.name;
+         }
+         ImGui::TableNextColumn();
+         ImGui::Text("%.2f", SampleCurve(clip, curve, seconds));
+         ImGui::TableNextColumn();
+         ImGui::TextUnformatted(isWritten ? "Keys" : "Import");
+         ImGui::TableNextColumn();
+         if (isWritten) {
+            if (ImGui::SmallButton(PKZL_ICON_X)) {
+               removed = curve.name;
+            }
+            ImGui::SetItemTooltip("Remove the curve. One found at import that it replaced comes back once applied.");
+         } else {
+            if (ImGui::SmallButton("Edit")) {
+               m_Edited.curves.push_back(MakeKeyedCurve(curve, clip.GetDuration()));
+               m_SelectedCurve = curve.name;
+            }
+            ImGui::SetItemTooltip("Replace the curve found at import with keys that can be edited, starting from the same values.");
+         }
+      }
+      ImGui::EndTable();
+   }
+   if (areKeysShown) {
+      ImGui::SameLine();
+      // Looked up only now, as a click in the list may have selected another curve, perhaps one found
+      // at import, which has no keys to draw.
+      if (const auto edited = std::ranges::find(m_Edited.curves, m_SelectedCurve, &KeyedCurve::name); edited != m_Edited.curves.end()) {
+         DrawCurveKeys(clip, *edited);
+      }
+   }
+   if (removed) {
+      std::erase_if(m_Edited.curves, [&](const KeyedCurve& curve) {
+         return curve.name == *removed;
+      });
+   }
+}
+
+
+void
+ClipViewerPanel::DrawCurveKeys(const Clip& clip, KeyedCurve& curve) {
+   Animator& animator = *FindAnimator();
+   const float duration = clip.GetDuration();
+   const float playhead = SnapToFrame(clip, animator.Time * duration);
+   if (!ImGui::BeginChild("CurveKeys")) {
+      ImGui::EndChild();
+      return;
+   }
+   // Renamed once the typing is done, and only to a name no other curve has, as curves are told
+   // apart by name.
+   std::string name = curve.name;
+   ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+   ImGui::InputTextWithHint("##Name", "Curve name", &name, ImGuiInputTextFlags_EnterReturnsTrue);
+   if (ImGui::IsItemDeactivatedAfterEdit() && !name.empty() && !std::ranges::contains(m_Edited.curves, name, &KeyedCurve::name)) {
+      curve.name = name;
+      m_SelectedCurve = name;
+   }
+   ImGui::SameLine();
+   if (ImGui::Button(PKZL_ICON_PLUS " Add Key")) {
+      const float value = SampleCurve(clip, MakeClipCurve(curve, duration, clip.GetFrameCount()), playhead);
+      curve.keys.push_back({.time = playhead, .value = value});
+      std::ranges::stable_sort(curve.keys, {}, &CurveKey::time);
+   }
+   ImGui::SetItemTooltip("Add a key at the playhead, with the value the curve has there.");
+
+   const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+   std::optional<std::size_t> removed;
+   bool isSortNeeded = false;
+   if (ImGui::BeginTable("Keys", 3, flags, ImGui::GetContentRegionAvail())) {
+      ImGui::TableSetupScrollFreeze(0, 1);
+      ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthStretch);
+      ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+      ImGui::TableSetupColumn("##Actions", ImGuiTableColumnFlags_WidthFixed);
+      ImGui::TableHeadersRow();
+      for (std::size_t i = 0; i < curve.keys.size(); ++i) {
+         const ScopedId id(static_cast<int>(i));
+         CurveKey& key = curve.keys[i];
+         ImGui::TableNextRow();
+         ImGui::TableNextColumn();
+         ImGui::SetNextItemWidth(-FLT_MIN);
+         if (Widgets::FloatValue("##Time", key.time, {.speed = 0.01f, .min = 0.0f, .max = duration, .format = "%.2f s"})) {
+            key.time = std::clamp(key.time, 0.0f, duration);
+         }
+         // Not while it is dragged, which would swap the key being held for another.
+         isSortNeeded = isSortNeeded || ImGui::IsItemDeactivatedAfterEdit();
+         ImGui::TableNextColumn();
+         ImGui::SetNextItemWidth(-FLT_MIN);
+         Widgets::FloatValue("##Value", key.value, {.speed = 0.01f, .format = "%.2f"});
+         ImGui::TableNextColumn();
+         if (ImGui::SmallButton(PKZL_ICON_ARROW_RIGHT " Go to")) {
+            animator.PlaybackRate = 0.0f;
+            animator.Time = duration > 0.0f ? key.time / duration : 0.0f;
+         }
+         ImGui::SetItemTooltip("Pause the clip at the key.");
+         ImGui::SameLine();
+         if (ImGui::SmallButton(PKZL_ICON_X)) {
+            removed = i;
+         }
+         ImGui::SetItemTooltip("Remove the key");
+      }
+      ImGui::EndTable();
+   }
+   if (removed) {
+      curve.keys.erase(curve.keys.begin() + static_cast<std::ptrdiff_t>(*removed));
+   }
+   if (isSortNeeded) {
+      std::ranges::stable_sort(curve.keys, {}, &CurveKey::time);
+   }
+   ImGui::EndChild();
 }
 
 

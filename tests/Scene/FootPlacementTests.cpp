@@ -675,3 +675,148 @@ TEST_CASE("Legs are resolved again when their skeleton is reimported", "[scene][
       CHECK(fixture.world.GetFootPlacement().Inspect(fixture.world.GetScene(), fixture.character).empty());
    }
 }
+
+
+namespace {
+
+const pk::AssetId s_StandId{.High = 12, .Low = 1};
+const pk::AssetId s_LiftId{.High = 12, .Low = 2};
+
+
+// A clip that holds the rest pose with the left foot's plant curve at a value.
+pk::ClipAsset
+MakePlantClip(const float planted) {
+   return {.name = "Hold", .skeleton = s_SkeletonId, .clip = pk::Clip(1.0f, 2, std::vector<pk::ClipJoint>(MakeLegs().GetJointCount()), {}, {}, {}, {}, {}, false, {}, {{.name = "LeftFootPlant", .values = {planted}}})};
+}
+
+
+// Flat ground, and a character whose left foot has a plant curve and whose right has none, standing
+// with its foot planted.
+struct PlantFixture : FootFixture {
+   PlantFixture() {
+      assets.Add(s_StandId, MakePlantClip(1.0f));
+      assets.Add(s_LiftId, MakePlantClip(0.0f));
+      AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
+      pk::FootPlacement placement = MakeBiped();
+      placement.Legs[0].PlantCurve = "LeftFootPlant";
+      // At rest the legs are all but straight, and could not reach a foot left behind.
+      placement.BodyLowering = 0.05f;
+      Start(placement);
+      world.GetScene().Get<pk::Animator>(character).Clip = s_StandId;
+      Run(5);
+   }
+
+   // Moves the character forwards by distance over a number of frames, its clip standing still.
+   void Slide(const float distance, const int frameCount) {
+      for (int frame = 0; frame < frameCount; ++frame) {
+         pk::Transform& transform = world.GetScene().Get<pk::Transform>(character);
+         transform.Translation = rtm::vector_add(transform.Translation, rtm::vector_set(0.0f, 0.0f, distance / static_cast<float>(frameCount)));
+         Run(1);
+      }
+   }
+
+   void Play(const pk::AssetId clip) {
+      world.GetScene().Get<pk::Animator>(character).Clip = clip;
+   }
+
+   // A joint's place along world z, the way it slides.
+   float GetWorldZ(const uint16_t joint) {
+      return rtm::vector_get_z(GetPose()[joint].translation) + rtm::vector_get_z(world.GetScene().Get<pk::Transform>(character).Translation);
+   }
+};
+
+}
+
+
+TEST_CASE("A planted foot stays where it is while the character moves over it, and eases back once lifted", "[scene][footplacement][curves]") {
+   PlantFixture fixture;
+   REQUIRE(fixture.GetPlacement().Legs[0].IsPlanted);
+   CHECK_THAT(fixture.GetWorldZ(s_LeftFoot), WithinAbs(0.0f, 1e-3f));
+
+   fixture.Slide(0.15f, 10);
+   CHECK_THAT(fixture.GetWorldZ(s_LeftFoot), WithinAbs(0.0f, 2e-3f));
+   CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight, 2e-3f));
+   // The right foot, with no curve, slides with the character.
+   CHECK_THAT(fixture.GetWorldZ(s_RightFoot), WithinAbs(0.15f, 2e-3f));
+   CHECK_FALSE(fixture.GetPlacement().Legs[1].IsPlanted);
+   fixture.CheckLegLengths();
+
+   // Let go, it moves a little at first, and ends where the animation has it.
+   fixture.Play(s_LiftId);
+   fixture.Run(1);
+   CHECK_FALSE(fixture.GetPlacement().Legs[0].IsPlanted);
+   CHECK_THAT(fixture.GetWorldZ(s_LeftFoot), WithinAbs(0.15f * (1.0f - std::exp(-15.0f * FrameTime)), 2e-3f));
+   fixture.Run(60);
+   CHECK_THAT(fixture.GetWorldZ(s_LeftFoot), WithinAbs(0.15f, 2e-3f));
+
+   // Planted again, it is held from where it is now.
+   fixture.Play(s_StandId);
+   fixture.Run(1);
+   CHECK(fixture.GetPlacement().Legs[0].IsPlanted);
+   fixture.Slide(0.1f, 5);
+   CHECK_THAT(fixture.GetWorldZ(s_LeftFoot), WithinAbs(0.15f, 2e-3f));
+}
+
+
+TEST_CASE("A planted foot held too far is let go until its next step", "[scene][footplacement][curves]") {
+   PlantFixture fixture;
+   fixture.Slide(0.4f, 40);
+   CHECK_FALSE(fixture.GetPlacement().Legs[0].IsPlanted);
+   fixture.Run(60);
+   // Still down in the animation, it is not planted again.
+   CHECK_FALSE(fixture.GetPlacement().Legs[0].IsPlanted);
+   CHECK_THAT(fixture.GetWorldZ(s_LeftFoot), WithinAbs(0.4f, 2e-3f));
+   fixture.Play(s_LiftId);
+   fixture.Run(1);
+   fixture.Play(s_StandId);
+   fixture.Run(1);
+   CHECK(fixture.GetPlacement().Legs[0].IsPlanted);
+}
+
+
+TEST_CASE("Moving a character far at once, or turning placement off, leaves no foot behind", "[scene][footplacement][curves]") {
+   PlantFixture fixture;
+   SECTION("Moved") {
+      fixture.Slide(5.0f, 1);
+      CHECK_THAT(fixture.GetWorldZ(s_LeftFoot), WithinAbs(5.0f, 2e-3f));
+   }
+   SECTION("Turned off") {
+      fixture.GetPlacement().Weight = 0.0f;
+      fixture.Slide(0.1f, 5);
+      fixture.GetPlacement().Weight = 1.0f;
+      fixture.Run(1);
+      CHECK_THAT(fixture.GetWorldZ(s_LeftFoot), WithinAbs(0.1f, 2e-3f));
+   }
+}
+
+
+TEST_CASE("A planted foot stands on the ground where it is held, not where the animation has it", "[scene][footplacement][curves]") {
+   PlantFixture fixture;
+   // A step that starts 0.05 ahead of the left foot.
+   pk::Scene& scene = fixture.world.GetScene();
+   const pk::Entity step = scene.CreateEntity("Step");
+   scene.Get<pk::Transform>(step).Translation = rtm::vector_set(0.0f, 0.1f, 0.55f);
+   scene.Add<pk::Collider>(step, pk::Collider{.HalfExtents = rtm::vector_set(1.0f, 0.1f, 0.5f)});
+   fixture.Slide(0.15f, 30);
+   CHECK(fixture.GetPlacement().Legs[0].IsPlanted);
+   CHECK_THAT(fixture.GetPlacement().Legs[0].Offset, WithinAbs(0.0f, 1e-3f));
+   CHECK(fixture.GetPlacement().Legs[1].Offset > 0.15f);
+}
+
+
+TEST_CASE("A swinging foot is not tilted to the slope beneath it", "[scene][footplacement][curves]") {
+   const float slope = 0.35f;
+   FootFixture fixture;
+   fixture.assets.Add(s_LiftId, MakePlantClip(0.0f));
+   fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f), slope);
+   pk::FootPlacement placement = MakeBiped();
+   placement.Legs[0].PlantCurve = "LeftFootPlant";
+   fixture.Start(placement);
+   // Without the curve, the leg is placed as one that names none.
+   fixture.Run(90);
+   CHECK_THAT(rtm::quat_get_angle(fixture.GetPose()[s_LeftFoot].rotation), WithinAbs(slope, 2e-3f));
+   fixture.world.GetScene().Get<pk::Animator>(fixture.character).Clip = s_LiftId;
+   fixture.Run(90);
+   CHECK_THAT(rtm::quat_get_angle(fixture.GetPose()[s_LeftFoot].rotation), WithinAbs(0.0f, 2e-3f));
+   CHECK_THAT(rtm::quat_get_angle(fixture.GetPose()[s_RightFoot].rotation), WithinAbs(slope, 2e-3f));
+}

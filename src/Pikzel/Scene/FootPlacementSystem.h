@@ -143,6 +143,37 @@ BodyPlane FitBodyPlane(std::span<const GirdleSample> girdles);
 // missing then lifts the whole foot. Toes over lower ground (over the edge of a drop) are left
 // alone: hanging in the air is how a foot stands on an edge.
 //
+// Planted feet
+// ------------
+// The steps above move a foot up and down, never across the ground, so a foot slides whenever the
+// character moves at another speed than its clip, turns on the spot, or blends between clips
+// whose feet disagree. A leg with a PlantCurve is held still instead. The curve comes from the
+// clips, blended as they are (see Animation/Curves.h), and is 1 while the animation has the foot
+// down and 0 while it swings:
+//
+//  - When the curve rises past PlantThreshold, the foot is planted: where it is now, as shown, is
+//    kept in world space. So planting it moves nothing.
+//  - While planted, the foot is moved across the ground (perpendicular to up) from where the
+//    animation has it to where it was planted. Its height is still the animation's and the
+//    ground's, so its heel can rise before it leaves.
+//  - When the curve falls past ReleaseThreshold, the foot is let go, and what is left of that move
+//    is smoothed away at FootSpeed, so it swings free without a jump. The thresholds are apart so
+//    that a curve hovering about one of them does not plant and release a foot in turn.
+//  - If the animation takes the foot further than MaxPlantDistance from where it was planted, it is
+//    let go as well, and not planted again until the curve has fallen. A leg can only stretch so
+//    far, and a foot dragged and caught over and over looks worse than one that slides.
+//
+// The foot's tilt onto a slope does follow the curve's value, as a foot in its swing is not on the
+// ground beneath it.
+//
+// Where the foot is held is decided by thresholds, not by the curve as a weight. A weight would drag it
+// back towards the ground it left as it starts to swing, and jump wherever the curve does, as it
+// does on an inertialized transition. Easing the move away does neither.
+//
+// The foot's rays are cast where it is held, so it stands on the ground that is there. The place is
+// kept in the world, not on what is stood on: a foot on a moving platform is left behind until it
+// is let go. Leave PlantCurve empty for a character that rides one.
+//
 // Gameplay targets
 // ----------------
 // Gameplay may plant a foot itself (FootPlacementLeg::TargetPosition and TargetRotation, by

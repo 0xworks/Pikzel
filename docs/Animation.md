@@ -7,12 +7,13 @@ This document describes Pikzel's skeletal animation as it stands: skeletons, ski
 | Type / function | Header | Responsibility |
 |---|---|---|
 | `Skeleton`, `LocalToModel`, `NoParent` | `Animation/Skeleton.h` | A hierarchy of joints and its rest pose, with derived data computed once. |
-| `Clip`, `ClipJoint`, `ClipTrack`, `ClipEvent`, `ClipWarpWindow`, `SampleClip`, `SampleRootMotion` | `Animation/Clip.h` | A clip's frames, root track, events and warp windows, and sampling it into a pose at any time. |
+| `Clip`, `ClipJoint`, `ClipTrack`, `ClipEvent`, `ClipWarpWindow`, `ClipCurve`, `SampleClip`, `SampleRootMotion` | `Animation/Clip.h` | A clip's frames, root track, events, warp windows and curves, and sampling it into a pose at any time. |
 | `AdvancePlayback`, `PlaybackStep`, `PlaybackSpan`, `FindCrossedEvents` | `Animation/Playback.h` | Moving a clip's normalized time along: speed, direction, looping and finishing; and which events a step of it passes. |
 | `ExtractRootMotion`, `GetRootMotion`, `GetRootMotionVelocity`, `RootMotionMask` | `Animation/RootMotion.h` | Taking root motion out of a joint at import, how far a step of playback moves the character, and how fast a clip moves it on average. |
 | `FindWarpWindow`, `WarpRootMotion` | `Animation/MotionWarping.h` | Bending a step of root motion so that a move ends on a target gameplay measured in the world (see [Motion warping](#motion-warping)). |
 | `MirrorPose`, `MirrorTransform` | `Animation/Mirror.h` | Playing a clip left for right: its pose by mirror partners, and its root motion (see [Mirroring](#mirroring)). |
-| `FindClipContacts`, `MeasureJointPath`, `FindLikelyContactJoints` | `Animation/ClipContacts.h` | Measuring when and where a clip plants its hands and feet, for fitting moves to the world (see [Contacts](#contacts)). |
+| `CurveValues`, `SampleCurves`, `BlendCurves`, `KeyedCurve` | `Animation/Curves.h` | Named numbers that change over a clip, sampled and blended beside its pose (see [Curves](#curves)). |
+| `FindClipContacts`, `MeasureJointPath`, `FindLikelyContactJoints`, `MakeFootPlantCurves` | `Animation/ClipContacts.h` | Measuring when and where a clip plants its hands and feet, for fitting moves to the world (see [Contacts](#contacts)), and curves of when its feet are planted. |
 | `RegisterAnimationNodes`, `PlayClipNode`, `SampleClipNode`, `OutputPoseNode` | `Animation/AnimationNodes.h` | The animation graph kind and its node types, as authored. |
 | `CompileAnimationGraph`, `CompiledAnimationGraph`, `AnimationGraphNode` | `Animation/AnimationGraph.h` | Turns an authored graph into a flat runtime form, shared by every character that plays it. |
 | `AnimationGraphInstance`, `AnimationGraphEvent`, `AnimationGraphWarp` | `Animation/AnimationGraphInstance.h` | One character's playing of a compiled graph: its times and graph inputs, updated and posed in two passes. |
@@ -21,12 +22,12 @@ This document describes Pikzel's skeletal animation as it stands: skeletons, ski
 | `AnimationIK`, `ResolveIKChains`, `ApplyIK` | `Animation/AnimationIK.h` | IK nodes as compiled, their joints resolved per skeleton, and the adapter to the IK subsystem (see [IK.md](IK.md)). |
 | `SkinVertex`, `SkinData`, `AnimationData`, `SampleAnimationChannel` | `Asset/ModelData.h` | A vertex's joints and weights, a glTF skin, and a glTF animation's channels, as the importer reads them. |
 | `SkeletonAsset`, `ClipAsset`, `AnimationGraphAsset`, `MeshSkin`, `ModelSkeleton` | `Asset/AssetTypes.h` | The skeleton, clip and graph assets, a mesh's binding to a skeleton, and which of a model's nodes are joints and which clips are theirs. |
-| `SplitModel`, `RootMotionSettings`, `ClipImportSettings` | `PikzelAssetPipeline/ModelSplitter.h` | Turns glTF skins into skeleton assets and mesh skins, and animations into clips, with root motion, events and warp windows as the import settings say (see [AssetSystem.md](AssetSystem.md#skeletons)). |
+| `SplitModel`, `RootMotionSettings`, `ClipImportSettings` | `PikzelAssetPipeline/ModelSplitter.h` | Turns glTF skins into skeleton assets and mesh skins, and animations into clips, with root motion, events, warp windows and curves as the import settings say (see [AssetSystem.md](AssetSystem.md#skeletons)). |
 | `Animator`, `AnimationEvent` | `Scene/Components/Animator.h` | Plays a graph or a clip on a skeleton, and poses the skinned meshes bound to it, in a scene; and what it did in the last update. |
 | `Socket` | `Scene/Components/Socket.h` | Attaches an entity to a joint of the skeleton on its parent, so that it follows the joint (see [Sockets](#sockets)). |
 | `AnimationSystem` | `Scene/AnimationSystem.h` | Advances each `Animator`'s graph or clip and works out its pose, root motion and events every frame; owns the graph instances; moves characters by their root motion. |
 | `SceneRenderer` | `Renderer/SceneRenderer.h` | Skins meshes in a compute pass, and draws skeletons (see [SceneRenderer.md](SceneRenderer.md#skinned-meshes)). |
-| `ClipViewerPanel` | `PikzelEd/Panels/ClipViewerPanel.h` | The editor's preview of one clip on its model: playing, scrubbing, stepping, and authoring its events. |
+| `ClipViewerPanel` | `PikzelEd/Panels/ClipViewerPanel.h` | The editor's preview of one clip on its model: playing, scrubbing, stepping, and authoring its events, warp windows and curves. |
 
 `Animation/` depends on RTM, on the node graph framework (`Graph/`) for authoring graphs, and on the IK subsystem (`IK/`) for IK nodes, and nothing else in the engine: no scene, renderer or asset manager. A compiled graph names its clips by `AssetId`, an alias of Core's `Guid`, but never loads them. `AnimationSystem` in `Scene/` is where it meets the scene and the asset manager.
 
@@ -221,6 +222,34 @@ A step's stretch of the clip is a `PlaybackSpan`: the normalized time it started
 Scrubbing passes no events, for the same reason it produces no root motion. When the editor's clip viewer sets the time, the next step starts from the time set, not from where the clip was before: the span covers only the playback after the scrub.
 
 Graph events (players looping and finishing, states entered and exited) and filtering events of clips blended in at low weight come with blending and graphs.
+
+## Curves
+
+An event says that something happens at a moment. A **curve** says how much of something there is all along: whether a foot is planted, how strongly a hand should reach for its target. It is a name and a value per frame (`ClipCurve`), sampled at the clip's time as its joints are, or a single value if it never changes, as with a joint's track. The values of the pose made in the last update are in `Animator::Curves`, for whatever wants one to look up by name (`FindCurveValue`).
+
+**Curves are blended as the pose they came with is**, so that what they say stays true of the pose shown. A walk at 0.7 mixed with a run at 0.3 in a blend space has 0.7 of the walk's curves and 0.3 of the run's, and a cross-fade moves from one state's to the other's (or from those of the pose held, after an [interruption](#interruptions)). A curve one side does not have counts as 0 there, so it fades out rather than stopping dead. `EvaluatePose` works them out node by node beside the pose, by the same weights. Three cases differ:
+
+- **Layers.** A curve belongs to the character, not to a joint. A Layered Blend, Additive or One Shot without a bone mask covers the whole body, and blends or adds its curves by its weight. One with a mask leaves the base's curves alone, as it does the base's root motion: a wave laid over a walk's arms comes from a clip of someone standing still, whose feet are planted throughout, and its curves must not plant the walk's.
+- **Inertialized transitions** take the new state's curves at once. The offset that [inertialization](#inertialization) decays is made of joints, so what reads a curve must put up with a jump, as foot placement does.
+- **Mirrored clips** swap the names of the two sides (`LeftFootPlant` and `RightFootPlant`), by the same naming conventions as joints.
+
+A retargeted clip keeps its curves unchanged.
+
+Curves are matched by name while blending, through lists sorted by name. That compares strings, which is cheap for the few curves a clip has, and needs no table shared between clips. Scores of them, as morph targets would bring, should be resolved to indices when a clip is loaded.
+
+**Foot plant curves** are made on import (`MakeFootPlantCurves`), from the same [contacts](#contacts) the clip viewer lists: 1 while the foot is planted, 0 while it swings, with a ramp of 0.1 s either side. They are named for the part of the body, `LeftFootPlant` and `RightFootPlant`, whatever the rig calls its joints, so that a character's settings do not depend on which rig its clips were made for. Other feet, such as a quadruped's hind ones, are `Plant_` and the joint's name. Foot placement holds planted feet still by them (see [IK.md](IK.md#foot-placement)). Contacts are found only in a clip whose root moves with its feet, so clips authored in place get none, or wrong ones; extracting root motion and discarding it is fine, as the curves are found in between. Speeds are measured in metres and y up whatever the rig's own units and axes. Additive clips get none. Still is not the same as touching here either: feet held in a jump's falling loop, or trailing while swimming, count as planted, so gameplay turns foot placement's `Weight` down in the air, as it must anyway. The model's *Foot Plant Curves* import setting turns them off.
+
+**Curves written by hand** are kept, like events, in the model's import settings, as keys joined by straight lines:
+
+```json
+"clips": {
+   "Walk": {
+      "curves": [{"name": "LeftFootPlant", "keys": [{"time": 0.0, "value": 1.0}, {"time": 0.5, "value": 0.0}]}]
+   }
+}
+```
+
+One with the name of a foot plant curve takes its place, which is how a clip whose contacts were measured wrongly is corrected. The clip viewer edits them (see [Editor.md](Editor.md#panels-and-shared-state)). Keys are resampled to a value per frame on import, so the runtime has one form of curve to sample, at the cost of moving a corner to the nearest frames.
 
 ## In the scene
 
@@ -745,6 +774,8 @@ ModelViewer plays a model's first clip, looping, and lists the model's clips in 
 ## Tests
 
 - `tests/Animation/MirrorTests.cpp`: joints pair with their mirror partners by `_l`/`_r` and `Left`/`Right`, and a side without a partner is its own and listed as unpaired; a mirrored transform goes and turns the other way, a forward tilt unchanged; a mirrored pose puts every joint at its partner's mirror image in model space, on a rig whose two arms have different axes, turns the spine the other way, and mirrored twice is as it was; a mirrored additive pose, added to the rest pose, gives the mirrored pose, and joints it left alone still add nothing. `AnimationGraphTests.cpp` plays a Play Clip mirrored through a Bool input (pose, root motion and the warp window reported mirrored), shows a Sample Clip mirrored, and one never mirrored takes no slot for it; `MotionWarpingTests.cpp` lands the other side's contact on the target; `StateMachineTests.cpp` restarts a state by an inertialized Any State transition on a trigger, and not on a held Bool.
+- `tests/Animation/CurvesTests.cpp`: curves are sampled between frames and clamped to the clip; clips refuse curves of the wrong length, with values that are not finite, or with a name twice; copies of a clip keep them; blending counts a missing curve as 0, additive ones are added by weight, and mirroring swaps the sides' names; keys are resampled at a clip's frames and made back from them.
+- `tests/Animation/ClipContactsTests.cpp` (curves): a foot's plant curve is 1 in its contacts, a contact cut in two by the clip's ends counts as one, and a foot that never rests has no curve.
 - `tests/Animation/SkeletonTests.cpp`: parent ordering is enforced, model space rest poses combine joints with their parents and match `LocalToModel`, the inverse rest pose undoes the rest pose, joint lengths, finding joints by name.
 - `tests/Animation/ClipTests.cpp`: bad frame counts, durations and track ranges are rejected; sampling is exact at frames, interpolates between them (rotations the shorter way round), holds constant tracks, keeps the rest pose for what is not animated whatever the pose held before, clamps outside the clip, and refuses a skeleton of another size. A clip made additive gives back the original over its reference, holds identity for what it does not animate, keeps its root track and events, and cannot be made additive twice.
 - `tests/Animation/RetargetTests.cpp`: joint names of Mixamo, Unreal, Quaternius, Rigify and Biped rigs normalise alike for one part of the body, with tips marked, and twist joints and IK controls kept apart; a skeleton's shared prefix is dropped only at a word boundary, and the childless end of a chain is its tip; joints pair by exact name first, then by normalised name as chains, a spine of three with one of two end to end, with a root and a twist joint left out and the hips translated; a skeleton retargeted onto itself is unchanged; a rig whose joints' own axes point differently poses its joints in the same places; a skeleton twice the size scales the hips' movement and root motion by two and keeps rotations; a root at the feet is passed over in finding the hips; a skeleton turned a quarter turn is found to be, and has movement turned with it; an unmapped joint follows its parent at rest; a retargeted clip matches retargeting its frames, stores unchanging tracks once, leaves unmapped joints unanimated, scales its root track and keeps its events; an additive clip stays additive and poses the target's joints where the source's are; a clip of another skeleton is refused. A joint name written against a reference skeleton is found on another rig through the joint map (the forearm told from the upper arm), and IK nodes' chains and bone masks' weights resolve through it, a twist joint the reference lacks taking its parent's weight.

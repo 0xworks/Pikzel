@@ -72,6 +72,15 @@ struct Animator;
 // the form a game's design notes record measurements in; the asset compiler's --contacts prints
 // the same for every clip of a model at once.
 //
+// Curves
+// ------
+// The Curves list shows the clip's curves (see Animation/Curves.h), those found when it was
+// imported and those written by hand, each with its value at the playhead. Selecting one draws it
+// over the timeline. Curves written by hand are markers too, kept as keys in the import settings.
+// One that was found is measured, not saved, so it is changed by writing one of the same name in its
+// place: Edit makes one with its keys, to be corrected where the measuring went wrong. Removing that
+// brings the found one back.
+//
 // Root motion
 // -----------
 // A clip with root motion plays in place, and moves its character by the root track instead
@@ -94,10 +103,12 @@ struct Animator;
 // character slows, spread out where it hurries.
 class ClipViewerPanel final : public AssetEditorPanel {
 public:
-   // What the viewer authors on a clip: its events and warp windows, as in its import settings.
+   // What the viewer authors on a clip: its events, warp windows and curves, as in its import
+   // settings.
    struct Markers {
       std::vector<ClipEvent> events;
       std::vector<ClipWarpWindow> warpWindows;
+      std::vector<KeyedCurve> curves;
 
       bool operator==(const Markers&) const = default;
    };
@@ -141,6 +152,11 @@ private:
    void DrawEventTable(const Clip& clip);
    void DrawWarpWindowTable(const Clip& clip);
    void DrawContactTable(const Clip& clip);
+   void DrawCurves(const Clip& clip);
+   void DrawCurveKeys(const Clip& clip, KeyedCurve& curve);
+   // The clip's curves as they will be once the edits are applied: the edited ones, and those found
+   // at import that no edited or saved one replaces.
+   std::vector<ClipCurve> GetShownCurves(const Clip& clip) const;
    // Finds the clip's contacts again, if anything they depend on has changed.
    void UpdateContacts(const ClipAsset& clipAsset);
    // Aims the selected warp window, or a new one, at the contact of the joint named.
@@ -235,6 +251,8 @@ private:
    // The event, or warp window, selected in its list or on the timeline; at most one of them.
    std::optional<std::size_t> m_SelectedEvent;
    std::optional<std::size_t> m_SelectedWarpWindow;
+   // The name of the curve selected in its list, which is drawn over the timeline.
+   std::string m_SelectedCurve;
    // The event dragged on the timeline.
    std::optional<std::size_t> m_DraggedEvent;
    // A warp window dragged on the timeline: by its start, its end, or the whole of it, held

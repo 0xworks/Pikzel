@@ -348,7 +348,7 @@ TEST_CASE("Unmapped target joints follow their parents at rest", "[animation][re
 }
 
 
-TEST_CASE("RetargetClip retargets every frame, the root track and keeps events", "[animation][retarget]") {
+TEST_CASE("RetargetClip retargets every frame, the root track and keeps events and curves", "[animation][retarget]") {
    const pk::Skeleton source = MakeSkeleton();
    std::vector<std::string> names = s_Names;
    names[4] = "Sword";
@@ -367,7 +367,10 @@ TEST_CASE("RetargetClip retargets every frame, the root track and keeps events",
       {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.5f, 0.8f, 0.0f)},
       {},
       {rtm::vqv_identity(), rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 0.0f, 1.0f), rtm::vector_set(1.0f))},
-      {{.name = "Step", .time = 0.5f}}
+      {{.name = "Step", .time = 0.5f}},
+      false,
+      {},
+      {{.name = "LeftFootPlant", .values = {1.0f, 0.0f}}}
    );
    const pk::Clip retargeted = pk::RetargetClip(clip, retarget, source, target);
 
@@ -376,6 +379,8 @@ TEST_CASE("RetargetClip retargets every frame, the root track and keeps events",
    CHECK(retargeted.GetDuration() == 1.0f);
    REQUIRE(retargeted.GetEvents().size() == 1);
    CHECK(retargeted.GetEvents()[0].name == "Step");
+   REQUIRE(retargeted.GetCurves().size() == 1);
+   CHECK(retargeted.GetCurves()[0] == clip.GetCurves()[0]);
    // Unmapped: no tracks. The head does not move relative to its parent, but its parent does, so it
    // has a rotation, which does not change, and is stored once.
    CHECK(retargeted.GetJoints()[4] == pk::ClipJoint{});

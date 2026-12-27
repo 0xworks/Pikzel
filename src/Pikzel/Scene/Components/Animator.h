@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Pikzel/Animation/Curves.h"
 #include "Pikzel/Asset/AssetId.h"
 #include "Pikzel/Core/Id.h"
 #include "Pikzel/Scene/Components/Transform.h"
@@ -125,6 +126,9 @@ struct Animator {
    // The events the clip, or graph, passed in the last update, in the order it passed them. Cleared at
    // the start of each update; read them before the next.
    std::vector<AnimationEvent> Events;
+   // The curves of the pose made in the last update, blended as the pose was (see
+   // Animation/Curves.h). FindCurveValue looks one up.
+   CurveValues Curves;
 };
 
 // The entity whose SkeletonPose the Animator on animatorEntity plays: animatorEntity itself

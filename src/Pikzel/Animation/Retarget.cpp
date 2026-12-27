@@ -748,7 +748,7 @@ RetargetClip(const Clip& clip, const Retarget& retarget, const Skeleton& source,
       window.contactJoint = mapped != sourceJoints.end() ? target.GetJointNames()[static_cast<std::size_t>(mapped - sourceJoints.begin())] : std::string();
       hasContacts = hasContacts || !window.contactJoint.empty();
    }
-   Clip retargeted(clip.GetDuration(), frameCount, std::move(joints), std::move(rotations), std::move(translations), {}, std::move(rootMotion), std::move(events), false, std::move(warpWindows));
+   Clip retargeted(clip.GetDuration(), frameCount, std::move(joints), std::move(rotations), std::move(translations), {}, std::move(rootMotion), std::move(events), false, std::move(warpWindows), std::vector<ClipCurve>(clip.GetCurves().begin(), clip.GetCurves().end()));
    if (hasContacts) {
       retargeted = MeasureWarpContacts(retargeted, target);
    }

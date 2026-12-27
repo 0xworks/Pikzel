@@ -434,6 +434,16 @@ TEST_CASE("Compiled clips keep their warp windows", "[asset][file][animation][wa
 }
 
 
+TEST_CASE("Compiled clips keep their curves", "[asset][file][animation][curves]") {
+   const pk::ClipAsset clip = MakeClipAsset();
+   const std::vector<pk::ClipCurve> curves = {{.name = "LeftFootPlant", .values = {1.0f, 0.5f, 0.0f}}, {.name = "Smile", .values = {0.25f}}};
+   const pk::ClipAsset curved{.name = clip.name, .skeleton = clip.skeleton, .clip = pk::ReplaceCurves(clip.clip, curves)};
+   const pk::ClipAsset loaded = pk::DeserializeAsset<pk::ClipAsset>(pk::SerializeAsset(s_Id, curved), s_Id);
+   CHECK(std::vector(loaded.clip.GetCurves().begin(), loaded.clip.GetCurves().end()) == curves);
+   CHECK(loaded.clip.HasRootMotion());
+}
+
+
 TEST_CASE("Compiled clips with tracks out of range are rejected", "[asset][file][animation]") {
    // The clip checks its tracks when it is made, so the bad one is made by hand: three frames
    // of scale starting at the second of three values.
@@ -441,9 +451,10 @@ TEST_CASE("Compiled clips with tracks out of range are rejected", "[asset][file]
    std::vector<std::byte> bad = good;
    // The second joint's scale track is the last 8 bytes of the joints. After them come the
    // rotations, translations and scales, the root track (7 floats a frame), the events (each a
-   // name's length and characters, and a time), the additive flag and the warp windows (none).
+   // name's length and characters, and a time), the additive flag, the warp windows (none) and the
+   // curves (none).
    const std::size_t events = 4 + (4 + 5 + 4) + (4 + 8 + 4);
-   const std::size_t joints = good.size() - (4 + 3 * 16) - (4 + 1 * 12) - (4 + 3 * 12) - (4 + 3 * 28) - events - 1 - 4 - 2 * 24;
+   const std::size_t joints = good.size() - (4 + 3 * 16) - (4 + 1 * 12) - (4 + 3 * 12) - (4 + 3 * 28) - events - 1 - 4 - 4 - 2 * 24;
    const std::size_t secondScaleFirst = joints + 24 + 16;
    CHECK(std::to_integer<int>(bad[secondScaleFirst]) == 0);
    bad[secondScaleFirst] = std::byte{1};

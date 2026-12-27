@@ -31,7 +31,8 @@
 // taken out of one of its joints when it was imported (see RootMotion.h), events, named
 // moments such as a foot touching the ground (see FindCrossedEvents in Playback.h), and warp
 // windows, stretches of the root motion that gameplay may bend to reach a point in the world
-// (see MotionWarping.h).
+// (see MotionWarping.h). And it can carry curves, named numbers that change over the clip, such as
+// whether a foot is planted (see Curves.h).
 //
 // A clip may be additive: its tracks hold differences from a reference pose rather than poses
 // (see "Additive poses" in Blend.h), made at import by MakeAdditiveClip. Such a clip means
@@ -99,6 +100,15 @@ struct ClipWarpWindow {
    bool operator==(const ClipWarpWindow&) const = default;
 };
 
+// A named number that changes over a clip (see Curves.h).
+struct ClipCurve {
+   std::string name;
+   // One value, for a curve that does not change, or one per frame.
+   std::vector<float> values;
+
+   bool operator==(const ClipCurve&) const = default;
+};
+
 class Clip {
 public:
    // An empty clip, of no joints.
@@ -113,14 +123,15 @@ public:
    // rootMotion is the root track, one transform per frame (see RootMotion.h), or empty for a
    // clip with no root motion. events are sorted by time here, so they can be given in any
    // order, and so are warpWindows, by their start. isAdditive says that the tracks hold
-   // differences from a reference pose (see MakeAdditiveClip).
+   // differences from a reference pose (see MakeAdditiveClip). curves are sorted by name.
    //
    // Throws std::invalid_argument if there are no frames, the duration is negative, not
    // finite or does not match the frame count (zero for one frame, more for several), a
    // track's count is not 0, 1 or frameCount, a track's range is outside its array, the root
-   // track is neither empty nor one per frame, an event's time is outside the clip, or a warp
-   // window is outside the clip or ends before it starts.
-   Clip(float duration, uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion = {}, std::vector<ClipEvent> events = {}, bool isAdditive = false, std::vector<ClipWarpWindow> warpWindows = {});
+   // track is neither empty nor one per frame, an event's time is outside the clip, a warp
+   // window is outside the clip or ends before it starts, or a curve has neither one value nor
+   // one per frame, a value that is not finite, or another's name.
+   Clip(float duration, uint32_t frameCount, std::vector<ClipJoint> joints, std::vector<rtm::quatf> rotations, std::vector<rtm::vector4f> translations, std::vector<rtm::vector4f> scales, std::vector<rtm::vqvf> rootMotion = {}, std::vector<ClipEvent> events = {}, bool isAdditive = false, std::vector<ClipWarpWindow> warpWindows = {}, std::vector<ClipCurve> curves = {});
 
    float GetDuration() const;
    uint32_t GetFrameCount() const;
@@ -142,6 +153,9 @@ public:
    // Sorted by start time.
    std::span<const ClipWarpWindow> GetWarpWindows() const;
 
+   // Sorted by name.
+   std::span<const ClipCurve> GetCurves() const;
+
    // Whether the tracks hold differences from a reference pose, to be added to another pose,
    // rather than a pose.
    bool IsAdditive() const;
@@ -157,6 +171,7 @@ private:
    std::vector<ClipEvent> m_Events;
    bool m_IsAdditive = false;
    std::vector<ClipWarpWindow> m_WarpWindows;
+   std::vector<ClipCurve> m_Curves;
 };
 
 // Writes the clip's pose at time seconds into pose, one joint-local transform per joint of
@@ -182,6 +197,10 @@ void SampleClip(const Clip& clip, const Skeleton& skeleton, float time, std::spa
 // with no root motion. Times outside the clip are clamped to it.
 rtm::vqvf SampleRootMotion(const Clip& clip, float time);
 
+// The value at time seconds of curve, one of clip's, interpolated linearly between frames. Times
+// outside the clip are clamped to it.
+float SampleCurve(const Clip& clip, const ClipCurve& curve, float time);
+
 // The additive clip that adds clip's movement away from reference: each value of each track
 // with the reference pose's taken out of it (see "Additive poses" in Blend.h), so that adding
 // the result to the reference pose gives clip back. reference holds one joint-local
@@ -190,7 +209,8 @@ rtm::vqvf SampleRootMotion(const Clip& clip, float time);
 //
 // Only the tracks clip has are made differences: a part of a joint it does not animate stays
 // unanimated, adding nothing, rather than becoming the difference between the rest pose and
-// the reference. The root track, events and warp windows are kept as they are.
+// the reference. The root track, events, warp windows and curves are kept as they
+// are.
 //
 // Throws std::invalid_argument if clip is already additive, or reference does not have one
 // transform per joint of clip.
@@ -198,5 +218,11 @@ Clip MakeAdditiveClip(const Clip& clip, std::span<const rtm::vqvf> reference);
 
 // A copy of clip with other warp windows, which are checked as the Clip constructor checks them.
 Clip ReplaceWarpWindows(const Clip& clip, std::vector<ClipWarpWindow> warpWindows);
+
+// A copy of clip with other curves, likewise.
+Clip ReplaceCurves(const Clip& clip, std::vector<ClipCurve> curves);
+
+// A copy of clip without its root track.
+Clip RemoveRootMotion(const Clip& clip);
 
 }

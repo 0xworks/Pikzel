@@ -39,6 +39,8 @@ target_sources(
       Animation/ClipContacts.h
       Animation/ClipContacts.cpp
       Animation/Clip.cpp
+      Animation/Curves.h
+      Animation/Curves.cpp
       Animation/Inertialization.h
       Animation/Inertialization.cpp
       Animation/Playback.h

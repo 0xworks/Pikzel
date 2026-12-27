@@ -623,6 +623,7 @@ AnimationSystem::Evaluate(const Scene& scene, const Character& character, const 
       }
 
       SampleClip(clip, skeleton, animator.Time * clip.GetDuration(), localPose);
+      SampleCurves(clip, animator.Time * clip.GetDuration(), animator.Curves);
       // An additive clip holds differences rather than a pose. Played on its own, it is shown
       // added to the rest pose, which is what a clip made additive against the rest pose was.
       if (clip.IsAdditive()) {
@@ -710,6 +711,8 @@ AnimationSystem::Evaluate(const Scene& scene, const Character& character, const 
       }
 
       instance.EvaluatePose(player.clips, skeleton, localPose, player.masks, {.chains = character.chains, .targets = scratch.targets, .jointLimits = character.jointLimits});
+      const std::span<const CurveValue> curves = instance.GetCurves();
+      animator.Curves.assign(curves.begin(), curves.end());
    }
 
    LocalToModel(skeleton, localPose, character.pose->ModelPose);
@@ -747,6 +750,7 @@ AnimationSystem::Update(Scene& scene, const float deltaTime, const bool willAppl
       scene.Each<Animator>([&](const Entity entity, Animator& animator) {
          animator.RootMotion = rtm::vqv_identity();
          animator.Events.clear();
+         animator.Curves.clear();
 
          const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
          if (skeletonEntity.IsNull()) {

@@ -1,4 +1,5 @@
 #include "Pikzel/Scene/FootPlacementSystem.h"
+#include "Pikzel/Animation/Curves.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Core/Log.h"
@@ -36,6 +37,11 @@ constexpr std::size_t s_CharactersPerRange = 16;
 // FootPlacementSystem.h): small enough to change no real slope measurably, large enough to make a
 // singular system (one or two girdles) solvable.
 constexpr double s_Ridge = 1e-6;
+
+// The values of a leg's plant curve that plant its foot and let it go (see "Planted feet" in
+// FootPlacementSystem.h).
+constexpr float s_PlantThreshold = 0.8f;
+constexpr float s_ReleaseThreshold = 0.7f;
 
 const rtm::vector4f s_XAxis = rtm::vector_set(1.0f, 0.0f, 0.0f);
 const rtm::vector4f s_YAxis = rtm::vector_set(0.0f, 1.0f, 0.0f);
@@ -75,6 +81,48 @@ WorldToModelRotation(const Transform& skeletonWorld, const rtm::quatf& rotation)
 float
 SmoothingFactor(const float speed, const float deltaTime) {
    return 1.0f - std::exp(-std::max(speed, 0.0f) * deltaTime);
+}
+
+
+// Forgets where a leg's foot was planted, leaving it where the animation has it.
+void
+ForgetPlant(FootPlacementLeg& leg) {
+   leg.IsPlanted = false;
+   leg.IsPlantBroken = false;
+   leg.PlantOffset = rtm::vector_zero();
+}
+
+
+// Plants a leg's foot or lets it go, as its plant curve says, and works out how far that moves it
+// across the ground from animated, where the animation has it in world space (see "Planted feet" in
+// FootPlacementSystem.h).
+void
+UpdatePlant(FootPlacementLeg& leg, const std::span<const CurveValue> curves, const rtm::vector4f& animated, const rtm::vector4f& up, const float maxDistance, const float releaseFactor) {
+   if (leg.PlantCurve.empty()) {
+      ForgetPlant(leg);
+      return;
+   }
+   const float planted = FindCurveValue(curves, leg.PlantCurve).value_or(0.0f);
+   if (planted < s_ReleaseThreshold) {
+      leg.IsPlanted = false;
+      leg.IsPlantBroken = false;
+   } else if (planted >= s_PlantThreshold && !leg.IsPlanted && !leg.IsPlantBroken) {
+      leg.IsPlanted = true;
+      leg.PlantPosition = rtm::vector_add(animated, leg.PlantOffset);
+   }
+   if (leg.IsPlanted) {
+      const rtm::vector4f toPlant = rtm::vector_sub(leg.PlantPosition, animated);
+      const rtm::vector4f across = rtm::vector_sub(toPlant, rtm::vector_mul(up, static_cast<float>(rtm::vector_dot3(toPlant, up))));
+      if (static_cast<float>(rtm::vector_length3(across)) <= maxDistance) {
+         leg.PlantOffset = across;
+         return;
+      }
+      // Let go from where it was held in the last update, not from here, which may be anywhere if
+      // the character was moved.
+      leg.IsPlanted = false;
+      leg.IsPlantBroken = true;
+   }
+   leg.PlantOffset = rtm::vector_mul(leg.PlantOffset, 1.0f - releaseFactor);
 }
 
 
@@ -327,6 +375,12 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
          weight *= animated;
          lowering *= animated;
       }
+      if (weight <= 1e-4f) {
+         // In the air, or a ragdoll: a foot is not to be found where it stood before.
+         for (FootPlacementLeg& leg : placement.Legs) {
+            ForgetPlant(leg);
+         }
+      }
       if (weight <= 1e-4f && lowering <= 1e-4f) {
          return;
       }
@@ -379,15 +433,26 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
          ray.normal = hit->normal;
          return rtm::vector_dot3(rtm::vector_sub(hit->point, character.origin), up);
       };
+      const Animator* animator = scene.TryGet<const Animator>(entity);
+      const std::span<const CurveValue> curves = animator != nullptr ? std::span<const CurveValue>(animator->Curves) : std::span<const CurveValue>();
+      const float releaseFactor = SmoothingFactor(placement.FootSpeed, deltaTime);
       for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
-         // Under the foot as the animation has it, or as far towards gameplay's target as that is
-         // blended in, the toe moving with it.
-         const FootPlacementLeg& state = placement.Legs[leg];
+         // Under the foot as the animation has it, moved to where it is planted, or as far towards
+         // gameplay's target as that is blended in, the toe moving with it.
+         FootPlacementLeg& state = placement.Legs[leg];
          const rtm::vector4f animated = ModelToWorldPoint(character.skeletonWorld, pose.ModelPose[body.legs[leg].chain.joints.back()].translation);
          const float targetWeight = std::clamp(state.TargetWeight, 0.0f, 1.0f);
-         const rtm::vector4f shift = rtm::vector_mul(rtm::vector_sub(state.TargetPosition, animated), targetWeight);
+         if (weight > 1e-4f) {
+            UpdatePlant(state, curves, animated, up, placement.MaxPlantDistance, releaseFactor);
+         }
+         const rtm::vector4f shift = rtm::vector_lerp(rtm::vector_mul(state.PlantOffset, weight), rtm::vector_sub(state.TargetPosition, animated), targetWeight);
          body.offsets[leg] = castDown(rtm::vector_add(animated, shift), body.rays[leg]);
          body.normals[leg] = body.offsets[leg] ? body.rays[leg].normal : up;
+         // A foot in its swing is not on the ground under it, and tilts to it only as far as it is
+         // planted. The tilt is smoothed, like any other change of normal.
+         if (const std::optional<float> planted = state.PlantCurve.empty() ? std::nullopt : FindCurveValue(curves, state.PlantCurve)) {
+            body.normals[leg] = rtm::vector_normalize3(rtm::vector_lerp(up, body.normals[leg], std::clamp(*planted, 0.0f, 1.0f)));
+         }
          if (body.offsets[leg]) {
             placement.Legs[leg].IsGrounded = true;
             ++placement.GroundedLegCount;
@@ -514,7 +579,7 @@ FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
       const rtm::vector4f animatedWorld = ModelToWorldPoint(skeletonWorld, body.animatedFeet[leg].translation);
       const float height = rtm::vector_dot3(rtm::vector_sub(animatedWorld, character.origin), up);
       const float lift = height > 0.0f ? height * (1.0f / std::cos(rtm::quat_get_angle(tilt)) - 1.0f) : 0.0f;
-      rtm::vector4f target = WorldToModelPoint(skeletonWorld, rtm::vector_add(animatedWorld, rtm::vector_mul(up, (state.Offset + lift) * weight)));
+      rtm::vector4f target = WorldToModelPoint(skeletonWorld, rtm::vector_add(animatedWorld, rtm::vector_mul(rtm::vector_add(state.PlantOffset, rtm::vector_mul(up, state.Offset + lift)), weight)));
       // The foot keeps its animated rotation, turned by the ground's tilt, by weight.
       const rtm::quatf modelTilt = WorldToModelRotation(skeletonWorld, rtm::quat_lerp(rtm::quat_identity(), tilt, weight));
       rtm::quatf targetRotation = rtm::quat_normalize(rtm::quat_mul(body.animatedFeet[leg].rotation, modelTilt));

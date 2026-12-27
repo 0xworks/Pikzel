@@ -3,6 +3,7 @@
 #include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Animation/Blend.h"
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/Curves.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetFile.h"
 #include "Pikzel/Asset/AssetTypes.h"
@@ -1188,4 +1189,46 @@ TEST_CASE("Renaming a graph input renames it wherever the graph names it", "[ani
    CHECK(toHigh.ConditionGroups[0].Conditions[0].Input == "isMoving");
    CHECK(read.Input == "isMoving");
    fixture.CompileOrFail();
+}
+
+
+TEST_CASE("Transitions fade curves, from the held pose's too, and an inertialized one takes the new state's", "[animation][graph][states][curves]") {
+   StateMachineFixture fixture;
+   fixture.AddBoolInput("strafing");
+   fixture.AddBoolInput("jumping");
+   const pk::NodeId walk = fixture.AddClipState("Walk", s_WalkId);
+   const pk::NodeId strafe = fixture.AddClipState("Strafe", s_StrafeId);
+   const pk::NodeId jump = fixture.AddClipState("Jump", s_WalkId);
+   fixture.SetEntry(walk);
+   const bool isInertialized = GENERATE(false, true);
+   pk::AnimationTransition toStrafe = WhenOn("strafing", 1.0f);
+   toStrafe.IsInterruptible = !isInertialized;
+   toStrafe.Blend = isInertialized ? pk::TransitionBlend::Inertialize : pk::TransitionBlend::CrossFade;
+   fixture.AddTransition(walk, strafe, toStrafe);
+   fixture.AddTransition(strafe, jump, WhenOn("jumping", 1.0f));
+   const pk::CompiledAnimationGraph compiled = fixture.CompileOrFail();
+   Clips clips;
+   clips.walk = pk::ReplaceCurves(clips.walk, {{.name = "Plant", .values = {1.0f}}});
+   const pk::Skeleton skeleton = MakeSkeleton();
+   pk::AnimationGraphInstance instance(compiled);
+   std::vector<rtm::vqvf> pose(1);
+   const auto getPlant = [&] {
+      instance.EvaluatePose(clips.For(instance), skeleton, pose);
+      return pk::FindCurveValue(instance.GetCurves(), "Plant").value_or(0.0f);
+   };
+
+   instance.Update(clips.For(instance), 0.5f);
+   CHECK_THAT(getPlant(), WithinAbs(1.0f, s_Tolerance));
+   instance.SetInput("strafing", true);
+   instance.Update(clips.For(instance), 0.5f);
+   if (isInertialized) {
+      CHECK_THAT(getPlant(), WithinAbs(0.0f, s_Tolerance));
+      return;
+   }
+   CHECK_THAT(getPlant(), WithinAbs(0.5f, s_Tolerance));
+
+   // Interrupted, the held pose has the 0.5 it showed, and the jump, half in, has 1.
+   instance.SetInput("jumping", true);
+   instance.Update(clips.For(instance), 0.5f);
+   CHECK_THAT(getPlant(), WithinAbs(0.75f, s_Tolerance));
 }

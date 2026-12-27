@@ -438,3 +438,34 @@ TEST_CASE("A clip's settings can make it additive, against the rest pose or a fr
       checkHip(imported.clips[0].asset.clip, -0.1f, 1.0f);
    }
 }
+
+
+TEST_CASE("Clips are given curves for their feet, found before root motion is discarded, and those written by hand", "[asset][split][animation][curves]") {
+   // The hip walks forwards while the knee, renamed as a foot, moves back under it as fast: a foot
+   // planted throughout.
+   pk::ModelData model = MakeWalkingModel();
+   model.nodes[2].name = "LeftFoot";
+   const rtm::vector4f rest = model.nodes[2].localTransform.translation;
+   model.animations[0].channels[0].values = {rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(0.0f, 1.0f, 1.0f), rtm::vector_set(0.0f, 1.0f, 2.0f)};
+   model.animations[0].channels.push_back({.node = 2, .path = pk::AnimationPath::Translation, .times = {0.0f, 1.0f}, .values = {rest, rtm::vector_add(rest, rtm::vector_set(0.0f, 0.0f, -2.0f))}});
+   pk::ModelImportSettings settings{.clipSampleRate = 30.0f};
+   settings.rootMotion = {.joint = "Hip", .isDiscarded = true};
+   const auto getCurves = [&] {
+      const pk::ImportedModel imported = pk::SplitModel(model, s_SourceId, "Leg", settings);
+      REQUIRE(imported.clips.size() == 1);
+      const pk::Clip& clip = imported.clips[0].asset.clip;
+      CHECK_FALSE(clip.HasRootMotion());
+      return std::vector(clip.GetCurves().begin(), clip.GetCurves().end());
+   };
+   CHECK(getCurves() == std::vector<pk::ClipCurve>{{.name = "LeftFootPlant", .values = {1.0f}}});
+
+   // One written by hand is kept beside it, or in its place if it has its name.
+   settings.clips["Walk"].curves = {{.name = "Smile", .keys = {{.time = 0.0f, .value = 0.5f}}}};
+   CHECK(getCurves() == std::vector<pk::ClipCurve>{{.name = "LeftFootPlant", .values = {1.0f}}, {.name = "Smile", .values = {0.5f}}});
+   settings.clips["Walk"].curves = {{.name = "LeftFootPlant", .keys = {{.time = 0.0f, .value = 0.25f}}}};
+   CHECK(getCurves() == std::vector<pk::ClipCurve>{{.name = "LeftFootPlant", .values = {0.25f}}});
+
+   settings.clips.clear();
+   settings.areFootPlantCurvesMade = false;
+   CHECK(getCurves().empty());
+}

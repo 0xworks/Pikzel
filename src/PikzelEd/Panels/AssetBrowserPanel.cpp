@@ -524,10 +524,14 @@ DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& mod
       const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
       ImGui::Text("%zu warp window%s, edited in the clip viewer", settings.warpWindows.size(), settings.warpWindows.size() == 1 ? "" : "s");
    }
+   if (!settings.curves.empty()) {
+      const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+      ImGui::Text("%zu curve%s, edited in the clip viewer", settings.curves.size(), settings.curves.size() == 1 ? "" : "s");
+   }
 }
 
 
-// Gives the settings being edited the clips' events and warp windows as saved. The clip viewer
+// Gives the settings being edited the clips' events, warp windows and curves as saved. The clip viewer
 // edits and saves them itself, so the copy here follows the saved ones: applying it then neither
 // applies nor undoes changes made there.
 void
@@ -536,6 +540,7 @@ SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& saved) {
       const auto savedClip = saved.clips.find(clip->first);
       clip->second.events = savedClip != saved.clips.end() ? savedClip->second.events : std::vector<ClipEvent>{};
       clip->second.warpWindows = savedClip != saved.clips.end() ? savedClip->second.warpWindows : std::vector<ClipWarpWindow>{};
+      clip->second.curves = savedClip != saved.clips.end() ? savedClip->second.curves : std::vector<KeyedCurve>{};
       // A clip's settings are kept only while there is something in them.
       clip = clip->second == ClipImportSettings{} ? edited.clips.erase(clip) : std::next(clip);
    }
@@ -545,6 +550,9 @@ SyncClipEvents(ModelImportSettings& edited, const ModelImportSettings& saved) {
       }
       if (!clip.warpWindows.empty()) {
          edited.clips[name].warpWindows = clip.warpWindows;
+      }
+      if (!clip.curves.empty()) {
+         edited.clips[name].curves = clip.curves;
       }
    }
 }
@@ -1626,6 +1634,8 @@ AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
       ImGui::SetItemTooltip("Make collision meshes from the model, which Convex Hull and Mesh colliders need. Turn off for a detailed model that collides as simple shapes, or not at all, to save compile time and package size. Colliders already using them stop colliding.");
       Widgets::Float("Clip Sample Rate", m_EditedSettings.clipSampleRate, {.speed = 0.5f, .min = 1.0f, .max = 1000.0f, .format = "%.0f fps"});
       ImGui::SetItemTooltip("How many frames a second animations are resampled at to make clips.");
+      Widgets::Checkbox("Foot Plant Curves", m_EditedSettings.areFootPlantCurvesMade);
+      ImGui::SetItemTooltip("Give clips curves that say when each foot is planted, found from how the feet move. A Foot Placement component can use them to keep planted feet from sliding.\n\nClips need root motion for their steps to be found: choose a Root Joint. It may be discarded.");
    }
    DrawClipSettings(source);
    if (DrawApplyButtons(source)) {

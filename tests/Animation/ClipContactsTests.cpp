@@ -10,8 +10,10 @@
 #include <rtm/vqvf.h>
 
 #include <cstdint>
+#include <numbers>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pk = Pikzel;
@@ -164,4 +166,61 @@ TEST_CASE("A hand creeping up a ledge is planted, as long as it holds its place 
    CHECK_THAT(path[5].verticalSpeed, WithinAbs(0.5f, s_Tolerance));
 
    CHECK(pk::FindClipContacts(clip, skeleton, watched, {.maxVerticalSpeed = 0.4f}).empty());
+}
+
+
+TEST_CASE("Feet are given a plant curve that is 1 in their contacts, with a ramp either side", "[animation][clip][curves]") {
+   const std::vector<pk::ClipCurve> curves = pk::MakeFootPlantCurves(MakeStepClip(), MakeSkeleton());
+   REQUIRE(curves.size() == 1);
+   CHECK(curves[0].name == "LeftFootPlant");
+   REQUIRE(curves[0].values.size() == 21);
+   // Planted for frames 0 to 5 and 10 to 20, each frame as long as the ramp.
+   for (uint32_t frame = 0; frame < 21; ++frame) {
+      CAPTURE(frame);
+      CHECK_THAT(curves[0].values[frame], WithinAbs(frame <= 5 || frame >= 10 ? 1.0f : 0.0f, 1e-4f));
+   }
+
+   // A foot that is not a left or right one is named for its joint, and one that never comes to
+   // rest has no curve.
+   const pk::Skeleton hind({"Hips", "HindFoot.L"}, {pk::NoParent, 0}, {Translation(0.0f, 0.0f, 0.0f), Translation(0.2f, 0.1f, 0.0f)});
+   const std::vector<pk::ClipCurve> hindCurves = pk::MakeFootPlantCurves(MakeStepClip(), hind);
+   REQUIRE(hindCurves.size() == 1);
+   CHECK(hindCurves[0].name == "Plant_HindFoot.L");
+   CHECK(pk::MakeFootPlantCurves(MakeStepClip(), MakeSkeleton(), {.maxSpeed = 0.0f}).empty());
+}
+
+
+TEST_CASE("A contact cut in two by a clip's ends counts as one", "[animation][clip][curves]") {
+   // Six frames at 30 a second: planted for the first two and the last three, 1/30 s and 2/30 s,
+   // which are long enough only together.
+   constexpr uint32_t frameCount = 6;
+   const std::vector<rtm::vector4f> translations = {rtm::vector_zero(), rtm::vector_zero(), rtm::vector_set(0.0f, 0.0f, 1.0f), rtm::vector_zero(), rtm::vector_zero(), rtm::vector_zero()};
+   std::vector<pk::ClipJoint> joints(2);
+   joints[1].translation = {.first = 0, .count = frameCount};
+   const pk::Clip clip(5.0f / 30.0f, frameCount, std::move(joints), {}, translations, {});
+   const std::vector<pk::ClipCurve> curves = pk::MakeFootPlantCurves(clip, MakeSkeleton());
+   REQUIRE(curves.size() == 1);
+   CHECK(curves[0].values[0] == 1.0f);
+   CHECK(curves[0].values[2] < 1.0f);
+   CHECK(curves[0].values[5] == 1.0f);
+   CHECK(pk::MakeFootPlantCurves(clip, MakeSkeleton(), {.minDuration = 0.15f}).empty());
+}
+
+
+TEST_CASE("Contacts are found in metres, y up, whatever the skeleton's own units and axes", "[animation][clip][curves]") {
+   // A foot in centimetres, z up, that rises 1 m in a second, too fast to be planted, and one that
+   // creeps forwards 10 cm, which is not.
+   const auto isPlanted = [](const rtm::vector4f end, const rtm::vqvf& toWorld) {
+      std::vector<pk::ClipJoint> joints(2);
+      joints[1].translation = {.first = 0, .count = 2};
+      const pk::Clip clip(1.0f, 2, std::move(joints), {}, {rtm::vector_zero(), end}, {});
+      return !pk::MakeFootPlantCurves(clip, MakeSkeleton(), {.maxVerticalSpeed = 0.5f}, toWorld).empty();
+   };
+   const rtm::vqvf toWorld = rtm::vqv_set(rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), -std::numbers::pi_v<float> / 2.0f), rtm::vector_zero(), rtm::vector_set(0.01f));
+   CHECK_FALSE(isPlanted(rtm::vector_set(0.0f, 0.0f, 100.0f), toWorld));
+   CHECK(isPlanted(rtm::vector_set(0.0f, 10.0f, 0.0f), toWorld));
+   // 40 cm up is within the limit up or down, but would not be across the ground.
+   CHECK(isPlanted(rtm::vector_set(0.0f, 0.0f, 40.0f), toWorld));
+   CHECK_FALSE(isPlanted(rtm::vector_set(0.0f, 40.0f, 0.0f), toWorld));
+   CHECK_FALSE(isPlanted(rtm::vector_set(0.0f, 10.0f, 0.0f), rtm::vqv_identity()));
 }

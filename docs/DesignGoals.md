@@ -321,6 +321,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Animation clips and playback
 - [x] Root motion extraction
 - [x] Animation events
+- [x] Animation curves
 - [x] Blending and additive animation
 - [x] Layers and masks
 - [x] Blend spaces
@@ -347,6 +348,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Joint limits
 - [x] Multiple weighted constraints
 - [x] Foot placement, including multi-legged rigs
+- [x] Foot planting from animation curves
 - [x] Jiggle bones (spring-driven secondary motion, with colliders)
 - [ ] Other procedural animation
 
