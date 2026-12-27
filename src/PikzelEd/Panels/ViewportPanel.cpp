@@ -131,6 +131,28 @@ CollectSubtree(const Scene& scene, const Entity entity, std::vector<Entity>& ent
 }
 
 
+const DuotoneIcon&
+GetIcon(const EntityIconKind kind) {
+   switch (kind) {
+      case EntityIconKind::Camera:
+         return DuotoneIcons::VideoCamera;
+      case EntityIconKind::DirectionalLight:
+         return DuotoneIcons::Sun;
+      case EntityIconKind::PointLight:
+         return DuotoneIcons::Lightbulb;
+      case EntityIconKind::SpotLight:
+         return DuotoneIcons::Flashlight;
+      case EntityIconKind::SkyLight:
+         return DuotoneIcons::CloudSun;
+      case EntityIconKind::AudioEmitter:
+         return DuotoneIcons::SpeakerHigh;
+      case EntityIconKind::AudioListener:
+         return DuotoneIcons::Ear;
+   }
+   return DuotoneIcons::MapPin;
+}
+
+
 Texture
 CreateColorTexture(GraphicsDevice& device, const uint32_t width, const uint32_t height) {
    return Texture(device, {.width = width, .height = height, .format = ViewportPanel::ColorFormat, .usage = TextureUsage::ColorAttachment | TextureUsage::ShaderResource});
@@ -472,18 +494,18 @@ ViewportPanel::RecordPick(const Scene& scene, CommandList& commandList, const ui
    const uint32_t rowPitch = (region.width * static_cast<uint32_t>(sizeof(uint32_t)) + alignment - 1) / alignment * alignment;
    Buffer buffer(m_Device, {.size = static_cast<uint64_t>(rowPitch) * region.height, .isHostReadable = true});
    commandList.CopyTextureToBuffer(m_EntityIdTexture, region, buffer, rowPitch);
-   m_PendingPicks[inFlightIndex] = PendingPick{.buffer = std::move(buffer), .region = region, .rowPitch = rowPitch, .mode = m_PickRequest->mode};
+   m_PendingPicks[inFlightIndex] = PendingPick{.buffer = std::move(buffer), .region = region, .rowPitch = rowPitch, .mode = m_PickRequest->mode, .iconIds = std::move(m_PickRequest->iconIds)};
 }
 
 
 void
 ViewportPanel::CollectPick(const uint32_t inFlightIndex) {
-   const std::optional<PendingPick> pick = std::exchange(m_PendingPicks[inFlightIndex], std::nullopt);
+   std::optional<PendingPick> pick = std::exchange(m_PendingPicks[inFlightIndex], std::nullopt);
    if (!pick) {
       return;
    }
 
-   PickResult result = {.mode = pick->mode};
+   PickResult result = {.ids = std::move(pick->iconIds), .mode = pick->mode};
    std::vector<uint32_t> row(pick->region.width);
    for (uint32_t y = 0; y < pick->region.height; ++y) {
       pick->buffer.Read(std::as_writable_bytes(std::span(row)), static_cast<uint64_t>(y) * pick->rowPitch);
@@ -534,6 +556,7 @@ ViewportPanel::UpdateBoxSelect(const EditorContext& context, const bool isActive
          .to = {mouse.x * scale.x, mouse.y * scale.y},
          .mode = m_BoxSelect->isAdding ? PickMode::Add : PickMode::Replace,
       };
+      CollectIconIds(m_Icons, {start.x, start.y}, {mouse.x, mouse.y}, m_PickRequest->iconIds);
    }
    m_BoxSelect.reset();
 }
@@ -699,10 +722,12 @@ ViewportPanel::OnImGui(EditorContext& context) {
       m_SelectedColliderEntity = active;
    }
    const rtm::matrix4x4f projection = CreatePerspectiveMatrix(m_Camera.GetVerticalFov(), size.x / size.y, m_NearDistance);
+   const rtm::matrix4x4f viewProjection = rtm::matrix_mul(m_Camera.GetViewMatrix(), projection);
+   UpdateIcons(context, viewProjection, position, size);
    std::optional<size_t> hoveredCollider;
    m_ColliderJoints.clear();
    if (isGizmoShown) {
-      hoveredCollider = DrawColliderHandles(context.scene, active, rtm::matrix_mul(m_Camera.GetViewMatrix(), projection), position, size);
+      hoveredCollider = DrawColliderHandles(context.scene, active, viewProjection, position, size);
    }
    if (m_SelectedCollider && *m_SelectedCollider >= m_ColliderJoints.size()) {
       m_SelectedCollider.reset();
@@ -782,8 +807,14 @@ ViewportPanel::OnImGui(EditorContext& context) {
          // Picking something else, or nothing, hands the gizmo back to the entity.
          m_SelectedCollider.reset();
          const ImVec2 mouse = ImGui::GetMousePos();
-         const std::array<float, 2> pixel = {(mouse.x - position.x) * framebufferScale.x, (mouse.y - position.y) * framebufferScale.y};
-         m_PickRequest = PickRequest{.from = pixel, .to = pixel, .mode = clickIo.KeyCtrl ? PickMode::Toggle : PickMode::Replace};
+         const PickMode mode = clickIo.KeyCtrl ? PickMode::Toggle : PickMode::Replace;
+         // An icon under the mouse is over whatever the id pass would find there, which is not looked for.
+         if (const Entity iconEntity = FindIconAt(m_Icons, {mouse.x - position.x, mouse.y - position.y}); !iconEntity.IsNull()) {
+            m_PickResult = PickResult{.ids = {GetPickId(iconEntity)}, .mode = mode};
+         } else {
+            const std::array<float, 2> pixel = {(mouse.x - position.x) * framebufferScale.x, (mouse.y - position.y) * framebufferScale.y};
+            m_PickRequest = PickRequest{.from = pixel, .to = pixel, .mode = mode};
+         }
       }
       UpdateBoxSelect(context, isActive, isDrag, position, size);
    }
@@ -936,6 +967,57 @@ ViewportPanel::DrawColliderHandles(const Scene& scene, const Entity entity, cons
 }
 
 
+// Each icon is on a dark disc, so that it can be made out against any scene. A selected entity's has a ring
+// in the outline's color, as do those below a selected entity: the outline goes around its children too,
+// and is fainter for those other than the active one.
+void
+ViewportPanel::UpdateIcons(const EditorContext& context, const rtm::matrix4x4f& viewProjection, const ImVec2 position, const ImVec2 size) {
+   m_Icons.clear();
+   const Scene& scene = context.scene;
+   // They are placed as the editor camera sees them, and are no part of what the game shows.
+   if (!m_AreIconsVisible || IsViewingGameCamera(scene)) {
+      return;
+   }
+   m_Icons = FindEntityIcons(scene, {
+      .viewProjection = viewProjection,
+      .verticalFov = m_Camera.GetVerticalFov(),
+      .nearDistance = m_NearDistance,
+      .width = size.x,
+      .height = size.y,
+      .minRadius = 8_lp,
+      .maxRadius = 13_lp,
+   });
+
+   const Entity active = context.selection.GetActive();
+   const auto getRingAlpha = [&](const Entity entity) {
+      float alpha = 0.0f;
+      for (Entity current = entity; !current.IsNull(); current = scene.GetParent(current)) {
+         if (current == active) {
+            return 1.0f;
+         }
+         if (context.selection.Contains(current)) {
+            alpha = s_FaintOutlineAlpha;
+         }
+      }
+      return alpha;
+   };
+   ImDrawList& drawList = *ImGui::GetWindowDrawList();
+   drawList.PushClipRect(position, {position.x + size.x, position.y + size.y}, true);
+   for (const EntityIcon& icon : m_Icons) {
+      const ImVec2 center = {position.x + icon.center[0], position.y + icon.center[1]};
+      drawList.AddCircleFilled(center, icon.radius, ImGui::GetColorU32(Theme::WithAlpha(Theme::Background0, 0.7f)));
+      // Whole pixels, as each size of a glyph is drawn into the font atlas once.
+      const float glyphSize = std::round(1.4f * icon.radius);
+      const ImVec2 topLeft = {std::round(center.x - 0.5f * glyphSize), std::round(center.y - 0.5f * glyphSize)};
+      Widgets::DrawIcon(drawList, topLeft, glyphSize, GetIcon(icon.kind), ImGui::GetColorU32(Theme::IconForeground), ImGui::GetColorU32(Theme::IconBackground));
+      if (const float alpha = getRingAlpha(icon.entity); alpha > 0.0f) {
+         drawList.AddCircle(center, icon.radius, ImGui::GetColorU32(Theme::WithAlpha(Theme::SelectionOutline, alpha)), 0, 2_lp);
+      }
+   }
+   drawList.PopClipRect();
+}
+
+
 // W, E and R pick the gizmo's operation and F frames the selection, as in most 3D editors, while the
 // viewport is hovered or focused. They are left alone while the right button is held, when W and E fly
 // the camera, with Ctrl held, and while text is being typed anywhere. A playing game that has the
@@ -1070,6 +1152,8 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
       }
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##Grid", DuotoneIcons::GridFour, m_IsGridVisible, "Grid: show a grid on the ground plane, with the X and Z axes.");
+      ImGui::SameLine(0.0f, buttonSpacing);
+      toggleButton("##Icons", DuotoneIcons::MapPin, m_AreIconsVisible, "Icons: mark lights, cameras, sounds and other entities that have no mesh, so that they can be seen and clicked.");
       ImGui::SameLine(0.0f, buttonSpacing);
       toggleButton("##Cascades", DuotoneIcons::Stack, m_IsCascadeViewEnabled, "Shadow cascades: tint each shadow cascade a different color.");
       ImGui::SameLine(0.0f, buttonSpacing);

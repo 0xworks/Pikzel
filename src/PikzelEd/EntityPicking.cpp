@@ -27,6 +27,13 @@ GetPickRegion(const std::array<float, 2>& from, const std::array<float, 2>& to, 
 }
 
 
+// The handle plus one, as 0 is empty space.
+uint32_t
+GetPickId(const Entity entity) {
+   return entity.GetHandle() + 1;
+}
+
+
 // A box can cover millions of pixels, but neighbours mostly show the same entity, so only where the
 // id changes is the set looked at.
 void
@@ -46,7 +53,7 @@ FindPickedEntities(const Scene& scene, const std::unordered_set<uint32_t>& ids) 
    std::vector<Entity> entities;
    entities.reserve(ids.size());
    for (const uint32_t id : ids) {
-      // Ids are handles plus one (see SceneRenderer::RenderEntityIds).
+      // See GetPickId.
       if (const Entity entity = scene.FindEntityByHandle(id - 1); !entity.IsNull()) {
          entities.push_back(entity);
       }

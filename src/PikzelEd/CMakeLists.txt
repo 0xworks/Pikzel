@@ -30,6 +30,8 @@ target_sources(
       EntityEdits.cpp
       EntityFraming.h
       EntityFraming.cpp
+      EntityIcons.h
+      EntityIcons.cpp
       EntityPicking.h
       EntityPicking.cpp
       EntitySelection.h

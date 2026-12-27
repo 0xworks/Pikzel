@@ -23,6 +23,9 @@ class Scene;
 // two corners in the same place, as for a click, give the one pixel there.
 ScissorRect GetPickRegion(const std::array<float, 2>& from, const std::array<float, 2>& to, uint32_t width, uint32_t height);
 
+// The id that stands for entity in a pick: what SceneRenderer::RenderEntityIds draws it as.
+uint32_t GetPickId(Entity entity);
+
 // Adds the ids in pixels, as SceneRenderer::RenderEntityIds drew them, to ids, leaving out 0, which
 // is empty space.
 void CollectEntityIds(std::span<const uint32_t> pixels, std::unordered_set<uint32_t>& ids);

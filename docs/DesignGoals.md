@@ -299,7 +299,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Ragdoll editor: fitting, bone, shape and limit editing, relaxed pose from a clip
 - [x] Asset preview editors, and gizmos for jiggle and ragdoll colliders
 - [ ] Unsaved-change tracking
-- [ ] Viewport icons for lights and other mesh-less entities
+- [x] Viewport icons for lights and other mesh-less entities
 - [x] Asset thumbnails, renaming and deleting assets
 - [ ] Moving assets between folders
 - [ ] Multiple viewports

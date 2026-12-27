@@ -69,6 +69,7 @@ Within `src/PikzelEd`, the code that changes a document but draws nothing is a s
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the active entity's components. |
 | `EditorCamera` | `PikzelEd/EditorCamera.h` | The viewport camera, which orbits or flies; independent of ImGui. |
 | `ComputeFramingBounds` | `PikzelEd/EntityFraming.h` | What to point the camera at to see a set of entities. |
+| `FindEntityIcons`, `FindIconAt` | `PikzelEd/EntityIcons.h` | The viewport's icons for entities without meshes: which there are, where, and which is under the mouse. |
 | `EditorSettingsFile` | `PikzelEd/EditorSettingsFile.h` | What the editor saves in `PikzelEd.ini` beside ImGui's layout: which panels are open, the viewport's exposure and the code editor. |
 | `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open, save and folder dialogs. |
 | `GamePackaging` | `PikzelEd/GamePackaging.h` | File > Package Game: asking where, waiting for the assets and scripts to catch up, and showing the progress and outcome (see [Packaging](Player.md#packaging)). |
@@ -265,11 +266,21 @@ The id is turned back into an entity with `Scene::FindEntityByHandle`, which che
 
 Clicking picks the entity whose mesh was hit, which for an imported model is the node inside it rather than the model's root. Selecting the root, or cycling up the hierarchy with repeated clicks, can come later if it proves useful.
 
+### Icons
+
+Lights, cameras and other entities that draw no mesh leave the id pass nothing to find, so the viewport draws an icon over the image for each: a sun, bulb or torch for a light by its type, a cloud and sun for a sky light, a video camera, a speaker for an audio emitter and an ear for a listener. An entity that is several of these gets one icon, and one that draws a mesh as well gets none, as the mesh can be clicked. Icons are clicked and box selected as meshes are, with the same keys, and a selected entity's has a ring in the outline's color, fainter for those other than the active one. A button in the viewport's toolbar hides them; hidden, they cannot be clicked either. They are not shown through the game camera.
+
+**Drawn with ImGui, hit-tested on the CPU.** The alternative was to draw them into the scene's image and the id texture, so that one mechanism picked everything. But the icons are the editor's, and the runtime's renderer would have had to draw them, or offer a way for others to draw into its passes. Finding an icon needs none of what the id pass is for: it is one point projected onto the image, and a distance from the mouse. `EntityIcons` does that, with no window or GPU, and `ViewportPanel` draws what it finds. A click on an icon picks its entity without an id pass; a box adds the icons it touches to the ids read back.
+
+**Nothing hides an icon.** A light is usually inside its fitting and a camera behind a wall, where an icon that the scene could hide would be of little use. It follows that an icon takes a click meant for something behind it, which is what it looks like it would do. Where icons overlap, the nearest is drawn on top and takes the click. The gizmo's handles, and the colliders' dots, are drawn over the icons and take the mouse ahead of them: an active light's icon is under its own handles.
+
+**Size.** An icon is drawn as if it were a disc half a metre across in the scene, but within limits, so that nearby ones stand out and distant ones shrink rather than cover the scene, while all stay big enough to click at any scale.
+
 ### Box select
 
 Shift+left drag in the viewport draws a box, and selects every entity visible in it when the button is released. Ctrl+Shift+left drag adds them to the selection instead. An empty box clears the selection; an empty adding box changes nothing, as a Ctrl+click on empty space does. Esc cancels. The keys count when the button goes down, so they can be let go during the drag. Plain left drag was taken, by orbiting. A press on the gizmo, a collider's dot or the toolbar starts no box, and Shift+click without a drag is a click. Shift also makes flying faster, but that is with the right button held, when a left press starts nothing. Wherever a click does not select, because it gives the game the mouse or the game has it, neither does a box. The prefab editor's viewport is a `ViewportPanel` too, so it works there as well.
 
-A click is a box of one pixel, and both go through the same id pass and readback. What a box selects is therefore what clicking every pixel in it would: an entity counts if any of it is visible in the box, however little, and one hidden behind another does not. Entities without a mesh, such as lights and cameras, cannot be clicked, so a box does not select them either, although a camera's frustum is drawn.
+A click is a box of one pixel, and both go through the same id pass and readback. What a box selects is therefore what clicking every pixel in it would: an entity counts if any of it is visible in the box, however little, and one hidden behind another does not. The icons of entities without meshes (see [Icons](#icons)) are selected if the box touches them.
 
 **Why not project bounds?** The other way is to project each entity's bounding box onto the screen on the CPU, and see which overlap the box. It costs almost nothing, and needs no readback. But it also selects what is hidden, such as everything inside a building when dragging over its wall, and what only its bounds put in the box, such as a diagonal beam nowhere near it. Editors that work so tend to add a "visible only" option. Reading ids back gives the same answer as clicking, with code that was already there.
 
@@ -620,5 +631,4 @@ Prefabs (see [Scene.md](Scene.md#prefabs)) are made, placed and edited from the 
 - **Merging steps**: typing in a field and tabbing to the next one is a step per field, and nudging a value with the keyboard is a step per press. Consecutive steps on the same entity could be merged within a short time.
 - **More from the asset browser**: moving sources between folders (with their `.meta` files), and choosing a different asset for a `MeshInstance` in the properties panel.
 - **Placing dropped models** under the mouse, on the surface there, rather than where the model's file put them.
-- **Picking lights and other entities without meshes**, which the id pass cannot see. Icons drawn in the viewport, and drawn into the id pass too, would give them something to click.
 - **Multiple viewports**: ImGui windows dragged outside the main window need a swap chain each.

@@ -10,6 +10,7 @@
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/UI/UiContext.h"
 #include "PikzelEd/EditorCamera.h"
+#include "PikzelEd/EntityIcons.h"
 #include "PikzelEd/EntitySelection.h"
 #include "PikzelEd/Panels/Panel.h"
 #include "PikzelEd/SelectionOutline.h"
@@ -88,6 +89,20 @@ struct ViewportExposure {
 // selection therefore changes a couple of frames after the click, which is not noticeable, and
 // nothing ever waits for the GPU.
 //
+// The alternative, casting a ray from the mouse against every mesh's triangles on the CPU,
+// needs a CPU copy of all geometry (and an acceleration structure to be fast), and must
+// repeat whatever the GPU does to vertices, such as skinning once there is animation. The id
+// pass sees exactly what was drawn, cut-out holes included, for the cost of one extra pass
+// on the frames that need it.
+//
+// Icons
+// -----
+// Lights, cameras and other entities that draw no mesh leave the id pass nothing to find, so each
+// has an icon drawn over the image (see EntityIcons.h). Nothing hides an icon, so a click on one
+// picks its entity whatever is in front of it or behind it, and a box picks the icons it touches as
+// well as the ids it finds. The gizmo's handles and the colliders' dots are drawn over the icons, and
+// take a click ahead of them.
+//
 // Camera preview
 // --------------
 // While a Camera entity is the active one (and the scene is not being seen through the game camera),
@@ -96,12 +111,6 @@ struct ViewportExposure {
 // which is what the camera would show in a game window of the panel's shape. The second view
 // is a second SceneRenderer::Render in the same frame, which the renderer allows: each view
 // gets constants of its own (see "Several views per frame" in SceneRenderer.h).
-//
-// The alternative, casting a ray from the mouse against every mesh's triangles on the CPU,
-// needs a CPU copy of all geometry (and an acceleration structure to be fast), and must
-// repeat whatever the GPU does to vertices, such as skinning once there is animation. The id
-// pass sees exactly what was drawn, cut-out holes included, for the cost of one extra pass
-// on the frames that need it.
 //
 // Jiggle colliders
 // ----------------
@@ -226,6 +235,9 @@ private:
    // position and size, and returns the one under the mouse, if any. Empty unless the IK view is
    // on and entity has colliders on joints the last jiggle update found.
    std::optional<size_t> DrawColliderHandles(const Scene& scene, Entity entity, const rtm::matrix4x4f& viewProjection, ImVec2 position, ImVec2 size);
+   // Finds and draws the icons of entities without meshes, over the image at position and size, or
+   // clears them if they are not shown.
+   void UpdateIcons(const EditorContext& context, const rtm::matrix4x4f& viewProjection, ImVec2 position, ImVec2 size);
    void DrawOverlay(const Scene& scene);
 
    GraphicsDevice& m_Device;
@@ -311,6 +323,8 @@ private:
       std::array<float, 2> from = {0.0f, 0.0f};
       std::array<float, 2> to = {0.0f, 0.0f};
       PickMode mode = PickMode::Replace;
+      // The entities whose icons are in the box, to be picked with those the id pass finds.
+      std::unordered_set<uint32_t> iconIds;
    };
    std::optional<PickRequest> m_PickRequest;
    // A pick that has been recorded and awaits reading, with the buffer its ids are copied into. The
@@ -322,6 +336,7 @@ private:
       // The bytes between rows in the buffer.
       uint32_t rowPitch = 0;
       PickMode mode = PickMode::Replace;
+      std::unordered_set<uint32_t> iconIds;
    };
    // One per frame in flight.
    std::vector<std::optional<PendingPick>> m_PendingPicks;
@@ -340,6 +355,8 @@ private:
       bool isAdding = false;
    };
    std::optional<BoxSelect> m_BoxSelect;
+   // The icons drawn this frame, relative to the image, in ImGui's display units.
+   std::vector<EntityIcon> m_Icons;
    // The active entity and its descendants, as of OnImGui, for Render to outline, and the other
    // selected entities and theirs, which are outlined more faintly. Selecting a model's root
    // outlines the whole model.
@@ -369,6 +386,7 @@ private:
    // On by default, unlike the other views: scripts only draw lines someone asked them to.
    bool m_IsScriptViewEnabled = true;
    bool m_IsGridVisible = true;
+   bool m_AreIconsVisible = true;
 
    // Automatic exposure (see Renderer/AutoExposure.h): what the main view and the camera
    // preview have adapted to.
