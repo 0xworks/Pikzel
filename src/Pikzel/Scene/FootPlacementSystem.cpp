@@ -76,6 +76,25 @@ WorldToModelRotation(const Transform& skeletonWorld, const rtm::quatf& rotation)
 }
 
 
+// The up of a skeleton's rest pose, in model space: the axis nearest the character's up. Rigs are
+// Y up or Z up, the skeleton's entity turning the latter upright. Taking the nearest axis tells
+// that turn from a lean that gameplay gives the skeleton, which must not change its rest pose.
+rtm::vector4f
+FindRestUp(const Transform& skeletonWorld, const rtm::vector4f& up) {
+   const rtm::vector4f modelUp = rtm::quat_mul_vector3(up, rtm::quat_conjugate(skeletonWorld.Rotation));
+   const float x = rtm::vector_get_x(modelUp);
+   const float y = rtm::vector_get_y(modelUp);
+   const float z = rtm::vector_get_z(modelUp);
+   if (std::abs(y) >= std::abs(x) && std::abs(y) >= std::abs(z)) {
+      return rtm::vector_set(0.0f, std::copysign(1.0f, y), 0.0f);
+   }
+   if (std::abs(z) >= std::abs(x)) {
+      return rtm::vector_set(0.0f, 0.0f, std::copysign(1.0f, z));
+   }
+   return rtm::vector_set(std::copysign(1.0f, x), 0.0f, 0.0f);
+}
+
+
 // The fraction of the way to its target a value smoothed at speed (per second) moves in
 // deltaTime: exponential smoothing, the same whatever the frame rate.
 float
@@ -313,7 +332,8 @@ FootPlacementSystem::Resolve(Body& body, const FootPlacement& placement, const S
       if (girdle == body.girdles.end()) {
          body.girdles.push_back(*root);
       }
-      legs.push_back({.chain = std::move(chain), .toe = toe, .girdle = girdleIndex, .isTwoBone = isTwoBone});
+      const std::span<const rtm::vqvf> rest = skeleton.GetModelRestPose();
+      legs.push_back({.chain = std::move(chain), .toe = toe, .restFoot = rest[*foot].translation, .restToe = rest[toe.value_or(*foot)].translation, .girdle = girdleIndex, .isTwoBone = isTwoBone});
    }
 
    // The body joint: the lowest joint at or above every girdle's root, found by climbing from the
@@ -569,6 +589,10 @@ FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
    }
 
    // Solve each leg in model space.
+   const rtm::vector4f restUp = FindRestUp(skeletonWorld, up);
+   const auto getRestHeight = [&](const rtm::vector4f& rest) -> float {
+      return rtm::vector_dot3(rtm::vector_mul(rest, skeletonWorld.Scale), restUp);
+   };
    for (std::size_t leg = 0; leg < body.legs.size(); ++leg) {
       const ResolvedLeg& resolved = body.legs[leg];
       const std::vector<uint16_t>& joints = resolved.chain.joints;
@@ -577,14 +601,23 @@ FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
       // ground is h / cos(tilt) above tilted ground, measured straight down.
       const rtm::quatf tilt = FindTilt(up, rtm::vector_load3(state.Normal.data()), placement.MaxFootAngle);
       const rtm::vector4f animatedWorld = ModelToWorldPoint(skeletonWorld, body.animatedFeet[leg].translation);
-      const float height = rtm::vector_dot3(rtm::vector_sub(animatedWorld, character.origin), up);
+      const float animatedHeight = rtm::vector_dot3(rtm::vector_sub(animatedWorld, character.origin), up);
+      const float animatedToeHeight = resolved.toe ? static_cast<float>(rtm::vector_dot3(rtm::vector_sub(ModelToWorldPoint(skeletonWorld, body.animatedToes[leg].translation), character.origin), up)) : 0.0f;
+      const float targetWeight = std::clamp(state.TargetWeight, 0.0f, 1.0f);
+      // How far the foot is lifted to be no lower than at rest (see "The floor limit"). Not for
+      // gameplay's target, which is exact.
+      float floorLift = std::max(getRestHeight(resolved.restFoot) - animatedHeight, 0.0f);
+      if (resolved.toe) {
+         floorLift = std::max(floorLift, getRestHeight(resolved.restToe) - animatedToeHeight);
+      }
+      floorLift *= 1.0f - targetWeight;
+      const float height = animatedHeight + (floorLift * weight);
       const float lift = height > 0.0f ? height * (1.0f / std::cos(rtm::quat_get_angle(tilt)) - 1.0f) : 0.0f;
-      rtm::vector4f target = WorldToModelPoint(skeletonWorld, rtm::vector_add(animatedWorld, rtm::vector_mul(rtm::vector_add(state.PlantOffset, rtm::vector_mul(up, state.Offset + lift)), weight)));
+      rtm::vector4f target = WorldToModelPoint(skeletonWorld, rtm::vector_add(animatedWorld, rtm::vector_mul(rtm::vector_add(state.PlantOffset, rtm::vector_mul(up, state.Offset + lift + floorLift)), weight)));
       // The foot keeps its animated rotation, turned by the ground's tilt, by weight.
       const rtm::quatf modelTilt = WorldToModelRotation(skeletonWorld, rtm::quat_lerp(rtm::quat_identity(), tilt, weight));
       rtm::quatf targetRotation = rtm::quat_normalize(rtm::quat_mul(body.animatedFeet[leg].rotation, modelTilt));
       // Gameplay's target, exactly as given, by its weight (see "Gameplay targets").
-      const float targetWeight = std::clamp(state.TargetWeight, 0.0f, 1.0f);
       if (targetWeight > 0.0f) {
          target = rtm::vector_lerp(target, WorldToModelPoint(skeletonWorld, state.TargetPosition), targetWeight);
          // A world rotation in model space: the target's, then the skeleton's turned back.
@@ -595,12 +628,12 @@ FootPlacementSystem::Solve(const Character& character, const float deltaTime) {
          targetRotation = rtm::quat_normalize(rtm::quat_lerp(targetRotation, modelRotation, targetWeight));
       }
       if (resolved.toe) {
-         // The toe belongs as far above the ground under it as the animation had it above the
-         // flat, by weight; the heel is where the sole is, straight below the ankle.
+         // The toe belongs as far above the ground under it as the animation, and the floor limit,
+         // had it above the flat, by weight; the heel is where the sole is, straight below the
+         // ankle.
          const rtm::vqvf& animatedToe = body.animatedToes[leg];
-         const float toeHeight = rtm::vector_dot3(rtm::vector_sub(ModelToWorldPoint(skeletonWorld, animatedToe.translation), character.origin), up);
          const rtm::vector4f toeFromAnkle = rtm::quat_mul_vector3(rtm::vector_sub(animatedToe.translation, body.animatedFeet[leg].translation), rtm::quat_conjugate(body.animatedFeet[leg].rotation));
-         KeepToeAbove(skeletonWorld, character.origin, up, toeFromAnkle, std::max(height, 0.0f), toeHeight + (state.ToeOffset * weight), placement.MaxFootAngle, target, targetRotation);
+         KeepToeAbove(skeletonWorld, character.origin, up, toeFromAnkle, std::max(height, 0.0f), animatedToeHeight + ((state.ToeOffset + floorLift) * weight), placement.MaxFootAngle, target, targetRotation);
       }
 
       body.chainBefore.clear();

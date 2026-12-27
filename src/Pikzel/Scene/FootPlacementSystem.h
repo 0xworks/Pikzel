@@ -143,6 +143,20 @@ BodyPlane FitBodyPlane(std::span<const GirdleSample> girdles);
 // missing then lifts the whole foot. Toes over lower ground (over the edge of a drop) are left
 // alone: hanging in the air is how a foot stands on an edge.
 //
+// The floor limit
+// ---------------
+// A foot is placed as far above its ground as the animation had it above the flat, so one that the
+// animation has below the flat would be placed in the ground. Clips dip a little, and gameplay
+// makes it worse by turning the whole skeleton: a character leaning into a sprint has the leg
+// reaching ahead of it pushed down. So neither the ankle nor the toe is placed lower above its
+// ground than it is in the skeleton's rest pose, which stands on the floor. A foot that would be is
+// lifted by whichever of the two is lower by more, keeping its rotation, and the leg's IK bends the
+// knee. It takes hold from nothing, as a foot comes down to that height, so needs no smoothing.
+//
+// The heights are taken along the rest pose's own up, from the skeleton's origin, and so do not
+// change as the skeleton is leaned. A skeleton whose origin is not at its feet (at its hips, say)
+// has its feet at rest below that origin, which limits nothing.
+//
 // Planted feet
 // ------------
 // The steps above move a foot up and down, never across the ground, so a foot slides whenever the
@@ -236,6 +250,10 @@ private:
       ResolvedIKChain chain;
       // The toe joint, if the leg names one.
       std::optional<uint16_t> toe;
+      // Where the foot and the toe are in the skeleton's rest pose, in model space, for the floor
+      // limit.
+      rtm::vector4f restFoot;
+      rtm::vector4f restToe;
       // Which of the character's girdles the leg hangs from.
       std::size_t girdle = 0;
       bool isTwoBone = true;

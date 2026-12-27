@@ -375,6 +375,60 @@ TEST_CASE("Gameplay lowers the body with the feet held where they were, even at 
 }
 
 
+TEST_CASE("A foot that a lean puts in the ground is lifted to its height at rest", "[scene][footplacement]") {
+   FootFixture fixture;
+   fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
+   // 0.1 higher under the left foot alone.
+   fixture.AddGround(rtm::vector_set(0.55f, 0.1f, 0.0f), rtm::vector_set(0.5f, 0.05f, 1.0f));
+   // The skeleton is on a child of the character, as a model's is, which gameplay leans forwards
+   // about the feet: the toes, in front of the ankles, go down into the ground.
+   constexpr float lean = 0.3f;
+   fixture.character = fixture.scene.CreateEntity("Character");
+   const pk::Entity model = fixture.scene.CreateEntity("Model", fixture.character);
+   fixture.scene.Get<pk::Transform>(model).Rotation = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), lean);
+   fixture.scene.Add<pk::Animator>(fixture.character);
+   fixture.scene.Add<pk::SkeletonPose>(model, pk::SkeletonPose{.Skeleton = s_SkeletonId});
+   pk::FootPlacement biped = MakeBiped();
+   biped.Legs[0].Toe = "LeftToe";
+   biped.Legs[1].Toe = "RightToe";
+   fixture.scene.Add<pk::FootPlacement>(fixture.character, biped);
+   fixture.world.SetScene(std::move(fixture.scene));
+   const auto getWorld = [&](const uint16_t joint) -> rtm::vector4f {
+      const pk::Scene& scene = fixture.world.GetScene();
+      const pk::Transform transform = scene.ComputeWorldTransform(model);
+      return rtm::vector_add(rtm::quat_mul_vector3(scene.Get<const pk::SkeletonPose>(model).ModelPose[joint].translation, transform.Rotation), transform.Translation);
+   };
+   const auto getWorldHeight = [&](const uint16_t joint) -> float {
+      return rtm::vector_get_y(getWorld(joint));
+   };
+   fixture.Run(90);
+
+   // The toes are at the character's feet at rest. The foot is lifted, not turned, so the ankle is
+   // as far above the toe as the lean has it.
+   constexpr uint16_t rightToe = 9;
+   const float ankleAboveToe = (0.06f * std::cos(lean)) + (0.12f * std::sin(lean));
+   CHECK_THAT(getWorldHeight(rightToe), WithinAbs(0.0f, 2e-3f));
+   CHECK_THAT(getWorldHeight(s_RightFoot), WithinAbs(ankleAboveToe, 2e-3f));
+   CHECK_THAT(getWorldHeight(s_LeftToe), WithinAbs(0.1f, 2e-3f));
+   CHECK_THAT(getWorldHeight(s_LeftFoot), WithinAbs(0.1f + ankleAboveToe, 2e-3f));
+
+   // A target from gameplay is exact.
+   const rtm::vector4f target = rtm::vector_set(-0.1f, 0.12f, 0.1f);
+   pk::FootPlacementLeg& leg = fixture.world.GetScene().Get<pk::FootPlacement>(fixture.character).Legs[1];
+   leg.TargetPosition = target;
+   leg.TargetWeight = 1.0f;
+   fixture.Run(1);
+   CHECK(rtm::vector_all_near_equal3(getWorld(s_RightFoot), target, 2e-3f));
+   leg.TargetWeight = 0.0f;
+
+   // Lifted clear of the ground by the animation, the foot is where the animation has it
+   // (once the body has settled back from reaching for the target).
+   fixture.world.GetScene().Get<pk::Transform>(model).Translation = rtm::vector_set(0.0f, 0.2f, 0.0f);
+   fixture.Run(90);
+   CHECK_THAT(getWorldHeight(s_RightFoot), WithinAbs(0.2f + (0.06f * std::cos(lean)), 2e-3f));
+}
+
+
 TEST_CASE("Foot placement eases towards the ground rather than snapping", "[scene][footplacement]") {
    FootFixture fixture;
    fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
