@@ -1206,6 +1206,20 @@ TEST_CASE("Transitions fade curves, from the held pose's too, and an inertialize
    toStrafe.Blend = isInertialized ? pk::TransitionBlend::Inertialize : pk::TransitionBlend::CrossFade;
    fixture.AddTransition(walk, strafe, toStrafe);
    fixture.AddTransition(strafe, jump, WhenOn("jumping", 1.0f));
+   // A masked layer over the machine, which leaves its curves alone, at the weight of the curve.
+   pk::Graph& graph = fixture.graph;
+   const auto output = std::ranges::find(graph.GetNodes(), pk::OutputPoseNodeType, &pk::Node::type)->id;
+   REQUIRE(graph.RemoveLink({fixture.machine, "pose"}, {output, "pose"}));
+   const pk::NodeId curve = pk::CreateNode(graph, fixture.registry, pk::CurveNodeType);
+   std::any_cast<pk::CurveNode&>(graph.FindNode(curve)->properties).Name = "Plant";
+   const pk::NodeId over = pk::CreateNode(graph, fixture.registry, pk::SampleClipNodeType);
+   std::any_cast<pk::SampleClipNode&>(graph.FindNode(over)->properties).Clip = s_StrafeId;
+   const pk::NodeId layer = pk::CreateNode(graph, fixture.registry, pk::LayeredBlendNodeType);
+   std::any_cast<pk::LayeredBlendNode&>(graph.FindNode(layer)->properties).Mask = {.High = 9, .Low = 9};
+   REQUIRE(pk::CreateLink(graph, fixture.registry, {fixture.machine, "pose"}, {layer, "base"}));
+   REQUIRE(pk::CreateLink(graph, fixture.registry, {over, "pose"}, {layer, "layer"}));
+   REQUIRE(pk::CreateLink(graph, fixture.registry, {curve, "value"}, {layer, "weight"}));
+   REQUIRE(pk::CreateLink(graph, fixture.registry, {layer, "pose"}, {output, "pose"}));
    const pk::CompiledAnimationGraph compiled = fixture.CompileOrFail();
    Clips clips;
    clips.walk = pk::ReplaceCurves(clips.walk, {{.name = "Plant", .values = {1.0f}}});
@@ -1213,8 +1227,13 @@ TEST_CASE("Transitions fade curves, from the held pose's too, and an inertialize
    pk::AnimationGraphInstance instance(compiled);
    std::vector<rtm::vqvf> pose(1);
    const auto getPlant = [&] {
-      instance.EvaluatePose(clips.For(instance), skeleton, pose);
-      return pk::FindCurveValue(instance.GetCurves(), "Plant").value_or(0.0f);
+      const std::array mask = {1.0f};
+      const std::array<std::span<const float>, 1> masks = {mask};
+      instance.EvaluatePose(clips.For(instance), skeleton, pose, masks);
+      const float plant = pk::FindCurveValue(instance.GetCurves(), "Plant").value_or(0.0f);
+      // The first pass read the same value for the layer's weight, in the same update.
+      CHECK_THAT(instance.InspectNodes()[compiled.GetRoot()].blendWeight.value(), WithinAbs(plant, s_Tolerance));
+      return plant;
    };
 
    instance.Update(clips.For(instance), 0.5f);

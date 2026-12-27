@@ -91,6 +91,8 @@ There is no separate Look At node: a look-at is Aim IK of one joint, and one nod
 - linked to a **Vector3 graph input**, it is the input's default, set in the graph editor, or whatever each Animator sets it to in the properties panel, or gameplay through `AnimationGraphInstance::SetVector3Input`;
 - linked to a **Target Transform** node, it is an entity's position.
 
+The Weight and Rotation Weight can be linked too: to a Float graph input, for gameplay to set, or to a [Curve node](Animation.md#curves-in-a-graph), so that the clip says when a hand holds on and lets go. The curve is that of the node's input pose, in the same frame.
+
 The pole and target rotation are optional, so they can only be linked: unlinked, the bend is left as the pose has it, and the end joint keeps its rotation relative to the limb. A fixed pole is a Vector3 graph input with a default. Giving them a value on the node would need a second setting to say whether to use it, and a link already says that.
 
 A **Target Transform** node reads a graph input of the pin type `anim.Target` and outputs its position and rotation. A target input has no default: the graph says only that it follows something called "hand", and each character's Animator names an entity for it. Splitting the entity from the IK node keeps the IK nodes about values, so they work the same whether a point comes from an entity, the graph or gameplay, and so that values computed by other nodes can feed them once the graph has such nodes.

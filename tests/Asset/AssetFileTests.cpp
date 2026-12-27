@@ -582,7 +582,7 @@ TEST_CASE("Compiled animation graphs round-trip with their blend spaces, triangu
 }
 
 
-TEST_CASE("Compiled animation graphs round-trip with their IK nodes (damped least squares settings too), Vector3 and Quaternion inputs and Target Transforms", "[asset][file][animation][ik]") {
+TEST_CASE("Compiled animation graphs round-trip with their IK nodes (damped least squares settings too), Vector3 and Quaternion inputs, Target Transforms and curves", "[asset][file][animation][ik]") {
    // Values: a Vector3 input (0 to 2) and a Quaternion input (3 to 6), then constants: a weight
    // (7) and a Target Transform's position (8 to 10) and rotation (11 to 14).
    const std::vector<pk::AnimationVectorInput> vectorInputs = {
@@ -612,12 +612,17 @@ TEST_CASE("Compiled animation graphs round-trip with their IK nodes (damped leas
          {aim, fabrik, twoBone},
          {"look", "hand"},
          vectorInputs,
-         {{.target = 1, .position = 8, .rotation = 11}}
+         {{.target = 1, .position = 8, .rotation = 11}},
+         {},
+         {{.name = "HandPin", .slot = 7, .pose = 0}}
       ),
    };
    const pk::AnimationGraphAsset loaded = pk::DeserializeAsset<pk::AnimationGraphAsset>(pk::SerializeAsset(s_Id, graph), s_Id);
    CHECK(loaded.graph == graph.graph);
    CHECK(loaded.graph.GetIKs().size() == 3);
+   REQUIRE(loaded.graph.GetCurveSlots().size() == 1);
+   CHECK(loaded.graph.GetCurveSlots()[0].name == "HandPin");
+   CHECK(loaded.graph.GetCurveSlots()[0].pose == 0);
    CHECK(loaded.graph.FindTargetInput("hand") == 1u);
    CHECK(loaded.graph.FindVectorInput("grip") == 1u);
    CHECK(loaded.graph.GetValueCount() == 15);

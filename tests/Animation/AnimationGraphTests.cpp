@@ -2007,6 +2007,112 @@ TEST_CASE("IK nodes' joint fields are hinted as naming joints", "[animation][gra
 }
 
 
+TEST_CASE("A Curve node gives a weight this update's value, and any other Float input the last's", "[animation][graph][curves]") {
+   // A clip whose curve is its normalized time, and one without it.
+   const pk::Clip walk = pk::ReplaceCurves(MakeClip(), {{.name = "Reach", .values = {0.0f, 0.5f, 1.0f}}});
+   const pk::Clip strafe = MakeStrafeClip();
+   const pk::Skeleton skeleton = MakeSkeleton();
+   std::array<rtm::vqvf, 1> pose{};
+   AnimationGraphFixture fixture;
+   std::vector<pk::Diagnostic> diagnostics;
+   const pk::NodeId time = fixture.AddInput("time", 0.5f);
+   const pk::NodeId base = fixture.AddSampleClip(s_WalkId, 0.0f);
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {time, std::string(pk::GraphInputNodePin)}, {base, "time"}));
+   const pk::NodeId curve = pk::CreateNode(fixture.graph, fixture.registry, pk::CurveNodeType);
+   std::any_cast<pk::CurveNode&>(fixture.graph.FindNode(curve)->properties).Name = "Reach";
+
+   SECTION("A layer's weight and its clip's time") {
+      const pk::NodeId layer = fixture.AddSampleClip(s_StrafeId, 0.0f);
+      const std::array mask = {1.0f};
+      const std::array<std::span<const float>, 1> masks = {mask};
+      const pk::NodeId blend = fixture.AddLayeredBlend(base, layer, 1.0f, s_MaskId);
+      REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {curve, "value"}, {blend, "weight"}));
+      REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {curve, "value"}, {layer, "time"}));
+      fixture.LinkToOutput(blend);
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      CHECK(diagnostics.empty());
+      // The base's curve for the weight, and the whole pose's for the time.
+      CHECK(compiled->GetCurveSlots().size() == 2);
+
+      std::vector<const pk::Clip*> clips;
+      for (const pk::AssetId id : compiled->GetClips()) {
+         clips.push_back(id == s_WalkId ? &walk : &strafe);
+      }
+      const auto play = [&](pk::AnimationGraphInstance& instance) {
+         instance.Update(clips, 0.0f);
+         instance.EvaluatePose(clips, skeleton, pose, masks);
+         const std::vector<pk::AnimationNodeState> nodes = instance.InspectNodes();
+         return std::array{nodes[compiled->GetRoot()].blendWeight.value(), nodes[compiled->GetNodes()[compiled->GetRoot()].inputs[1]].time.value()};
+      };
+      pk::AnimationGraphInstance instance(*compiled);
+      // The values are exact: the curve is sampled on its frames. No pose has been made yet, so
+      // the time starts at 0.
+      CHECK(play(instance) == std::array{0.5f, 0.0f});
+      REQUIRE(instance.SetInput("time", 1.0f));
+      CHECK(play(instance) == std::array{1.0f, 0.5f});
+
+      // An instance of the graph compiled again carries on from the same pose.
+      pk::AnimationGraphInstance next(*compiled);
+      next.CarryOver(instance);
+      CHECK(play(next) == std::array{1.0f, 1.0f});
+
+      // A pose without the curve gives 0.
+      clips.assign(clips.size(), &strafe);
+      CHECK(play(instance)[0] == 0.0f);
+   }
+
+   SECTION("An additive's weight, from a blend beneath it") {
+      const pk::Clip lean = pk::MakeAdditiveClip(strafe, std::vector<rtm::vqvf>{rtm::vqv_identity()});
+      const pk::NodeId blend = fixture.AddBlend(base, fixture.AddSampleClip(s_StrafeId, 0.0f), 0.25f);
+      const pk::NodeId additive = fixture.AddAdditive(blend, fixture.AddSampleClip(s_WaveId, 0.0f), 0.0f);
+      REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {curve, "value"}, {additive, "weight"}));
+      fixture.LinkToOutput(additive);
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      std::vector<const pk::Clip*> clips;
+      for (const pk::AssetId id : compiled->GetClips()) {
+         clips.push_back(id == s_WalkId ? &walk : id == s_StrafeId ? &strafe
+                                                                   : &lean);
+      }
+      pk::AnimationGraphInstance instance(*compiled);
+      instance.Update(clips, 0.0f);
+      CHECK_THAT(instance.InspectNodes()[compiled->GetRoot()].blendWeight.value(), WithinAbs(0.375f, s_Tolerance));
+   }
+
+   SECTION("A One Shot's weight") {
+      const pk::NodeId shot = fixture.AddOneShot(base, fixture.AddPlayClip(s_StrafeId), fixture.AddTriggerInput("go"), {.BlendInDuration = 0.0f, .BlendOutDuration = 0.0f});
+      REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {curve, "value"}, {shot, "weight"}));
+      fixture.LinkToOutput(shot);
+      const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile(diagnostics);
+      REQUIRE(compiled.has_value());
+      std::vector<const pk::Clip*> clips;
+      for (const pk::AssetId id : compiled->GetClips()) {
+         clips.push_back(id == s_WalkId ? &walk : &strafe);
+      }
+      pk::AnimationGraphInstance instance(*compiled);
+      REQUIRE(instance.SetInput("go", true));
+      instance.Update(clips, 0.1f);
+      CHECK_THAT(instance.InspectNodes()[compiled->GetRoot()].blendWeight.value(), WithinAbs(0.5f, s_Tolerance));
+   }
+
+   SECTION("It must name a curve") {
+      std::any_cast<pk::CurveNode&>(fixture.graph.FindNode(curve)->properties).Name.clear();
+      const pk::NodeId clip = fixture.AddPlayClip(s_WalkId);
+      REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {curve, "value"}, {clip, "speed"}));
+      fixture.LinkToOutput(clip);
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+   }
+
+   SECTION("It cannot feed a Bool") {
+      const pk::NodeId clip = fixture.AddPlayClip(s_WalkId);
+      REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {curve, "value"}, {clip, "isMirrored"}));
+      fixture.LinkToOutput(clip);
+      CHECK_FALSE(fixture.Compile(diagnostics).has_value());
+   }
+}
+
+
 TEST_CASE("Curves are blended with the poses they came with", "[animation][graph][curves]") {
    const pk::Clip walk = pk::ReplaceCurves(MakeClip(), {{.name = "LeftFootPlant", .values = {0.0f, 1.0f, 0.0f}}});
    pk::Clip strafe = pk::ReplaceCurves(MakeStrafeClip(), {{.name = "Smile", .values = {0.5f}}});

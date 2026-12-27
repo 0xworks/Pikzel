@@ -631,9 +631,18 @@ GraphPanel::MakeDebugStates(const Document& document, const AnimationGraphInstan
       }
    }
 
-   // Graph input nodes, in every graph of the document: a state's graph can read inputs too.
+   // Graph input and Curve nodes, in every graph of the document: a state's graph can read them too.
    ForEachGraph(document.graph, m_Registry, [&](const GraphVisit& visit) {
       for (const Node& node : visit.graph.GetNodes()) {
+         if (node.type == CurveNodeType) {
+            // The curve in the graph's whole pose. A weight reads it from the pose its node builds on
+            // instead, and that node shows what it got.
+            const float value = FindCurveValue(instance.GetCurves(), std::any_cast<const CurveNode&>(node.properties).Name).value_or(0.0f);
+            std::vector<NodeId> path(visit.path.begin(), visit.path.end());
+            path.push_back(node.id);
+            states.push_back({.node = std::move(path), .text = std::format("{:.2f}", value)});
+            continue;
+         }
          if (node.type != GraphInputNodeType) {
             continue;
          }

@@ -52,6 +52,7 @@ AnimationGraphInstance::AnimationGraphInstance(const CompiledAnimationGraph& gra
 , m_Machines(graph.GetStateMachines().size())
 , m_MachinePoses(graph.GetStateMachines().size())
 , m_OneShots(graph.GetOneShots().size())
+, m_CurveBuffers(graph.GetPoseBufferCount())
 , m_IKStates(graph.GetIKs().size())
 , m_RootMotion(rtm::vqv_identity()) {
    m_Values.reserve(graph.GetValueCount());
@@ -183,6 +184,7 @@ AnimationGraphInstance::Update(const std::span<const Clip* const> clips, const f
    ++m_UpdateCount;
    m_Events.clear();
    m_Warps.clear();
+   WriteCurveSlots(NoAnimationNode, m_Curves);
    m_IsRootMotionUsed = true;
    m_RootMotion = m_Graph->GetRoot() == NoAnimationNode ? rtm::vqv_identity() : UpdateNode(m_Graph->GetRoot(), clips, deltaTime, nullptr);
    const std::span<const AnimationGraphInput> inputs = m_Graph->GetInputs();
@@ -236,9 +238,9 @@ AnimationGraphInstance::EvaluatePose(const std::span<const Clip* const> clips, c
       return;
    }
    m_PoseBuffers.resize(static_cast<std::size_t>(m_Graph->GetPoseBufferCount()) * skeleton.GetJointCount());
-   m_CurveBuffers.resize(m_Graph->GetPoseBufferCount());
    m_MirrorScratch.resize(2 * static_cast<std::size_t>(skeleton.GetJointCount()));
-   EvaluateNode(m_Graph->GetRoot(), clips, masks, ik, skeleton, pose, m_Curves, 0);
+   EvaluateNode(m_Graph->GetRoot(), clips, masks, ik, skeleton, pose, 0);
+   EvaluateCurves(m_Graph->GetRoot(), clips, m_Curves);
 }
 
 
@@ -525,6 +527,7 @@ AnimationGraphInstance::UpdateNode(const uint32_t index, const std::span<const C
    }
    if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive) {
       const rtm::vqvf rootMotion = UpdateNode(node.inputs[0], clips, deltaTime, sync);
+      ReadPoseCurves(node.inputs[0], clips);
       if (GetBlendWeight(node) > NegligibleBlendWeight) {
          const bool wasRootMotionUsed = std::exchange(m_IsRootMotionUsed, false);
          UpdateNode(node.inputs[1], clips, deltaTime, nullptr);
@@ -671,15 +674,16 @@ AnimationGraphInstance::PlaySpan(const AnimationGraphNode& node, const Clip& cli
 // compiled graph has counted how deep that is (GetPoseBufferCount). A Blend Space's third
 // input, if it mixes one, reuses the second's buffer once the second has been blended in.
 void
-AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, CurveValues& curves, const uint32_t poseBuffer) {
+AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
    const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    if (node.kind == AnimationNodeKind::IK) {
-      EvaluateNode(node.inputs[0], clips, masks, ik, skeleton, pose, curves, poseBuffer);
+      EvaluateNode(node.inputs[0], clips, masks, ik, skeleton, pose, poseBuffer);
+      ReadPoseCurves(node.inputs[0], clips);
       ApplyIKNode(node, ik, skeleton, pose);
       return;
    }
    if (node.kind == AnimationNodeKind::LayeredBlend || node.kind == AnimationNodeKind::Additive || node.kind == AnimationNodeKind::OneShot) {
-      EvaluateNode(node.inputs[0], clips, masks, ik, skeleton, pose, curves, poseBuffer);
+      EvaluateNode(node.inputs[0], clips, masks, ik, skeleton, pose, poseBuffer);
       // The same choice as UpdateNode makes. A mask that cannot be used leaves the layer out.
       const float weight = GetOverlayWeight(node);
       const std::span<const float> mask = node.mask == NoBoneMask ? std::span<const float>() : masks[node.mask];
@@ -687,20 +691,11 @@ AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const
          return;
       }
       const std::span<rtm::vqvf> over = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
-      EvaluateNode(node.inputs[1], clips, masks, ik, skeleton, over, m_CurveBuffers[poseBuffer], poseBuffer + 1);
-      const bool isAdditive = node.kind == AnimationNodeKind::Additive || (node.kind == AnimationNodeKind::OneShot && m_Graph->GetOneShots()[node.oneShot].isAdditive);
-      if (isAdditive) {
+      EvaluateNode(node.inputs[1], clips, masks, ik, skeleton, over, poseBuffer + 1);
+      if (IsOverlayAdditive(node)) {
          ApplyAdditive(pose, over, weight, mask, pose);
       } else {
          BlendPoses(pose, over, weight, mask, pose);
-      }
-      // A layer over part of the body leaves the base's curves alone (see Curves.h).
-      if (node.mask == NoBoneMask) {
-         if (isAdditive) {
-            AddCurves(curves, m_CurveBuffers[poseBuffer], weight);
-         } else {
-            BlendCurves(curves, m_CurveBuffers[poseBuffer], weight);
-         }
       }
       return;
    }
@@ -716,24 +711,22 @@ AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const
       for (const MixedInput& input : mixed.Get()) {
          total += input.weight;
          if (&input == mixed.Get().data()) {
-            EvaluateNode(input.node, clips, masks, ik, skeleton, pose, curves, poseBuffer);
+            EvaluateNode(input.node, clips, masks, ik, skeleton, pose, poseBuffer);
          } else {
-            EvaluateNode(input.node, clips, masks, ik, skeleton, buffer, m_CurveBuffers[poseBuffer], poseBuffer + 1);
+            EvaluateNode(input.node, clips, masks, ik, skeleton, buffer, poseBuffer + 1);
             BlendPoses(pose, buffer, input.weight / total, pose);
-            BlendCurves(curves, m_CurveBuffers[poseBuffer], input.weight / total);
          }
       }
       return;
    }
    if (node.kind == AnimationNodeKind::StateMachine) {
-      EvaluateStateMachine(node, clips, masks, ik, skeleton, pose, curves, poseBuffer);
+      EvaluateStateMachine(index, clips, masks, ik, skeleton, pose, poseBuffer);
       InertializeStateMachine(node, pose);
       return;
    }
 
    const Clip* clip = FindClip(node, clips);
    if (clip == nullptr) {
-      curves.clear();
       if (node.isAdditive) {
          std::ranges::fill(pose, rtm::vqv_identity());
       } else {
@@ -741,12 +734,8 @@ AnimationGraphInstance::EvaluateNode(const uint32_t index, const std::span<const
       }
       return;
    }
-   const float time = node.kind == AnimationNodeKind::PlayClip ? m_Times[node.state] : m_Values[node.value];
-   const float seconds = ClampNormalizedTime(time) * clip->GetDuration();
-   SampleClip(*clip, skeleton, seconds, pose);
-   SampleCurves(*clip, seconds, curves);
+   SampleClip(*clip, skeleton, GetSampleTime(node, *clip), pose);
    if (IsMirrored(node)) {
-      MirrorCurves(curves);
       if (node.isAdditive) {
          MirrorAdditivePose(skeleton, pose, m_MirrorScratch);
       } else {
@@ -762,14 +751,29 @@ AnimationGraphInstance::IsMirrored(const AnimationGraphNode& node) const {
 }
 
 
+// How many seconds into its clip a Play Clip or Sample Clip is.
+float
+AnimationGraphInstance::GetSampleTime(const AnimationGraphNode& node, const Clip& clip) const {
+   const float time = node.kind == AnimationNodeKind::PlayClip ? m_Times[node.state] : m_Values[node.value];
+   return ClampNormalizedTime(time) * clip.GetDuration();
+}
+
+
+bool
+AnimationGraphInstance::IsOverlayAdditive(const AnimationGraphNode& node) const {
+   return node.kind == AnimationNodeKind::Additive || (node.kind == AnimationNodeKind::OneShot && m_Graph->GetOneShots()[node.oneShot].isAdditive);
+}
+
+
 // The same choice of states as UpdateStateMachine makes.
 void
-AnimationGraphInstance::EvaluateStateMachine(const AnimationGraphNode& node, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, CurveValues& curves, const uint32_t poseBuffer) {
+AnimationGraphInstance::EvaluateStateMachine(const uint32_t index, const std::span<const Clip* const> clips, const std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, const std::span<rtm::vqvf> pose, const uint32_t poseBuffer) {
+   const AnimationGraphNode& node = m_Graph->GetNodes()[index];
    const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
    MachineState& state = m_Machines[node.stateMachine];
    const uint32_t from = machine.states[state.current].node;
    if (!state.transition) {
-      EvaluateNode(from, clips, masks, ik, skeleton, pose, curves, poseBuffer);
+      EvaluateNode(from, clips, masks, ik, skeleton, pose, poseBuffer);
       return;
    }
    const AnimationStateTransition& transition = machine.transitions[*state.transition];
@@ -777,21 +781,19 @@ AnimationGraphInstance::EvaluateStateMachine(const AnimationGraphNode& node, con
    MachinePoses& poses = m_MachinePoses[node.stateMachine];
    const float weight = GetTransitionWeight(node);
    if (weight >= 1.0f - NegligibleBlendWeight) {
-      EvaluateNode(to, clips, masks, ik, skeleton, pose, curves, poseBuffer);
+      EvaluateNode(to, clips, masks, ik, skeleton, pose, poseBuffer);
    } else {
       // A held pose of another skeleton's size (the graph used with another skeleton since)
       // cannot be faded from; the current state stands in, as when there is none.
       if (state.isFromHeldPose && poses.held.size() == pose.size()) {
          std::ranges::copy(poses.held, pose.begin());
-         curves = poses.heldCurves;
       } else {
-         EvaluateNode(from, clips, masks, ik, skeleton, pose, curves, poseBuffer);
+         EvaluateNode(from, clips, masks, ik, skeleton, pose, poseBuffer);
       }
       if (weight > NegligibleBlendWeight) {
          const std::span<rtm::vqvf> buffer = std::span(m_PoseBuffers).subspan(static_cast<std::size_t>(poseBuffer) * pose.size(), pose.size());
-         EvaluateNode(to, clips, masks, ik, skeleton, buffer, m_CurveBuffers[poseBuffer], poseBuffer + 1);
+         EvaluateNode(to, clips, masks, ik, skeleton, buffer, poseBuffer + 1);
          BlendPoses(pose, buffer, weight, pose);
-         BlendCurves(curves, m_CurveBuffers[poseBuffer], weight);
       }
    }
    // Kept in case a transition interrupts this one in the next update, to fade from. Taken
@@ -799,8 +801,109 @@ AnimationGraphInstance::EvaluateStateMachine(const AnimationGraphNode& node, con
    // the offset goes on decaying on top of whatever the machine shows.
    if (transition.isInterruptible) {
       poses.last.assign(pose.begin(), pose.end());
-      poses.lastCurves = curves;
+      EvaluateCurves(index, clips, poses.lastCurves);
       state.hasLastPose = true;
+   }
+}
+
+
+// The same choices as EvaluateNode and EvaluateStateMachine make, and buffers used as a stack in the
+// same way.
+void
+AnimationGraphInstance::EvaluateCurves(const uint32_t index, const std::span<const Clip* const> clips, CurveValues& curves, const uint32_t curveBuffer) {
+   const AnimationGraphNode& node = m_Graph->GetNodes()[index];
+   switch (node.kind) {
+      case AnimationNodeKind::PlayClip:
+      case AnimationNodeKind::SampleClip: {
+         const Clip* clip = FindClip(node, clips);
+         if (clip == nullptr) {
+            curves.clear();
+            return;
+         }
+         SampleCurves(*clip, GetSampleTime(node, *clip), curves);
+         if (IsMirrored(node)) {
+            MirrorCurves(curves);
+         }
+         return;
+      }
+      case AnimationNodeKind::IK:
+         EvaluateCurves(node.inputs[0], clips, curves, curveBuffer);
+         return;
+      case AnimationNodeKind::LayeredBlend:
+      case AnimationNodeKind::Additive:
+      case AnimationNodeKind::OneShot: {
+         EvaluateCurves(node.inputs[0], clips, curves, curveBuffer);
+         // A layer over part of the body leaves the base's curves alone (see Curves.h).
+         const float weight = GetOverlayWeight(node);
+         if (weight <= NegligibleBlendWeight || node.mask != NoBoneMask) {
+            return;
+         }
+         EvaluateCurves(node.inputs[1], clips, m_CurveBuffers[curveBuffer], curveBuffer + 1);
+         if (IsOverlayAdditive(node)) {
+            AddCurves(curves, m_CurveBuffers[curveBuffer], weight);
+         } else {
+            BlendCurves(curves, m_CurveBuffers[curveBuffer], weight);
+         }
+         return;
+      }
+      case AnimationNodeKind::BlendSpace: {
+         float total = 0.0f;
+         const MixedInputs mixed = GetMixedInputs(node);
+         for (const MixedInput& input : mixed.Get()) {
+            total += input.weight;
+            if (&input == mixed.Get().data()) {
+               EvaluateCurves(input.node, clips, curves, curveBuffer);
+            } else {
+               EvaluateCurves(input.node, clips, m_CurveBuffers[curveBuffer], curveBuffer + 1);
+               BlendCurves(curves, m_CurveBuffers[curveBuffer], input.weight / total);
+            }
+         }
+         return;
+      }
+      case AnimationNodeKind::StateMachine: {
+         const AnimationStateMachine& machine = m_Graph->GetStateMachines()[node.stateMachine];
+         const MachineState& state = m_Machines[node.stateMachine];
+         const uint32_t from = machine.states[state.current].node;
+         if (!state.transition) {
+            EvaluateCurves(from, clips, curves, curveBuffer);
+            return;
+         }
+         const uint32_t to = machine.states[machine.transitions[*state.transition].target].node;
+         const float weight = GetTransitionWeight(node);
+         if (weight >= 1.0f - NegligibleBlendWeight) {
+            EvaluateCurves(to, clips, curves, curveBuffer);
+            return;
+         }
+         if (state.isFromHeldPose) {
+            curves = m_MachinePoses[node.stateMachine].heldCurves;
+         } else {
+            EvaluateCurves(from, clips, curves, curveBuffer);
+         }
+         if (weight > NegligibleBlendWeight) {
+            EvaluateCurves(to, clips, m_CurveBuffers[curveBuffer], curveBuffer + 1);
+            BlendCurves(curves, m_CurveBuffers[curveBuffer], weight);
+         }
+         return;
+      }
+   }
+}
+
+
+void
+AnimationGraphInstance::ReadPoseCurves(const uint32_t pose, const std::span<const Clip* const> clips) {
+   if (std::ranges::contains(m_Graph->GetCurveSlots(), pose, &AnimationCurveSlot::pose)) {
+      EvaluateCurves(pose, clips, m_ReadCurves);
+      WriteCurveSlots(pose, m_ReadCurves);
+   }
+}
+
+
+void
+AnimationGraphInstance::WriteCurveSlots(const uint32_t pose, const std::span<const CurveValue> curves) {
+   for (const AnimationCurveSlot& curve : m_Graph->GetCurveSlots()) {
+      if (curve.pose == pose) {
+         m_Values[curve.slot] = FindCurveValue(curves, curve.name).value_or(0.0f);
+      }
    }
 }
 
@@ -928,6 +1031,7 @@ AnimationGraphInstance::UpdateOneShot(const AnimationGraphNode& node, const std:
    if (settings.blendOutDuration > 0.0f) {
       envelope = std::min(envelope, (*remaining - step) / settings.blendOutDuration);
    }
+   ReadPoseCurves(node.inputs[0], clips);
    state.weight = GetBlendWeight(node) * envelope;
 }
 
@@ -1281,6 +1385,8 @@ AnimationGraphInstance::CarryOver(const AnimationGraphInstance& previous) {
          m_Clips[i] = previous.m_Clips[*before];
       }
    }
+   // For Curve nodes to read in the next update.
+   m_Curves = previous.m_Curves;
 
    std::map<std::vector<NodeId>, uint32_t> oldNodes;
    for (uint32_t i = 0; i < old.GetNodes().size(); ++i) {

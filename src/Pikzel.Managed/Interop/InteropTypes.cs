@@ -264,6 +264,7 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, byte*, int, Vector3*, int> SetAnimatorVector3;
    public delegate* unmanaged<void*, ulong, byte*, int, Quaternion*, int> GetAnimatorQuaternion;
    public delegate* unmanaged<void*, ulong, byte*, int, Quaternion*, int> SetAnimatorQuaternion;
+   public delegate* unmanaged<void*, ulong, byte*, int, float*, int> GetAnimatorCurve;
    public delegate* unmanaged<void*, ulong, byte*, int, int> FireAnimatorTrigger;
    public delegate* unmanaged<void*, ulong, byte*, int, ulong, int> SetAnimatorTarget;
    public delegate* unmanaged<void*, ulong, byte*, int, Vector3*, Quaternion*, int> SetAnimatorWarpTarget;

@@ -68,8 +68,24 @@
 // must be given between the passes as they are resolved once root motion is known (see
 // AnimationSystem), are written into the Target Transform nodes' value slots first.
 //
-// The second pass also makes the pose's curves (see Curves.h), node by node beside the pose, so that
-// they are blended by the same weights.
+// Curves
+// ------
+// A pose's curves (see Curves.h) are worked out by a walk of their own, EvaluateCurves, which makes
+// the same choices as the second pass and blends by the same weights, but samples no joints. It
+// needs only the times and weights the first pass leaves, so the curves of any node's pose can be
+// had as soon as that node has been updated, without waiting for the pose. That is what lets a
+// Curve node give a weight this update's value:
+//
+//  - A Layered Blend, Additive or One Shot, in the first pass, updates its base, then reads the
+//    base's curves for its weight, which says whether its second input is played at all.
+//  - An IK node, in the second pass, reads its input's before correcting it.
+//
+// Every other input a Curve node feeds is used to work the times out, so it has the value from the
+// whole pose the last update made, written into its slot as the first pass starts. The whole
+// pose's curves are worked out at the end of the second pass.
+//
+// Walking again for each node that asks costs little, as a clip has a few numbers for curves where
+// it has a transform for every joint, and nothing in a graph whose weights read none.
 //
 // One Shots
 // ---------
@@ -505,10 +521,20 @@ private:
    std::optional<float> GetRate(uint32_t index, std::span<const Clip* const> clips) const;
    // Reports the clip events a Play Clip passed over span, and returns its root motion over it.
    rtm::vqvf PlaySpan(const AnimationGraphNode& node, const Clip& clip, const PlaybackSpan& span);
+   float GetSampleTime(const AnimationGraphNode& node, const Clip& clip) const;
+   // Whether a Layered Blend, Additive or One Shot adds its second input rather than blending it.
+   bool IsOverlayAdditive(const AnimationGraphNode& node) const;
    // Whether a Play Clip's Mirror flag is on.
    bool IsMirrored(const AnimationGraphNode& node) const;
-   void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, CurveValues& curves, uint32_t poseBuffer);
-   void EvaluateStateMachine(const AnimationGraphNode& node, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, CurveValues& curves, uint32_t poseBuffer);
+   void EvaluateNode(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
+   void EvaluateStateMachine(uint32_t index, std::span<const Clip* const> clips, std::span<const std::span<const float>> masks, const AnimationIKInputs& ik, const Skeleton& skeleton, std::span<rtm::vqvf> pose, uint32_t poseBuffer);
+   // Writes the curves of the node's pose, as the last update left it, into curves (see "Curves"
+   // above). curveBuffer is as EvaluateNode's poseBuffer.
+   void EvaluateCurves(uint32_t index, std::span<const Clip* const> clips, CurveValues& curves, uint32_t curveBuffer = 0);
+   // Works out the curves of a node's pose, if any Curve node reads them, and writes them into
+   // their slots.
+   void ReadPoseCurves(uint32_t pose, std::span<const Clip* const> clips);
+   void WriteCurveSlots(uint32_t pose, std::span<const CurveValue> curves);
    // Adds a State Machine's inertialized offset to the pose it shows, measuring it first if its
    // transition has just started, and keeps the pose for the next one (see "Inertialization").
    void InertializeStateMachine(const AnimationGraphNode& node, std::span<rtm::vqvf> pose);
@@ -555,8 +581,10 @@ private:
    // The poses nodes hold their inputs other than their first in: GetPoseBufferCount() of them,
    // one after another, each of the skeleton's joint count.
    std::vector<rtm::vqvf> m_PoseBuffers;
-   // The curves that go with each pose buffer, and with the graph's pose.
+   // Likewise for EvaluateCurves, and the curves of the pose ReadPoseCurves was last asked for.
    std::vector<CurveValues> m_CurveBuffers;
+   CurveValues m_ReadCurves;
+   // The curves of the graph's pose.
    CurveValues m_Curves;
    // Room for MirrorPose to work in: two transforms per joint.
    std::vector<rtm::vqvf> m_MirrorScratch;

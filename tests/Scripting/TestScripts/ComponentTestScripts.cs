@@ -146,7 +146,8 @@ public class MaterialScript : Script {
 
 
 // Drives the Animator's graph inputs, as the C++ PlayerCharacter does: a Float, a Bool, a Vector3
-// and a Quaternion input, a trigger, and a target, then reads them back.
+// and a Quaternion input, a trigger, and a target, then reads them back, and
+// reads a curve of the pose.
 public class AnimatorInputScript : Script {
    protected override void OnUpdate(float deltaTime) {
       Animator animator = Entity.Get<Animator>();
@@ -164,6 +165,7 @@ public class AnimatorInputScript : Script {
       animator.TryGetInput("LookAt", out Vector3 lookAt);
       bool hasMissing = animator.TryGetInput("Missing", out float _);
       Log.Info($"Animator speed={Format.Number(speed)} crouching={Format.Number(crouching)} lookAt={Format.Vector(lookAt)} missing={hasMissing}");
+      Log.Info($"Animator curves grip={Format.Number(animator.GetCurve("RightHandGrip"))} missing={Format.Number(animator.GetCurve("Missing"))}");
    }
 }
 

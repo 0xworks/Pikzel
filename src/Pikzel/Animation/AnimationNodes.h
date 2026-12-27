@@ -40,6 +40,8 @@
 //  - Two-Bone IK, Aim IK and FABRIK correct a pose so that a chain of it reaches for, or
 //    points at, a target (see "IK" below). Target Transform gives them the position and rotation
 //    of an entity the Animator names.
+//  - Curve gives the value of one of the pose's curves (see Curves.h), to feed any Float input: a
+//    weight, a speed, a blend space's point.
 //
 // A pose flowing through the graph is one of two kinds: a full pose, or an additive one (see
 // "Additive poses" in Blend.h). An Additive node's additive input takes an additive pose;
@@ -82,12 +84,30 @@ inline constexpr std::string_view OneShotNodeType = "anim.oneShot";
 inline constexpr std::string_view BlendSpace1DNodeType = "anim.blendSpace1D";
 inline constexpr std::string_view BlendSpace2DNodeType = "anim.blendSpace2D";
 inline constexpr std::string_view OutputPoseNodeType = "anim.output";
+inline constexpr std::string_view CurveNodeType = "anim.curve";
 inline constexpr std::string_view TwoBoneIKNodeType = "anim.twoBoneIK";
 inline constexpr std::string_view AimIKNodeType = "anim.aimIK";
 inline constexpr std::string_view FabrikNodeType = "anim.fabrik";
 inline constexpr std::string_view CcdIKNodeType = "anim.ccdIK";
 inline constexpr std::string_view DlsIKNodeType = "anim.dlsIK";
 inline constexpr std::string_view TargetTransformNodeType = "anim.targetTransform";
+
+// Gives the value of the named curve (see Curves.h), or 0 where there is no such curve. So a clip
+// can say how strongly a hand should reach for its target, by a curve linked to an IK node's weight.
+//
+// Which pose the curve is read from depends on what it is linked to:
+//
+//  - A weight of a node that builds on a pose (an IK node, or a Layered Blend, Additive or One Shot)
+//    reads that pose, the node's input or base, as it is in this update.
+//  - Any other input (a speed, a time, a blend space's point) reads the graph's whole pose, as it
+//    was in the last update, and 0 in the first. These decide where the clips' times get to, and
+//    how they are mixed, which the curves' values follow from, so this update's cannot be had.
+//
+// A layer's weight therefore cannot come from a curve that only the layer's own clips have: it is
+// read from the base's.
+struct CurveNode {
+   std::string Name;
+};
 
 struct PlayClipNode {
    AssetId Clip;

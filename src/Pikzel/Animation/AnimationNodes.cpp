@@ -267,6 +267,11 @@ RegisterAnimationNodes(NodeRegistry& registry) {
    registry.RegisterNode<OutputPoseNode>(OutputPoseNodeType, {.label = "Output Pose", .category = "Output", .description = "The graph's result: the character's pose.", .graphKinds = clips.graphKinds, .color = s_PoseColor})
       .Input("pose", PosePinType, {.isRequired = true});
 
+   // In a state machine's graph too, where it can feed a Clip State's speed.
+   registry.RegisterNode<CurveNode>(CurveNodeType, {.label = "Curve", .category = clips.category, .description = "The value of a curve of the clips playing, blended as their poses are, to link to any Float input, such as an IK node's weight. A weight reads it from the pose its node builds on, this frame; any other input from the whole pose, the frame before. It is 0 while no clip playing has the curve.", .graphKinds = {AnimationGraphKind, StateMachineGraphKind}, .color = clips.color})
+      .Field<&CurveNode::Name>("name", {.tooltip = "The curve's name, as the clip viewer's Curves tab lists it"})
+      .Output("value", GetFieldTypeName(FieldType::Float));
+
    RegisterIKNodes(registry);
    RegisterStateMachineNodes(registry);
 }

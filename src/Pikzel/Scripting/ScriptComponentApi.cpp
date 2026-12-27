@@ -1,5 +1,6 @@
 #include "Pikzel/Scripting/ScriptApi.h"
 
+#include "Pikzel/Animation/Curves.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
@@ -16,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -546,6 +548,21 @@ SetAnimatorQuaternion(ScriptContext* context, const uint64_t entity, const char*
 
 
 int32_t
+GetAnimatorCurve(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length, float* value) {
+   return CallSafely("GetAnimatorCurve", 0, [&] {
+      std::string_view curve;
+      const Animator* animator = value ? ResolveAnimator(context, entity, name, length, curve) : nullptr;
+      const std::optional<float> found = animator ? FindCurveValue(animator->Curves, curve) : std::nullopt;
+      if (!found) {
+         return 0;
+      }
+      *value = *found;
+      return 1;
+   });
+}
+
+
+int32_t
 FireAnimatorTrigger(ScriptContext* context, const uint64_t entity, const char* name, const int32_t length) {
    return CallSafely("FireAnimatorTrigger", 0, [&] {
       std::string_view trigger;
@@ -740,6 +757,7 @@ SetScriptComponentApiFunctions(NativeApi& api) {
    api.setAnimatorVector3 = &SetAnimatorVector3;
    api.getAnimatorQuaternion = &GetAnimatorQuaternion;
    api.setAnimatorQuaternion = &SetAnimatorQuaternion;
+   api.getAnimatorCurve = &GetAnimatorCurve;
    api.fireAnimatorTrigger = &FireAnimatorTrigger;
    api.setAnimatorTarget = &SetAnimatorTarget;
    api.setAnimatorWarpTarget = &SetAnimatorWarpTarget;

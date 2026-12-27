@@ -340,6 +340,19 @@ struct AnimationTargetTransform {
    bool operator==(const AnimationTargetTransform&) const = default;
 };
 
+// A curve read by Curve nodes (see AnimationNodes.h): its name, and the value slot its value is
+// written into. Like a Target Transform's, it is a slot among the constants, which an instance
+// overwrites.
+struct AnimationCurveSlot {
+   std::string name;
+   uint32_t slot = 0;
+   // The node whose pose the curve is read from, in the same update: the first input of the node
+   // whose weight it is. NoAnimationNode for the graph's whole pose, as it was in the last update.
+   uint32_t pose = NoAnimationNode;
+
+   bool operator==(const AnimationCurveSlot&) const = default;
+};
+
 // The compiled graph.
 //
 // The values nodes read are slots in one array of floats per instance, laid out as
@@ -353,7 +366,7 @@ struct AnimationTargetTransform {
 // the graph being compiled again. The outputs of Target Transform nodes have slots among them
 // too, which the instance overwrites before each evaluation (see AnimationTargetTransform):
 // their number is not known until every node has been compiled, and slots after the constants
-// would need renumbering once it is.
+// would need renumbering once it is. So do the values of Curve nodes (see AnimationCurveSlot).
 //
 // The clips nodes play are slots of their own, in a second array of AssetIds, laid out the
 // same way:
@@ -407,9 +420,10 @@ public:
    // Target Transform that is not one. For a One Shot, if its settings are not one, are another
    // node's too, have a trigger that is not a trigger graph input, or a blend duration that is not
    // a finite number of seconds, 0 or more. Also if a Vector3 or Quaternion input's slots do not
-   // follow the graph inputs' and the last one's, or a Target Transform's target is not a target
-   // input or its slots are not constants.
-   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {}, std::vector<AnimationBlendSpace> blendSpaces = {}, std::vector<AnimationStateMachine> stateMachines = {}, std::vector<AnimationIK> iks = {}, std::vector<std::string> targetInputs = {}, std::vector<AnimationVectorInput> vectorInputs = {}, std::vector<AnimationTargetTransform> targetTransforms = {}, std::vector<AnimationOneShot> oneShots = {});
+   // follow the graph inputs' and the last one's, a Target Transform's target is not a target
+   // input or its slots are not constants, or a curve's slot is not a constant or its pose not a
+   // node.
+   CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs = {}, std::vector<AssetId> masks = {}, std::vector<AnimationBlendSpace> blendSpaces = {}, std::vector<AnimationStateMachine> stateMachines = {}, std::vector<AnimationIK> iks = {}, std::vector<std::string> targetInputs = {}, std::vector<AnimationVectorInput> vectorInputs = {}, std::vector<AnimationTargetTransform> targetTransforms = {}, std::vector<AnimationOneShot> oneShots = {}, std::vector<AnimationCurveSlot> curveSlots = {});
 
    std::span<const AnimationGraphNode> GetNodes() const;
    uint32_t GetRoot() const;
@@ -434,6 +448,8 @@ public:
    std::span<const AnimationTargetTransform> GetTargetTransforms() const;
    // The settings of each One Shot node, by its oneShot.
    std::span<const AnimationOneShot> GetOneShots() const;
+   // The curves Curve nodes read, each once for each pose it is read from.
+   std::span<const AnimationCurveSlot> GetCurveSlots() const;
 
    // The index of the Float or Bool graph input with the name, which is also its value slot.
    std::optional<uint32_t> FindInput(std::string_view name) const;
@@ -470,6 +486,7 @@ private:
    std::vector<AnimationVectorInput> m_VectorInputs;
    std::vector<AnimationTargetTransform> m_TargetTransforms;
    std::vector<AnimationOneShot> m_OneShots;
+   std::vector<AnimationCurveSlot> m_CurveSlots;
    // Derived from the nodes.
    uint32_t m_StateCount = 0;
    uint32_t m_PoseBufferCount = 0;

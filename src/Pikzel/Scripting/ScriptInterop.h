@@ -412,6 +412,9 @@ struct NativeApi {
    int32_t (*setAnimatorVector3)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, const ScriptVector3* value);
    int32_t (*getAnimatorQuaternion)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, ScriptQuaternion* value);
    int32_t (*setAnimatorQuaternion)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, const ScriptQuaternion* value);
+   // The value of the curve of that name in the pose last made (Animator::Curves). Returns 0, leaving
+   // value alone, if the pose has none.
+   int32_t (*getAnimatorCurve)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, float* value);
    int32_t (*fireAnimatorTrigger)(ScriptContext* context, uint64_t entity, const char* name, int32_t length);
    int32_t (*setAnimatorTarget)(ScriptContext* context, uint64_t entity, const char* name, int32_t length, uint64_t target);
    // Sets the Animator's warp target of that name (Animator::WarpTargets) to a world position and

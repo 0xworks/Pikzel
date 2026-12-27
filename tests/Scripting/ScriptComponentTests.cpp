@@ -494,16 +494,18 @@ TEST_CASE("Scripts swap a mesh's materials", "[Scripting]") {
 }
 
 
-TEST_CASE("Scripts drive an Animator's graph inputs and triggers", "[Scripting]") {
+TEST_CASE("Scripts drive an Animator's graph inputs and triggers, and read its curves", "[Scripting]") {
    ScriptFixture fixture;
    const LogCapture capture;
    Scene& scene = fixture.GetScene();
    const Entity lamp = scene.CreateEntity("Lamp");
    const Entity entity = fixture.AddScripted("Player", "Tests.AnimatorInputScript");
-   scene.Add<Animator>(entity, Animator{});
+   scene.Add<Animator>(entity, Animator{.Curves = {{.name = "RightHandGrip", .value = 0.75f}}});
 
    fixture.Frame();
    CHECK_THAT(capture.GetMessages("Animator speed"), Equals(std::vector<std::string>{"Animator speed=2.50 crouching=1.00 lookAt=(1.00,2.00,3.00) missing=False"}));
+   // A curve the pose does not have reads as 0.
+   CHECK_THAT(capture.GetMessages("Animator curves"), Equals(std::vector<std::string>{"Animator curves grip=0.75 missing=0.00"}));
 
    // The script wrote them where the C++ PlayerCharacter does: what the animation system hands the
    // graph on its next update (tests/Animation cover the graph reading them). With no graph to play,

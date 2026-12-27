@@ -5,7 +5,8 @@ using Pikzel.Interop;
 
 namespace Pikzel {
 
-// What gameplay changes on an Animator: its graph's inputs, triggers and targets.
+// What gameplay changes on an Animator, its graph's inputs, triggers and targets, and the curves of
+// the pose it made.
 //
 // The generated half of Animator has its settings (Graph, Clip, Speed, IsLooping,
 // IsRootMotionApplied). What a game drives every frame is the graph: a locomotion blend space's
@@ -92,6 +93,22 @@ public readonly partial struct Animator {
       }
       value = result;
       return isSet;
+   }
+
+   // The value of a curve of the clips playing (see "Curves" in docs/Animation.md), blended as their
+   // pose is, such as how firmly a hand should hold on. 0 if none of them has it, which is what a
+   // clip without a curve counts as in a blend.
+   //
+   // Scripts run before animation, so in OnUpdate this is the pose of the frame before; in
+   // OnLateUpdate it is this frame's.
+   public unsafe float GetCurve(string name) {
+      Span<byte> buffer = stackalloc byte[NativeText.StackBufferSize];
+      ReadOnlySpan<byte> utf8 = NativeText.Encode(name, buffer);
+      float result = 0.0f;
+      fixed (byte* text = utf8) {
+         Bootstrap.Native.GetAnimatorCurve(ScriptRuntime.RequireContext(), Entity.Handle, text, utf8.Length, &result);
+      }
+      return result;
    }
 
    // Fires a trigger input in the graph's next update: a state machine's transition waiting on it

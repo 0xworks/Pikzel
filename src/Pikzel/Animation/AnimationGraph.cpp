@@ -216,7 +216,7 @@ AnimationVectorInput::GetSlotCount() const {
 }
 
 
-CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks, std::vector<AnimationBlendSpace> blendSpaces, std::vector<AnimationStateMachine> stateMachines, std::vector<AnimationIK> iks, std::vector<std::string> targetInputs, std::vector<AnimationVectorInput> vectorInputs, std::vector<AnimationTargetTransform> targetTransforms, std::vector<AnimationOneShot> oneShots)
+CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> nodes, const uint32_t root, std::vector<AssetId> clips, std::vector<AnimationGraphInput> inputs, std::vector<float> constants, std::vector<std::string> clipInputs, std::vector<AssetId> masks, std::vector<AnimationBlendSpace> blendSpaces, std::vector<AnimationStateMachine> stateMachines, std::vector<AnimationIK> iks, std::vector<std::string> targetInputs, std::vector<AnimationVectorInput> vectorInputs, std::vector<AnimationTargetTransform> targetTransforms, std::vector<AnimationOneShot> oneShots, std::vector<AnimationCurveSlot> curveSlots)
 : m_Nodes(std::move(nodes))
 , m_Root(root)
 , m_Clips(std::move(clips))
@@ -230,7 +230,8 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
 , m_TargetInputs(std::move(targetInputs))
 , m_VectorInputs(std::move(vectorInputs))
 , m_TargetTransforms(std::move(targetTransforms))
-, m_OneShots(std::move(oneShots)) {
+, m_OneShots(std::move(oneShots))
+, m_CurveSlots(std::move(curveSlots)) {
    if (m_Nodes.empty() ? m_Root != NoAnimationNode : m_Root >= m_Nodes.size()) {
       throw std::invalid_argument(std::format("The root of an animation graph of {} nodes cannot be node {}", m_Nodes.size(), m_Root));
    }
@@ -292,6 +293,14 @@ CompiledAnimationGraph::CompiledAnimationGraph(std::vector<AnimationGraphNode> n
       };
       if (!isConstant(transform.position, 3) || !isConstant(transform.rotation, 4)) {
          throw std::invalid_argument(std::format("Target Transform {} of an animation graph writes values that are not constants", i));
+      }
+   }
+   for (const AnimationCurveSlot& curve : m_CurveSlots) {
+      if (curve.slot < firstConstant || curve.slot >= valueCount) {
+         throw std::invalid_argument(std::format("Curve '{}' of an animation graph writes value {}, which is not a constant", curve.name, curve.slot));
+      }
+      if (curve.pose != NoAnimationNode && curve.pose >= m_Nodes.size()) {
+         throw std::invalid_argument(std::format("Curve '{}' of an animation graph is read from node {}, but there are only {}", curve.name, curve.pose, m_Nodes.size()));
       }
    }
    for (uint32_t i = 0; i < m_BlendSpaces.size(); ++i) {
@@ -523,6 +532,12 @@ CompiledAnimationGraph::GetTargetTransforms() const {
 }
 
 
+std::span<const AnimationCurveSlot>
+CompiledAnimationGraph::GetCurveSlots() const {
+   return m_CurveSlots;
+}
+
+
 std::span<const AnimationOneShot>
 CompiledAnimationGraph::GetOneShots() const {
    return m_OneShots;
@@ -681,7 +696,7 @@ public:
          return std::nullopt;
       }
       WarnAboutUnusedNodes(root, "Not connected to the output pose, so it does nothing");
-      return CompiledAnimationGraph(std::move(m_Nodes), rootNode, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks), std::move(m_BlendSpaces), std::move(m_StateMachines), std::move(m_IKs), std::move(m_TargetInputs), std::move(m_VectorInputs), std::move(m_TargetTransforms), std::move(m_OneShots));
+      return CompiledAnimationGraph(std::move(m_Nodes), rootNode, std::move(m_Clips), std::move(m_Inputs), std::move(m_Constants), std::move(m_ClipInputs), std::move(m_Masks), std::move(m_BlendSpaces), std::move(m_StateMachines), std::move(m_IKs), std::move(m_TargetInputs), std::move(m_VectorInputs), std::move(m_TargetTransforms), std::move(m_OneShots), std::move(m_CurveSlots));
    }
 
 private:
@@ -765,7 +780,7 @@ private:
          const uint32_t base = CompilePose(scope, *FindLinkedNode(scope, node.id, "base"), isAdditive);
          const uint32_t over = isLayer ? CompilePose(scope, *FindLinkedNode(scope, node.id, "layer"), isAdditive) : CompilePose(scope, *FindLinkedNode(scope, node.id, "additive"), true);
          compiled.inputs = {base, over};
-         compiled.value = CompileValue(scope, node, description, "weight");
+         compiled.value = CompileValue(scope, node, description, "weight", base);
          compiled.mask = CompileMask(node, description);
          return AddNode(std::move(compiled));
       }
@@ -819,7 +834,7 @@ private:
       const uint32_t base = CompilePose(scope, *FindLinkedNode(scope, node.id, "base"), compiled.isAdditive);
       const uint32_t action = CompilePose(scope, *FindLinkedNode(scope, node.id, "action"), properties.IsAdditive || compiled.isAdditive);
       compiled.inputs = {base, action};
-      compiled.value = CompileValue(scope, node, description, "weight");
+      compiled.value = CompileValue(scope, node, description, "weight", base);
       compiled.mask = CompileMask(node, description);
       compiled.oneShot = static_cast<uint32_t>(m_OneShots.size());
       m_OneShots.push_back(oneShot);
@@ -847,7 +862,6 @@ private:
          if (!properties.MiddleJoint.empty()) {
             ik.joints.push_back(properties.MiddleJoint);
          }
-         ik.targetRotationWeight = CompileValue(scope, node, description, "rotationWeight");
       } else if (node.type == AimIKNodeType) {
          const auto& properties = std::any_cast<const AimIKNode&>(node.properties);
          ik.solver = IKSolverKind::Aim;
@@ -891,7 +905,10 @@ private:
       compiled.kind = AnimationNodeKind::IK;
       // Validation has checked that the pose is linked, since it is required.
       compiled.inputs = {CompilePose(scope, *FindLinkedNode(scope, node.id, "input"), false), NoAnimationNode};
-      compiled.value = CompileValue(scope, node, description, "weight");
+      compiled.value = CompileValue(scope, node, description, "weight", compiled.inputs[0]);
+      if (ik.solver == IKSolverKind::TwoBone) {
+         ik.targetRotationWeight = CompileValue(scope, node, description, "rotationWeight", compiled.inputs[0]);
+      }
       compiled.ik = static_cast<uint32_t>(m_IKs.size());
       m_IKs.push_back(std::move(ik));
       return AddNode(std::move(compiled));
@@ -953,6 +970,26 @@ private:
       transform.rotation = AddConstants({0.0f, 0.0f, 0.0f, 1.0f});
       m_TargetTransforms.push_back(transform);
       return found->second;
+   }
+
+   // The slot a Curve node's value is written into, shared by every input that reads the same curve
+   // from the same pose (see AnimationCurveSlot).
+   uint32_t CompileCurve(Scope& scope, const Node& node, const uint32_t pose) {
+      scope.reached.insert(node.id);
+      const std::string& name = std::any_cast<const CurveNode&>(node.properties).Name;
+      if (name.empty()) {
+         Error(scope, node.id, {}, "Name the curve to read in the node's Name");
+         return 0;
+      }
+      const auto found = std::ranges::find_if(m_CurveSlots, [&](const AnimationCurveSlot& curve) {
+         return curve.name == name && curve.pose == pose;
+      });
+      if (found != m_CurveSlots.end()) {
+         return found->slot;
+      }
+      const uint32_t slot = AddConstants({0.0f});
+      m_CurveSlots.push_back({.name = name, .slot = slot, .pose = pose});
+      return slot;
    }
 
    // Adds constants in consecutive slots, and returns the first's.
@@ -1446,8 +1483,8 @@ private:
       const Node& from = *scope.graph.FindNode(source.link->from.node);
       scope.reached.insert(from.id);
       if (from.type != GraphInputNodeType) {
-         // Graph inputs are the only nodes that give Floats, Bools and clips, and IK nodes take
-         // Target Transforms' outputs before asking here.
+         // Graph inputs are the only other nodes that give Floats, Bools and clips: Curve nodes and
+         // Target Transforms are dealt with before asking here.
          Error(scope, node.id, std::string(pinName), std::format("The animation graph compiler cannot take a value from a '{}' node", from.type));
          return nullptr;
       }
@@ -1487,13 +1524,19 @@ private:
       return static_cast<uint32_t>(m_Clips.size() - 1);
    }
 
-   // The slot an input reads its value from: a graph input's, if a graph input node is linked into
-   // it, or else a constant's, holding the value written on the node (a Bool as 1 or 0).
+   // The slot an input reads its value from: a graph input's or a curve's, if a node of either is
+   // linked into it, or else a constant's, holding the value written on the node (a Bool as 1 or 0).
    // Resolved here, once, so that playing the graph only ever reads slots.
-   uint32_t CompileValue(Scope& scope, const Node& node, const NodeDescription& description, const std::string_view pinName) {
+   //
+   // curvePose is the node whose pose a curve is read from, for the weight of a node that builds on
+   // that pose (see AnimationCurveSlot).
+   uint32_t CompileValue(Scope& scope, const Node& node, const NodeDescription& description, const std::string_view pinName, const uint32_t curvePose = NoAnimationNode) {
       const PinDescription& pin = *description.FindPin(pinName);
       const PinSource source = ResolveInput(scope.graph, node.id, description, pin);
       if (source.IsLinked()) {
+         if (const Node& from = *scope.graph.FindNode(source.link->from.node); from.type == CurveNodeType) {
+            return CompileCurve(scope, from, curvePose);
+         }
          const GraphInputNode* input = FindLinkedGraphInput(scope, node, source, pinName);
          if (input == nullptr) {
             return 0;
@@ -1548,6 +1591,7 @@ private:
    std::vector<std::string> m_TargetInputs;
    std::vector<AnimationVectorInput> m_VectorInputs;
    std::vector<AnimationTargetTransform> m_TargetTransforms;
+   std::vector<AnimationCurveSlot> m_CurveSlots;
    std::vector<AnimationOneShot> m_OneShots;
    // The Target Transform nodes compiled so far, by the graph they are in and their id there.
    std::map<std::pair<const Graph*, NodeId>, uint32_t> m_TargetTransformIndices;

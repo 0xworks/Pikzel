@@ -505,6 +505,7 @@ The alternative was to generate a native function per field as well, as engines 
 public readonly partial struct Animator {
    public void SetInput(string name, float value) { ... }   // and bool, Vector3, Quaternion
    public bool TryGetInput(string name, out float value) { ... }   // and Vector3, Quaternion
+   public float GetCurve(string name) { ... }   // of the pose last made; 0 if it has none of that name
    public void FireTrigger(string name) { ... }
    public void SetTarget(string name, Entity target) { ... }
    public void SetTargetTransform(string name, Vector3 position, Quaternion rotation) { ... }   // a fixed place in the world instead; ClearTargetTransform removes it

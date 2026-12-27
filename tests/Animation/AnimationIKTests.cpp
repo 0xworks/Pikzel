@@ -3,6 +3,7 @@
 #include "Pikzel/Animation/AnimationIK.h"
 #include "Pikzel/Animation/AnimationNodes.h"
 #include "Pikzel/Animation/Clip.h"
+#include "Pikzel/Animation/Curves.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Graph/Graph.h"
 #include "Pikzel/Graph/NodeRegistry.h"
@@ -470,4 +471,40 @@ TEST_CASE("CCD and DLS IK nodes compile with their settings, and reach within th
    const rtm::vector4f limited = EvaluateHand(instance, skeleton, {.chains = chains, .jointLimits = limits});
    CHECK_THAT(rtm::vector_distance3(limited, shoulder), WithinAbs(1.2f, 0.02f));
    CHECK_FALSE(instance.GetIKStates()[0].isReached);
+}
+
+
+TEST_CASE("An IK node's weights follow curves of its input in the same update", "[animation][graph][ik][curves]") {
+   IKGraphFixture fixture;
+   const pk::NodeId rest = fixture.AddRestPose();
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {fixture.AddInputNode("time", "Float"), std::string(pk::GraphInputNodePin)}, {rest, "time"}));
+   const pk::NodeId ik = fixture.AddTwoBoneIK(rest, 0.0f);
+   const pk::NodeId curve = pk::CreateNode(fixture.graph, fixture.registry, pk::CurveNodeType);
+   std::any_cast<pk::CurveNode&>(fixture.graph.FindNode(curve)->properties).Name = "Reach";
+   // The rotation weight shares the weight's slot.
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {curve, "value"}, {ik, "weight"}));
+   REQUIRE(pk::CreateLink(fixture.graph, fixture.registry, {curve, "value"}, {ik, "rotationWeight"}));
+   fixture.LinkToOutput(ik);
+   const std::optional<pk::CompiledAnimationGraph> compiled = fixture.Compile();
+   REQUIRE(compiled.has_value());
+   CHECK(compiled->GetCurveSlots().size() == 1);
+
+   const pk::Skeleton skeleton = MakeArmSkeleton();
+   // A clip that holds the skeleton at rest, whose curve goes from 0 to 1.
+   const pk::Clip clip(1.0f, 2, std::vector<pk::ClipJoint>(4), {}, {}, {}, {}, {}, false, {}, {{.name = "Reach", .values = {0.0f, 1.0f}}});
+   const std::array<const pk::Clip*, 1> clips = {&clip};
+   const std::vector<pk::ResolvedIKChain> chains = pk::ResolveIKChains(compiled->GetIKs(), skeleton);
+   const std::vector<std::optional<rtm::vqvf>> targets = MakeTargets();
+   std::array<rtm::vqvf, 4> pose{};
+   pk::AnimationGraphInstance instance(*compiled);
+   const auto play = [&](const float time) {
+      REQUIRE(instance.SetInput("time", time));
+      instance.Update(clips, 0.0f);
+      instance.EvaluatePose(clips, skeleton, pose, {}, {.chains = chains, .targets = targets});
+      return instance.GetIKStates()[0].status;
+   };
+   CHECK(play(0.0f) == pk::IKNodeStatus::Skipped);
+   CHECK(play(1.0f) == pk::IKNodeStatus::Solved);
+   CHECK_THAT(instance.InspectNodes()[compiled->GetRoot()].blendWeight.value(), WithinAbs(1.0f, 1e-4f));
+   CHECK(play(0.0f) == pk::IKNodeStatus::Skipped);
 }

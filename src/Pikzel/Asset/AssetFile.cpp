@@ -57,7 +57,7 @@ namespace {
 // 34: animation graph Play Clips' Mirror slot.
 // 35: animation graph Two-Bone IK nodes' rotation weight slot.
 // 36: meshes' levels of detail.
-constexpr uint32_t s_AssetFileVersion = 37;
+constexpr uint32_t s_AssetFileVersion = 39;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -997,6 +997,12 @@ WriteData(BinaryWriter& writer, const AnimationGraphAsset& asset) {
       writer.Write(oneShot.blendOutDuration);
       writer.Write(static_cast<uint8_t>(oneShot.isAdditive));
    }
+   writer.WriteCount(graph.GetCurveSlots().size());
+   for (const AnimationCurveSlot& curve : graph.GetCurveSlots()) {
+      writer.WriteString(curve.name);
+      writer.Write(curve.slot);
+      writer.Write(curve.pose);
+   }
 }
 
 
@@ -1158,9 +1164,16 @@ ReadData(BinaryReader& reader, AnimationGraphAsset& asset) {
       oneShot.blendOutDuration = reader.Read<float>();
       oneShot.isAdditive = ReadFlag(reader);
    }
+   // A curve is at least its name's length, its slot and its pose.
+   std::vector<AnimationCurveSlot> curveSlots(reader.ReadCount(3 * sizeof(uint32_t)));
+   for (AnimationCurveSlot& curve : curveSlots) {
+      curve.name = reader.ReadString();
+      curve.slot = reader.Read<uint32_t>();
+      curve.pose = reader.Read<uint32_t>();
+   }
 
    try {
-      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks), std::move(blendSpaces), std::move(stateMachines), std::move(iks), std::move(targetInputs), std::move(vectorInputs), std::move(targetTransforms), std::move(oneShots));
+      asset.graph = CompiledAnimationGraph(std::move(nodes), root, std::move(clips), std::move(inputs), std::move(constants), std::move(clipInputs), std::move(masks), std::move(blendSpaces), std::move(stateMachines), std::move(iks), std::move(targetInputs), std::move(vectorInputs), std::move(targetTransforms), std::move(oneShots), std::move(curveSlots));
    } catch (const std::invalid_argument& e) {
       throw std::runtime_error(std::format("Corrupt data: {}", e.what()));
    }
