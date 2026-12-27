@@ -69,7 +69,8 @@ FindEntityIcons(const Scene& scene, const EntityIconView& view) {
    scene.Each<const SkyLight>(add);
    scene.Each<const AudioEmitter>(add);
    scene.Each<const AudioListener>(add);
-   std::ranges::sort(entities, {}, &Entity::GetHandle);
+   // A lambda, as GCC's optimised build gives a false array bounds warning for &Entity::GetHandle here.
+   std::ranges::sort(entities, {}, [](const Entity entity) { return entity.GetHandle(); });
    const auto repeated = std::ranges::unique(entities);
    entities.erase(repeated.begin(), repeated.end());
 
