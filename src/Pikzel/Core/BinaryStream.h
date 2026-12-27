@@ -83,7 +83,10 @@ public:
       const uint32_t count = ReadCount(sizeof(T));
       std::vector<T> values(count);
       const std::span<const std::byte> bytes = ReadBytes(std::size_t{count} * sizeof(T));
-      std::memcpy(values.data(), bytes.data(), bytes.size());
+      // An empty vector's data() may be null, which memcpy does not allow even for no bytes.
+      if (!values.empty()) {
+         std::memcpy(values.data(), bytes.data(), bytes.size());
+      }
       return values;
    }
 
