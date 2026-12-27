@@ -113,7 +113,7 @@ SolveFabrik(const std::span<rtm::vqvf> chain, const FabrikSettings& settings) {
       return rtm::vector_normalize3(rtm::vector_sub(chain[i + 1].translation, chain[i].translation), rtm::vector_set(0.0f, 1.0f, 0.0f));
    };
 
-   const rtm::vector4f root = positions[0];
+   const rtm::vector4f root = chain[0].translation;
    const rtm::vector4f target = settings.target;
    uint32_t iterations = 0;
    if (rtm::vector_distance3(root, target) >= totalLength) {
