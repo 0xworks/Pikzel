@@ -98,6 +98,9 @@ public class SkeletonScript : Script {
 public class AnimationEventScript : Script {
    protected override void OnAnimationEvent(AnimationEvent animationEvent) {
       Log.Info($"AnimationEvent {Entity.Name} {animationEvent.Kind} {animationEvent.Name} clip={animationEvent.Clip}");
+      if (animationEvent.Kind == AnimationEventKind.StateEntered) {
+         Log.Info($"TimeInState {(int)MathF.Round(animationEvent.TimeInState * 1000.0f)} ms");
+      }
    }
 }
 

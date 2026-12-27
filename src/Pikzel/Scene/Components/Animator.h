@@ -35,6 +35,12 @@ struct AnimationEvent {
    std::string name;
    // The clip a clip event came from. Null for a state's events.
    AssetId clip;
+   // For a state entered, how much of the update it has already played, in seconds of game time:
+   // the whole update, or, if the state left played to its end first (an inertialized At End
+   // transition), the rest of it. Gameplay that takes over from a move's root motion as the move
+   // ends moves the character for this long, or it would stand still for the rest of the frame.
+   // 0 for the other kinds.
+   float timeInState = 0.0f;
 };
 
 // Plays a clip on a skeleton (a SkeletonPose). It goes on the entity that is the character:

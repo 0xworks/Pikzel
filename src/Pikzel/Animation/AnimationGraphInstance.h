@@ -209,13 +209,16 @@ enum class AnimationGraphEventKind : uint8_t {
 // Something that happened in an update. A clip event names its clip, as a clip slot (whose clip
 // is the instance's GetClips()[clip]), and the event, as an index into that clip's events. A
 // state event names its state machine, as an index into the compiled graph's, and the state, as
-// an index into that state machine's states.
+// an index into that state machine's states. A state entered also says how much of the update, in
+// seconds, it has already played: all of it, unless the update was split where the state left
+// ended (an inertialized At End transition). It is 0 for the other kinds.
 struct AnimationGraphEvent {
    AnimationGraphEventKind kind = AnimationGraphEventKind::Clip;
    uint32_t clip = 0;
    uint32_t event = 0;
    uint32_t stateMachine = 0;
    uint32_t state = 0;
+   float timeInState = 0.0f;
 
    bool operator==(const AnimationGraphEvent&) const = default;
 };

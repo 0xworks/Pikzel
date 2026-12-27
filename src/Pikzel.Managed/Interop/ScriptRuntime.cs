@@ -253,7 +253,7 @@ internal static unsafe class ScriptRuntime {
             AnimationEventData* animationEvent = &events->AnimationEvents[i];
             if (s_instances.TryGetValue(animationEvent->Receiver, out Instance? instance) && !instance.IsDisabled) {
                string name = Encoding.UTF8.GetString(events->Text + animationEvent->NameOffset, animationEvent->NameLength);
-               RunAnimationEvent(instance, new AnimationEvent(animationEvent->Kind, name, animationEvent->Clip));
+               RunAnimationEvent(instance, new AnimationEvent(animationEvent->Kind, name, animationEvent->Clip, animationEvent->TimeInState));
             }
          }
          for (int i = 0; i < events->PhysicsEventCount; ++i) {

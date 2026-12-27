@@ -1104,7 +1104,7 @@ AnimationGraphInstance::UpdateStateMachine(const AnimationGraphNode& node, const
          }
          Restart(machine.states[starting.target].node, time);
          state.hasLastPose = false;
-         m_Events.push_back({.kind = AnimationGraphEventKind::StateEntered, .stateMachine = node.stateMachine, .state = starting.target});
+         m_Events.push_back({.kind = AnimationGraphEventKind::StateEntered, .stateMachine = node.stateMachine, .state = starting.target, .timeInState = std::abs(deltaTime) - leftTime});
          if (isInertialized) {
             // A cut, for the first pass: the state left is exited now, and from here on only the
             // state entered plays. What is left of the transition is the offset, measured in the

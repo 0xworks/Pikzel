@@ -76,7 +76,7 @@ internal struct AnimationEventData {
    public int NameOffset;
    public int NameLength;
    public AnimationEventKind Kind;
-   public int Reserved;
+   public float TimeInState;
 }
 
 // Matches Pikzel::ScriptPhysicsEventKind.

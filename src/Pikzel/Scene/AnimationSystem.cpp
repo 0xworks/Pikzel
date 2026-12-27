@@ -665,7 +665,8 @@ AnimationSystem::Evaluate(const Scene& scene, const Character& character, const 
       }
 
       // The Animator's speed scales the graph's time, as it scales its clip's.
-      instance.Update(player.clips, deltaTime * animator.Speed * animator.PlaybackRate);
+      const float graphSpeed = animator.Speed * animator.PlaybackRate;
+      instance.Update(player.clips, deltaTime * graphSpeed);
       animator.RootMotion = instance.GetRootMotion();
       if (!animator.WarpTargets.empty()) {
          for (const AnimationGraphWarp& warp : instance.GetWarps()) {
@@ -682,7 +683,9 @@ AnimationSystem::Evaluate(const Scene& scene, const Character& character, const 
             animator.Events.push_back({.name = player.clips[event.clip]->GetEvents()[event.event].name, .clip = player.shownClips[event.clip]});
          } else {
             const AnimationEventKind kind = event.kind == AnimationGraphEventKind::StateEntered ? AnimationEventKind::StateEntered : AnimationEventKind::StateExited;
-            animator.Events.push_back({.kind = kind, .name = graph.GetStateMachines()[event.stateMachine].states[event.state].name});
+            // Back from the graph's time to the game's. Stopped, no time has passed in either.
+            const float timeInState = graphSpeed != 0.0f ? event.timeInState / std::abs(graphSpeed) : 0.0f;
+            animator.Events.push_back({.kind = kind, .name = graph.GetStateMachines()[event.stateMachine].states[event.state].name, .timeInState = timeInState});
          }
       }
 

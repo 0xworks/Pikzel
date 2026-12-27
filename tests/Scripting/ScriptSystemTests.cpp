@@ -1,3 +1,4 @@
+#include "Pikzel/Animation/AnimationGraph.h"
 #include "Pikzel/Animation/Clip.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetManager.h"
@@ -713,6 +714,42 @@ TEST_CASE("Scripts are told of their Animator's events, in the frame it passes t
                                                          "AnimationEvent Walker Clip Step clip=" + clip,
                                                          "AnimationEvent Walker Clip Plant clip=" + clip,
                                                       }));
+}
+
+
+TEST_CASE("Scripts are told how much of the frame a state entered has played", "[Scripting][Animation]") {
+   ScriptFixture fixture;
+   const LogCapture capture;
+   const AssetId skeletonId{.High = 9, .Low = 2};
+   const AssetId clipId{.High = 9, .Low = 3};
+   const AssetId graphId{.High = 9, .Low = 4};
+   fixture.assets.Add(skeletonId, SkeletonAsset{.name = "Single", .skeleton = Skeleton({"Root"}, {NoParent}, {rtm::vqv_set(rtm::quat_identity(), rtm::vector_zero(), rtm::vector_set(1.0f))})});
+   fixture.assets.Add(clipId, ClipAsset{.name = "Move", .skeleton = skeletonId, .clip = Clip(0.5f, 2, {ClipJoint{}}, {}, {}, {})});
+   // A move of half a second, played once, that cuts to running at its very end.
+   const AnimationGraphNode move{.clip = 0, .value = 0, .state = 0, .isLooping = false};
+   const AnimationGraphNode run{.clip = 0, .value = 0, .state = 1};
+   const AnimationGraphNode machine{.kind = AnimationNodeKind::StateMachine, .stateMachine = 0};
+   const AnimationStateMachine states{
+      .states = {{.node = 0, .firstTransition = 0, .transitionCount = 1, .name = "Move"}, {.node = 1, .firstTransition = 1, .name = "Run"}},
+      .transitions = {{.target = 1, .duration = 0.2f, .blend = TransitionBlend::Inertialize, .isAtEnd = true}},
+      .firstAnyStateTransition = 1,
+      .firstEntryTransition = 1,
+   };
+   fixture.assets.Add(graphId, AnimationGraphAsset{.name = "Moves", .graph = CompiledAnimationGraph({move, run, machine}, 2, {clipId}, {}, {1.0f}, {}, {}, {}, {states})});
+   Scene& scene = fixture.GetScene();
+   const Entity runner = scene.CreateEntity("Runner");
+   scene.Add<SkeletonPose>(runner, SkeletonPose{.Skeleton = skeletonId});
+   // At twice the speed, the move takes 0.25 s of game time.
+   scene.Add<Animator>(runner, Animator{.Graph = graphId, .Speed = 2.0f});
+   scene.Add<Script>(runner, Script{.ClassName = "Tests.AnimationEventScript"});
+
+   // The third frame of 0.1 s plays the move's last 0.05 s, then running for 0.05 s: game time,
+   // not the graph's, which is twice that.
+   for (int frame = 0; frame < 3; ++frame) {
+      CHECK(capture.GetMessages("TimeInState ").empty());
+      fixture.Frame({}, 0.1f);
+   }
+   CHECK_THAT(capture.GetMessages("TimeInState "), Equals(std::vector<std::string>{"TimeInState 50 ms"}));
 }
 
 

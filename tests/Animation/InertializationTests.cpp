@@ -429,6 +429,10 @@ TEST_CASE("An inertialized At End transition splits the update its state ends in
    CHECK(player.Inspect().currentState == 0u);
    CHECK_THAT(rtm::vector_get_x(player.instance.GetRootMotion().translation), WithinAbs(0.25f, 1e-4f));
    CHECK_THAT(rtm::vector_get_z(player.instance.GetRootMotion().translation), WithinAbs(0.15f, 1e-4f));
+   // The event says how long the walk has played, for gameplay that takes over from here.
+   const auto entered = std::ranges::find(player.instance.GetEvents(), pk::AnimationGraphEventKind::StateEntered, &pk::AnimationGraphEvent::kind);
+   REQUIRE(entered != player.instance.GetEvents().end());
+   CHECK_THAT(entered->timeInState, WithinAbs(0.15f, 1e-4f));
 }
 
 

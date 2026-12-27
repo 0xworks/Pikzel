@@ -23,10 +23,11 @@ public enum AnimationEventKind : int {
 //       }
 //    }
 public readonly struct AnimationEvent {
-   internal AnimationEvent(AnimationEventKind kind, string name, AssetId clip) {
+   internal AnimationEvent(AnimationEventKind kind, string name, AssetId clip, float timeInState) {
       Kind = kind;
       Name = name;
       Clip = clip;
+      TimeInState = timeInState;
    }
 
    public AnimationEventKind Kind { get; }
@@ -35,6 +36,11 @@ public readonly struct AnimationEvent {
    // The clip a clip event came from, which tells apart the same event in two clips a graph
    // blends. Null for a state's events.
    public AssetId Clip { get; }
+   // For a state entered, how much of this frame it has already played, in seconds: all of it, or
+   // only what was left once the state before it had played to its end (an At End transition that
+   // inertializes). A script that takes over from a clip's root motion as the clip ends moves the
+   // entity for this long, or it stands still for the rest of the frame. 0 for other events.
+   public float TimeInState { get; }
 
    public override string ToString() => $"{Kind} {Name}";
 }

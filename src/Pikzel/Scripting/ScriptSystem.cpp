@@ -334,6 +334,7 @@ ScriptSystem::AddAnimationEvents(const Scene& scene) {
             .nameOffset = ToCount(m_EventText.size()),
             .nameLength = ToCount(event.name.size()),
             .kind = static_cast<ScriptAnimationEventKind>(event.kind),
+            .timeInState = event.timeInState,
          });
          m_EventText += event.name;
       }

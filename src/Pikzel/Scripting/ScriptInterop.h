@@ -240,13 +240,14 @@ enum class ScriptAnimationEventKind : int32_t {
 // or a state's, is nameLength bytes of UTF-8 at nameOffset in ScriptEvents::text, rather than a
 // pointer into the Animator, so that a handler removing the Animator cannot leave later events
 // pointing at freed memory. clip is the clip a clip event came from, and null for a state's.
+// timeInState is AnimationEvent::timeInState.
 struct ScriptAnimationEvent {
    uint64_t receiver = 0;
    ScriptGuid clip;
    int32_t nameOffset = 0;
    int32_t nameLength = 0;
    ScriptAnimationEventKind kind = ScriptAnimationEventKind::Clip;
-   int32_t reserved = 0;
+   float timeInState = 0.0f;
 };
 
 static_assert(offsetof(ScriptAnimationEvent, nameOffset) == 24 && offsetof(ScriptAnimationEvent, kind) == 32 && sizeof(ScriptAnimationEvent) == 40, "ScriptAnimationEvent must have no hidden padding");

@@ -361,7 +361,7 @@ TEST_CASE("A state machine cross-fades between states when a transition's condit
    instance.SetInput("strafing", true);
    instance.Update(clips.For(instance), 0.5f);
    REQUIRE(instance.GetEvents().size() == 1);
-   CHECK(instance.GetEvents()[0] == pk::AnimationGraphEvent{.kind = pk::AnimationGraphEventKind::StateEntered, .stateMachine = 0, .state = 1});
+   CHECK(instance.GetEvents()[0] == pk::AnimationGraphEvent{.kind = pk::AnimationGraphEventKind::StateEntered, .stateMachine = 0, .state = 1, .timeInState = 0.5f});
    CHECK(InspectMachine(instance).nextState == 1u);
    CHECK_THAT(InspectMachine(instance).transitionProgress, WithinAbs(0.5f, s_Tolerance));
    instance.EvaluatePose(clips.For(instance), skeleton, pose);
@@ -949,7 +949,7 @@ TEST_CASE("An Interruptible transition is interrupted, fading from the pose it s
    // jump fades in over the pose held at x = 6. The jump has played 0.5 s, to x = 1.
    REQUIRE(instance.GetEvents().size() == 2);
    CHECK(instance.GetEvents()[0] == pk::AnimationGraphEvent{.kind = pk::AnimationGraphEventKind::StateExited, .stateMachine = 0, .state = 0});
-   CHECK(instance.GetEvents()[1] == pk::AnimationGraphEvent{.kind = pk::AnimationGraphEventKind::StateEntered, .stateMachine = 0, .state = 2});
+   CHECK(instance.GetEvents()[1] == pk::AnimationGraphEvent{.kind = pk::AnimationGraphEventKind::StateEntered, .stateMachine = 0, .state = 2, .timeInState = 0.5f});
    const pk::AnimationNodeState machineState = InspectMachine(instance);
    CHECK(machineState.currentState == 1u);
    CHECK(machineState.nextState == 2u);
