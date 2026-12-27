@@ -19,6 +19,8 @@ target_sources(
       Autosave.cpp
       DocumentFile.h
       DocumentFile.cpp
+      EditorCamera.h
+      EditorCamera.cpp
       EditorContext.h
       EditorContext.cpp
       EntityClipboard.h
@@ -26,6 +28,8 @@ target_sources(
       EntityCommands.cpp
       EntityEdits.h
       EntityEdits.cpp
+      EntityFraming.h
+      EntityFraming.cpp
       EntityPicking.h
       EntityPicking.cpp
       EntitySelection.h
@@ -64,8 +68,6 @@ target_sources(
       EditorDocument.cpp
       EditorSettingsFile.h
       EditorSettingsFile.cpp
-      EditorCamera.h
-      EditorCamera.cpp
       EntityCommandControls.h
       EntityCommandControls.cpp
       FileChangeControls.h

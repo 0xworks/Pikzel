@@ -54,6 +54,11 @@ public:
    // how close zooming gets to the target, and how fast flying goes, from the sphere's size.
    void FrameSphere(const rtm::vector4f& center, float radius);
 
+   // Looks at a sphere so that it fills the view, from the side the camera is already on, as when an
+   // entity in the scene is framed. Flying keeps its speed, which suits the scene rather than whatever
+   // was framed in it: framing a teapot in a cathedral should not leave the camera crawling.
+   void FocusSphere(const rtm::vector4f& center, float radius);
+
    rtm::vector4f GetPosition() const;
    rtm::vector4f GetForward() const;
    rtm::matrix4x4f GetViewMatrix() const;

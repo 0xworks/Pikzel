@@ -121,12 +121,18 @@ EditorCamera::Zoom(const float scroll) {
 
 void
 EditorCamera::FrameSphere(const rtm::vector4f& center, const float radius) {
+   FocusSphere(center, radius);
+   m_DefaultFlySpeed = m_Distance * s_FlySpeedFraction;
+   m_FlySpeed = m_DefaultFlySpeed;
+}
+
+
+void
+EditorCamera::FocusSphere(const rtm::vector4f& center, const float radius) {
    m_Target = center;
    // Far enough back for the sphere to fill the view vertically, with a margin.
    m_Distance = 1.1f * radius / std::sin(m_VerticalFov / 2.0f);
    m_MinDistance = m_Distance * s_MinDistanceFraction;
-   m_DefaultFlySpeed = m_Distance * s_FlySpeedFraction;
-   m_FlySpeed = m_DefaultFlySpeed;
 }
 
 

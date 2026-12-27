@@ -1909,36 +1909,49 @@ SceneRenderer::BindEnvironment(const EnvironmentMaps& maps) {
 std::optional<BoundingBox>
 SceneRenderer::ComputeBounds(const Scene& scene) const {
    std::optional<BoundingBox> bounds;
-   scene.Each<const MeshInstance, const WorldTransform>([&](const Entity entity, const MeshInstance& instance, const WorldTransform& world) {
-      const auto slot = m_Meshes.find(instance.Mesh);
-      if (slot == m_Meshes.end() || !slot->second.resource) {
-         return;
-      }
-      const GpuMesh& mesh = *slot->second.resource;
-
-      // A skinned mesh is where its skeleton's pose puts it.
-      if (mesh.skin) {
-         const auto [poseEntity, pose] = FindSkeletonPose(scene, entity, mesh.skin->skeleton);
-         if (pose == nullptr || !CanPose(*mesh.skin, pose->ModelPose)) {
-            return;
-         }
-         const rtm::matrix3x4f& poseWorld = scene.Get<WorldTransform>(poseEntity).Matrix;
-         if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(poseWorld))))) {
-            return;
-         }
-         if (const std::optional<BoundingBox> skinnedBounds = ComputeSkinnedBounds(*mesh.skin, pose->ModelPose)) {
-            GrowBounds(bounds, TransformBounds(*skinnedBounds, poseWorld));
-         }
-         return;
-      }
-
-      if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(world.Matrix))))) {
-         return;
-      }
-      for (const GpuSubmesh& submesh : mesh.submeshes) {
-         GrowBounds(bounds, TransformBounds(submesh.bounds, world.Matrix));
+   scene.Each<const MeshInstance>([&](const Entity entity, const MeshInstance&) {
+      if (const std::optional<BoundingBox> meshBounds = ComputeBounds(scene, entity)) {
+         GrowBounds(bounds, *meshBounds);
       }
    });
+   return bounds;
+}
+
+
+std::optional<BoundingBox>
+SceneRenderer::ComputeBounds(const Scene& scene, const Entity entity) const {
+   const MeshInstance* instance = scene.TryGet<MeshInstance>(entity);
+   if (instance == nullptr) {
+      return std::nullopt;
+   }
+   const auto slot = m_Meshes.find(instance->Mesh);
+   if (slot == m_Meshes.end() || !slot->second.resource) {
+      return std::nullopt;
+   }
+   const GpuMesh& mesh = *slot->second.resource;
+
+   // A skinned mesh is where its skeleton's pose puts it.
+   if (mesh.skin) {
+      const auto [poseEntity, pose] = FindSkeletonPose(scene, entity, mesh.skin->skeleton);
+      if (pose == nullptr || !CanPose(*mesh.skin, pose->ModelPose)) {
+         return std::nullopt;
+      }
+      const rtm::matrix3x4f& poseWorld = scene.Get<WorldTransform>(poseEntity).Matrix;
+      if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(poseWorld))))) {
+         return std::nullopt;
+      }
+      const std::optional<BoundingBox> skinnedBounds = ComputeSkinnedBounds(*mesh.skin, pose->ModelPose);
+      return skinnedBounds ? std::optional(TransformBounds(*skinnedBounds, poseWorld)) : std::nullopt;
+   }
+
+   const rtm::matrix3x4f& world = scene.Get<WorldTransform>(entity).Matrix;
+   if (IsFlattening(rtm::scalar_cast(rtm::matrix_determinant(GetLinearPart(world))))) {
+      return std::nullopt;
+   }
+   std::optional<BoundingBox> bounds;
+   for (const GpuSubmesh& submesh : mesh.submeshes) {
+      GrowBounds(bounds, TransformBounds(submesh.bounds, world));
+   }
    return bounds;
 }
 

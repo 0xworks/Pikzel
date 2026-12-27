@@ -68,6 +68,7 @@ Within `src/PikzelEd`, the code that changes a document but draws nothing is a s
 | `InputPanel` | `PikzelEd/Panels/InputPanel.h` | Shows the game's input actions and devices live (see [Input.md](Input.md#in-the-editor)). |
 | `PropertiesPanel` | `PikzelEd/Panels/PropertiesPanel.h` | Shows and edits the active entity's components. |
 | `EditorCamera` | `PikzelEd/EditorCamera.h` | The viewport camera, which orbits or flies; independent of ImGui. |
+| `ComputeFramingBounds` | `PikzelEd/EntityFraming.h` | What to point the camera at to see a set of entities. |
 | `EditorSettingsFile` | `PikzelEd/EditorSettingsFile.h` | What the editor saves in `PikzelEd.ini` beside ImGui's layout: which panels are open, the viewport's exposure and the code editor. |
 | `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open, save and folder dialogs. |
 | `GamePackaging` | `PikzelEd/GamePackaging.h` | File > Package Game: asking where, waiting for the assets and scripts to catch up, and showing the progress and outcome (see [Packaging](Player.md#packaging)). |
@@ -199,8 +200,11 @@ Camera input comes from an invisible button covering the panel. Once a drag star
 | Right button + Q/E | Fly down, up |
 | Right button + Shift | Fly faster |
 | Right button + wheel | Change flying speed |
+| F | Frame the selection: look at it from the side the camera is on, so that it fills the view |
 
 Orbiting suits looking at an object. On its own it gets stuck inside a large scene such as Sponza: each wheel notch moves a fixed fraction of the remaining distance to the target, and panning moves the target at a speed proportional to that distance, so close to the target both slow to nothing. Two things fix this. Zooming in stops at a minimum distance, and further notches push the target ahead of the camera, so the wheel always moves it forward. Flying, as in most editors, keeps the camera where it is while turning and carries the target along in front of it, so leaving fly mode orbits around a point just ahead. The minimum distance and the starting flying speed are fractions of the distance the scene was framed from, so they suit both small models and large scenes.
+
+**Framing.** F works while the viewport is hovered or focused, as W, E and R do for the gizmo, and frames every selected entity with its descendants (`ComputeFramingBounds`): the box around their meshes, as they are posed now, or, where there are none, as for a light or an empty entity that groups several, a box a metre wide around each. With nothing selected it frames every mesh in the scene, or every entity if there are none, which is the way back after getting lost. It keeps the camera's direction and its flying speed, which suits the scene rather than what was framed. F does nothing through the game camera, where the editor camera would move unseen, and a playing game that has the keyboard gets the key instead.
 
 **Toasts.** Messages the user should see but need not answer, such as that unsaved changes were recovered, appear over the top-left of the viewport, under its toolbar, and fade after a few seconds (`Toasts`, drawn by `ViewportPanel`). A popup would make the user stop and click; the console alone is easily missed. One under the mouse stays until the mouse leaves, so a long message can be read to the end. Toasts are drawn with the window's draw list, not as ImGui windows or items, so they never take the mouse: a click on one still reaches the viewport underneath. Each is also logged, so a toast missed while looking elsewhere is still in the console. Only the scene's viewport shows them; the prefab editor's does not. While the viewport is not drawn, because it is closed or another panel's tab is in front of it, `Editor::DrawUi` draws them over the top of the editor instead. A toast's time starts when it is first drawn, so one shown while the editor is minimised is waiting when it comes back.
 

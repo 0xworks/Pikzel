@@ -11,6 +11,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
 #include "PikzelEd/EntityEdits.h"
+#include "PikzelEd/EntityFraming.h"
 #include "PikzelEd/EntityPicking.h"
 #include "PikzelEd/Toasts.h"
 #include "PikzelImGui/AssetDragDrop.h"
@@ -99,6 +100,25 @@ ProjectToImage(const rtm::vector4f& point, const rtm::matrix4x4f& viewProjection
    }
    return ImVec2(position.x + (0.5f + 0.5f * rtm::vector_get_x(clip) / w) * size.x, position.y + (0.5f - 0.5f * rtm::vector_get_y(clip) / w) * size.y);
 }
+
+
+// The radius of a sphere around a box, for the camera to frame. Never zero, which it could not look at.
+float
+GetRadius(const BoundingBox& bounds) {
+   return std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds.max, bounds.min))), 1e-3f);
+}
+
+
+rtm::vector4f
+GetCenter(const BoundingBox& bounds) {
+   return rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f);
+}
+
+
+// How close the near plane is, as a fraction of the radius of what is framed. With reversed-Z and an
+// infinite far plane it can be very close without hurting depth precision much. Scaling it keeps
+// tiny and huge scenes alike usable.
+constexpr float s_NearDistanceFraction = 1e-3f;
 
 
 // Appends entity and all its descendants to entities.
@@ -521,13 +541,38 @@ ViewportPanel::UpdateBoxSelect(const EditorContext& context, const bool isActive
 
 void
 ViewportPanel::FrameBounds(const BoundingBox& bounds) {
-   const rtm::vector4f center = rtm::vector_mul(rtm::vector_add(bounds.min, bounds.max), 0.5f);
-   const float radius = std::max(0.5f * static_cast<float>(rtm::vector_length3(rtm::vector_sub(bounds.max, bounds.min))), 1e-3f);
-   m_Camera.FrameSphere(center, radius);
-   // With reversed-Z and an infinite far plane, the near plane can be very close without
-   // hurting depth precision much. Scaling it with the scene keeps tiny and huge scenes alike
-   // usable.
-   m_NearDistance = radius * 1e-3f;
+   const float radius = GetRadius(bounds);
+   m_Camera.FrameSphere(GetCenter(bounds), radius);
+   m_NearDistance = radius * s_NearDistanceFraction;
+}
+
+
+void
+ViewportPanel::FrameSelection(const Scene& scene) {
+   std::vector<Entity> framed = GetTopmostEntities(scene, m_Selection.GetEntities());
+   std::optional<BoundingBox> bounds;
+   if (framed.empty()) {
+      // The meshes alone, if there are any: a sun or an empty entity far away would make them tiny.
+      bounds = m_SceneRenderer.ComputeBounds(scene);
+      scene.Each<const Hierarchy>([&](const Entity entity, const Hierarchy& hierarchy) {
+         if (hierarchy.Parent.IsNull()) {
+            framed.push_back(entity);
+         }
+      });
+   }
+   if (!bounds) {
+      bounds = ComputeFramingBounds(scene, framed, [&](const Entity entity) {
+         return m_SceneRenderer.ComputeBounds(scene, entity);
+      });
+   }
+   if (!bounds) {
+      return;
+   }
+   const float radius = GetRadius(*bounds);
+   m_Camera.FocusSphere(GetCenter(*bounds), radius);
+   // Something small in a large scene may be nearer than the scene's near plane. It is never moved
+   // further away, as the camera may go on from something large to something small without framing it.
+   m_NearDistance = std::min(m_NearDistance, radius * s_NearDistanceFraction);
 }
 
 
@@ -608,7 +653,7 @@ ViewportPanel::OnImGui(EditorContext& context) {
    // The gizmo is drawn over the image, with the projection the scene is rendered with, so its
    // handles sit exactly on the entity.
    if (!context.isInputCaptured) {
-      HandleGizmoShortcuts();
+      HandleShortcuts(context.scene);
    }
    // A pick finished since the last frame: select what it found, or nothing if it found
    // empty space. A Ctrl+click on empty space, most likely a near miss, changes nothing, and nor
@@ -891,11 +936,12 @@ ViewportPanel::DrawColliderHandles(const Scene& scene, const Entity entity, cons
 }
 
 
-// W, E and R pick the gizmo's operation, as in most 3D editors, while the viewport is hovered
-// or focused. They are left alone while the right button is held, when W and E fly the camera,
-// with Ctrl held, and while text is being typed anywhere.
+// W, E and R pick the gizmo's operation and F frames the selection, as in most 3D editors, while the
+// viewport is hovered or focused. They are left alone while the right button is held, when W and E fly
+// the camera, with Ctrl held, and while text is being typed anywhere. A playing game that has the
+// keyboard gets them instead (see EditorContext::isInputCaptured).
 void
-ViewportPanel::HandleGizmoShortcuts() {
+ViewportPanel::HandleShortcuts(const Scene& scene) {
    const ImGuiIO& io = ImGui::GetIO();
    const bool isViewportTargeted = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
    if (!isViewportTargeted || io.WantTextInput || io.KeyCtrl || ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
@@ -907,6 +953,11 @@ ViewportPanel::HandleGizmoShortcuts() {
       m_Gizmo.SetOperation(TransformGizmo::Operation::Rotate);
    } else if (ImGui::IsKeyPressed(ImGuiKey_R, false)) {
       m_Gizmo.SetOperation(TransformGizmo::Operation::Scale);
+   }
+   // Not through the game camera, where the editor camera would move unseen, nor in the middle of a
+   // drag of a box or the gizmo, which are measured against a view that stays put.
+   if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !IsViewingGameCamera(scene) && !m_BoxSelect && !m_Gizmo.IsUsing()) {
+      FrameSelection(scene);
    }
 }
 

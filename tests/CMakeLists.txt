@@ -200,6 +200,7 @@ if(TARGET Pikzel::PikzelEdCore)
          Editor/EditorTestUtils.h
          Editor/EntityClipboardTests.cpp
          Editor/EntityEditsTests.cpp
+         Editor/EntityFramingTests.cpp
          Editor/EntityPickingTests.cpp
          Editor/EntitySelectionTests.cpp
          Editor/GroupTransformTests.cpp

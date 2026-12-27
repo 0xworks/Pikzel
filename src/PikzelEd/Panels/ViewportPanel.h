@@ -167,7 +167,8 @@ public:
    // exposure, the one the panel has adapted to. Call it after Render.
    SceneView GetStillView(const Scene& scene) const;
 
-   // Points the camera at a box, so that it fills the view.
+   // Points the camera at a box, so that it fills the view, and suits how it moves to the box's size,
+   // for when a scene is opened. F frames what is selected (see FrameSelection).
    void FrameBounds(const BoundingBox& bounds);
 
    const ViewportExposure& GetExposure() const;
@@ -217,7 +218,10 @@ private:
    // button that takes the viewport's mouse. isActive is whether the button is held, and isDrag
    // whether the mouse has strayed far enough since it was pressed not to be a click.
    void UpdateBoxSelect(const EditorContext& context, bool isActive, bool isDrag, ImVec2 position, ImVec2 size);
-   void HandleGizmoShortcuts();
+   void HandleShortcuts(const Scene& scene);
+   // Points the camera at the selected entities (see ComputeFramingBounds), or at everything in the
+   // scene if nothing is selected, which is how to find it again after getting lost.
+   void FrameSelection(const Scene& scene);
    // Draws a dot at the middle of each of entity's jiggle colliders, over the image at
    // position and size, and returns the one under the mouse, if any. Empty unless the IK view is
    // on and entity has colliders on joints the last jiggle update found.

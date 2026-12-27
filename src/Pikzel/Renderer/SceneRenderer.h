@@ -248,6 +248,8 @@ public:
    // entity has a visible mesh. Only meshes already on the GPU are included (see
    // LoadAssets). Uses WorldTransforms as they are: update them first.
    std::optional<BoundingBox> ComputeBounds(const Scene& scene) const;
+   // The same, around the entity's own mesh alone, without its descendants'.
+   std::optional<BoundingBox> ComputeBounds(const Scene& scene, Entity entity) const;
 
    // Changes the width and height of each cascade of the directional light's shadow map, 2048 texels
    // to begin with. All views share the map, so this is the renderer's setting, not a view's. A

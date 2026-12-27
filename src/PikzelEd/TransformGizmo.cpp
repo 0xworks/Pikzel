@@ -64,6 +64,18 @@ ToFloats(const rtm::matrix3x4f& matrix) {
 }
 
 
+// ImGuizmo draws no gizmo whose clip space z is below 0.001, which it takes to be behind the camera. With
+// the engine's projection that z is the near distance, wherever the gizmo is (see
+// CreatePerspectiveMatrix), so close to something small, where the near distance is tiny, there would be
+// none. The z decides nothing about where the gizmo is drawn, so it is given one that is large enough.
+FloatMatrix
+ToGizmoProjection(const rtm::matrix4x4f& projection) {
+   FloatMatrix floats = ToFloats(projection);
+   floats[14] = std::max(floats[14], 0.01f);
+   return floats;
+}
+
+
 rtm::matrix3x4f
 ToAffineMatrix(const FloatMatrix& floats) {
    return rtm::matrix_set(rtm::vector_load(&floats[0]), rtm::vector_load(&floats[4]), rtm::vector_load(&floats[8]), rtm::vector_load(&floats[12]));
@@ -180,7 +192,7 @@ TransformGizmo::Draw(Scene& scene, const Entity active, const std::span<const En
    Transform world = isGroup ? m_GroupPivot : scene.ComputeWorldTransform(active);
 
    const FloatMatrix viewFloats = ToFloats(view);
-   const FloatMatrix projectionFloats = ToFloats(projection);
+   const FloatMatrix projectionFloats = ToGizmoProjection(projection);
    FloatMatrix worldFloats = ToFloats(MatrixFromTransform(world));
 
    std::array<float, 3> snap{};
@@ -331,7 +343,7 @@ TransformGizmo::DrawRagdollShape(RagdollShape& shape, const Transform& joint, co
 std::optional<rtm::matrix3x4f>
 TransformGizmo::ManipulateFrame(const rtm::matrix3x4f& frame, const rtm::matrix3x4f& parent, const float translationStep, const rtm::matrix4x4f& view, const rtm::matrix4x4f& projection, const ImVec2 position, const ImVec2 size, const bool isEnabled) {
    const FloatMatrix viewFloats = ToFloats(view);
-   const FloatMatrix projectionFloats = ToFloats(projection);
+   const FloatMatrix projectionFloats = ToGizmoProjection(projection);
    FloatMatrix worldFloats = ToFloats(rtm::matrix_mul(frame, parent));
 
    std::array<float, 3> snap{};
