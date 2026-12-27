@@ -51,6 +51,12 @@ function(pikzel_set_compile_options target)
             WIN32_LEAN_AND_MEAN # trim rarely used parts of <windows.h>
       )
       set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR ON)
+
+      # CMake turns incremental linking on for Debug and RelWithDebInfo builds. It is suspected of
+      # intermittent "LNK1235: corrupt or invalid COFF symbol table" errors on libraries that are
+      # sound, and of leaving old code in an exe. Full links take only a few seconds longer.
+      # This has no effect on static libraries, which are not linked.
+      target_link_options(${target} PRIVATE /INCREMENTAL:NO)
    else()
       target_compile_options(
          ${target}
