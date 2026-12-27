@@ -57,14 +57,15 @@ public:
 
    // A scene owns its entities and components, so copying one would be expensive and is
    // rarely what is wanted. Moving is cheap. Entity handles stay valid in the moved-to scene.
+   // The moved-from one can only be assigned to or destroyed.
    Scene(const Scene&) = delete;
    Scene& operator=(const Scene&) = delete;
    Scene(Scene&&) = default;
    Scene& operator=(Scene&&) = default;
 
    // Creates an entity with the core components: a new Id, an identity Transform and
-   // WorldTransform, and a place in the hierarchy as the last child of parent (or as a root
-   // if parent is null). parent, if not null, must be valid.
+   // WorldTransform, and a place in the hierarchy as the last child of parent (or as the last
+   // root if parent is null). parent, if not null, must be valid.
    Entity CreateEntity(Entity parent = {});
 
    // As above, and also gives the entity a Name.
@@ -184,13 +185,19 @@ public:
       });
    }
 
-   // Makes child the last child of parent, or a root if parent is null. The child keeps its
+   // Makes child the last child of parent, or the last root if parent is null. If parent is its
+   // parent already, it keeps its place among its siblings. The child keeps its
    // Transform, which is now relative to the new parent, so it moves in the world if the old
    // and new parents differ in placement. To keep its place in the world instead, set its
    // Transform to RelativeTransform(ComputeWorldTransform(child), the new parent's world
    // transform, ...) as well. Moving it into its own subtree is a programmer
    // error, as that would make the hierarchy a cycle.
    void SetParent(Entity child, Entity parent);
+
+   // As SetParent, but puts child just after previousSibling, which must be another child of parent
+   // (or another root if parent is null), or first if previousSibling is null. With child's own parent, it
+   // only changes the order.
+   void PlaceChild(Entity child, Entity parent, Entity previousSibling);
 
    // The entity's parent, or null for a root.
    Entity GetParent(Entity entity) const;
@@ -203,12 +210,14 @@ public:
    // hierarchy.
    template<std::invocable<Entity> Func>
    void ForEachChild(const Entity parent, Func&& func) const {
-      Entity child = Get<Hierarchy>(parent).FirstChild;
-      while (!child.IsNull()) {
-         const Entity next = Get<Hierarchy>(child).NextSibling;
-         func(child);
-         child = next;
-      }
+      ForEachSibling(Get<Hierarchy>(parent).FirstChild, func);
+   }
+
+   // Calls func(root) for each entity without a parent, in order. func must not change the
+   // hierarchy.
+   template<std::invocable<Entity> Func>
+   void ForEachRoot(Func&& func) const {
+      ForEachSibling(m_FirstRoot, func);
    }
 
    // Computes every entity's WorldTransform from the Transforms of it and its ancestors, and
@@ -256,12 +265,26 @@ private:
    // Returns a new Id: random, non-zero and not used by any entity in the scene.
    Id GenerateId();
 
-   // Links child into the hierarchy as the last child of parent (or as a root). child must
-   // currently be unlinked.
-   void Link(Entity child, Entity parent);
+   // Calls func for first and each sibling after it.
+   template<typename Func>
+   void ForEachSibling(const Entity first, Func& func) const {
+      Entity sibling = first;
+      while (!sibling.IsNull()) {
+         const Entity next = Get<Hierarchy>(sibling).NextSibling;
+         func(sibling);
+         sibling = next;
+      }
+   }
 
-   // Removes child from its parent's list of children, leaving it an unlinked root. Its own
-   // children stay attached to it.
+   // The last child of parent, or the last root if parent is null. Null if there are none.
+   Entity GetLastChild(Entity parent) const;
+
+   // Links child into the hierarchy under parent (or as a root), just after previousSibling or, if
+   // that is null, first. child must currently be unlinked.
+   void Link(Entity child, Entity parent, Entity previousSibling);
+
+   // Removes child from its parent's list of children, or from the list of roots, leaving it in
+   // neither. Its own children stay attached to it.
    void Unlink(Entity child);
 
    // The only mutable access to Hierarchy.
@@ -273,6 +296,12 @@ private:
    // The reverse of each entity's Id component, so that FindEntity does not have to search.
    // Kept in step by CreateEntityInternal and DestroyEntity. Its size is the entity count.
    std::unordered_map<Id, Entity> m_EntitiesById;
+
+   // The ends of the list of roots. A parent has no link to its last child, but the last root is
+   // worth one: a scene can have thousands of roots, and loading one creates every entity as a root
+   // first.
+   Entity m_FirstRoot;
+   Entity m_LastRoot;
 
    std::mt19937_64 m_IdGenerator;
 };

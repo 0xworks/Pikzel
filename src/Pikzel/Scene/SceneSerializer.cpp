@@ -7,7 +7,6 @@
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntityReferences.h"
 
-#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -198,22 +197,15 @@ ForEachEntity(const Json& entities, Func&& read) {
 
 std::string
 SerializeScene(const Scene& scene, const ComponentRegistry& registry, const std::filesystem::path& baseDirectory) {
-   // Roots are sorted by Id because the scene's storage order depends on the order entities
-   // were created and destroyed, and loading recreates them in a different order. Sorting
-   // makes the file depend only on the scene's contents, so saving an unchanged scene gives
-   // an identical file, and version control shows only real changes.
    std::vector<Entity> roots;
-   scene.Each<const Hierarchy>([&roots](const Entity entity, const Hierarchy& hierarchy) {
-      if (hierarchy.Parent.IsNull()) {
-         roots.push_back(entity);
-      }
-   });
-   std::ranges::sort(roots, {}, [&scene](const Entity entity) {
-      return scene.Get<Id>(entity).Value;
+   scene.ForEachRoot([&roots](const Entity root) {
+      roots.push_back(root);
    });
 
-   // Depth first, so that every parent is written before its children and the children in
-   // sibling order. As in InstantiateModel, entities are pushed in reverse so that they come
+   // Depth first, so that every parent is written before its children, and siblings in order.
+   // The order is the scene's own, never that of the ECS's storage, which depends on when entities
+   // were created and destroyed: so saving an unchanged scene gives an identical file, and version
+   // control shows only real changes. As in InstantiateModel, entities are pushed in reverse so that they come
    // off the stack in order, and an explicit stack keeps deep hierarchies off the call stack.
    Json entities = Json::array();
    std::vector<Entity> stack(roots.rbegin(), roots.rend());
@@ -272,8 +264,9 @@ DeserializeScene(const std::string_view text, const ComponentRegistry& registry,
    //  2. Set parents, translating the parent Ids into handles.
    //  3. Read the components.
    // Then, with every entity in place, references between entities are checked.
-   // Each entity is appended to its parent's children as its parent is set, so taking the
-   // entities in file order in the second pass recreates the saved sibling order.
+   // Each entity is appended to the roots as it is created, and to its parent's children as its
+   // parent is set, so taking the entities in file order in both passes recreates the saved order of
+   // roots and siblings.
    //
    // The scene is built locally and returned only if everything succeeds. If the file is
    // invalid, the exception leaves nothing half-loaded behind.

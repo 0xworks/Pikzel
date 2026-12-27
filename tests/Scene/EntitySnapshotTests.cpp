@@ -75,8 +75,8 @@ TEST_CASE("Restoring a snapshot undoes changes to an entity's components", "[Sce
    scene.Remove<pk::Light>(lamp);
    scene.Add<pk::MeshInstance>(lamp);
 
-   const pk::Entity restored = pk::RestoreEntity(scene, registry, snapshot);
-   CHECK(restored == lamp);
+   pk::RestoreEntities(scene, registry, {&snapshot, 1});
+   CHECK(scene.FindEntity(snapshot.id) == lamp);
    CHECK(rtm::vector_get_x(scene.Get<pk::Transform>(lamp).Translation) == 1.0f);
    CHECK(scene.Get<pk::Name>(lamp).Value == "Lamp");
    REQUIRE(scene.Has<pk::Light>(lamp));
@@ -109,9 +109,7 @@ TEST_CASE("Restoring snapshots recreates destroyed entities with their Ids", "[S
    scene.DestroyEntity(root);
    CHECK(scene.GetEntityCount() == 0);
 
-   for (const pk::EntitySnapshot& snapshot : snapshots) {
-      pk::RestoreEntity(scene, registry, snapshot);
-   }
+   pk::RestoreEntities(scene, registry, snapshots);
    CHECK(scene.GetEntityCount() == 4);
    const pk::Entity newRoot = scene.FindEntity(rootId);
    REQUIRE_FALSE(newRoot.IsNull());
@@ -130,8 +128,70 @@ TEST_CASE("Restoring a snapshot moves an entity back to its parent", "[Scene]") 
    const pk::EntitySnapshot snapshot = pk::CaptureEntity(scene, registry, child);
 
    scene.SetParent(child, {});
-   pk::RestoreEntity(scene, registry, snapshot);
+   pk::RestoreEntities(scene, registry, {&snapshot, 1});
    CHECK(scene.GetParent(child) == parent);
+}
+
+
+TEST_CASE("Restoring snapshots puts entities back in their places among their siblings", "[Scene][Order]") {
+   const pk::ComponentRegistry registry = CreateRegistry();
+   pk::Scene scene(1);
+   const pk::Entity root = scene.CreateEntity("Root");
+   std::vector<pk::Entity> children;
+   for (const char* name : {"A", "B", "C", "D", "E"}) {
+      children.push_back(scene.CreateEntity(name, root));
+   }
+   const auto capture = [&](const std::vector<int>& indices) {
+      std::vector<pk::EntitySnapshot> snapshots;
+      for (const int index : indices) {
+         snapshots.push_back(pk::CaptureEntity(scene, registry, children[index]));
+      }
+      return snapshots;
+   };
+   const std::vector<std::string> before = GetChildNames(scene, root);
+
+   SECTION("Neighbours that were destroyed, captured in any order") {
+      const std::vector<pk::EntitySnapshot> snapshots = capture({2, 0, 1});
+      for (const int index : {0, 1, 2}) {
+         scene.DestroyEntity(children[index]);
+      }
+      pk::RestoreEntities(scene, registry, snapshots);
+      CHECK(GetChildNames(scene, root) == before);
+   }
+
+   SECTION("Entities that swapped places, around others that stayed") {
+      const std::vector<pk::EntitySnapshot> snapshots = capture({0, 3, 4});
+      scene.PlaceChild(children[4], root, {});
+      scene.PlaceChild(children[0], root, children[2]);
+      scene.PlaceChild(children[3], root, children[4]);
+      REQUIRE(GetChildNames(scene, root) == std::vector<std::string>{"E", "D", "B", "C", "A"});
+      pk::RestoreEntities(scene, registry, snapshots);
+      CHECK(GetChildNames(scene, root) == before);
+   }
+
+   SECTION("One whose neighbour is gone stays where it is") {
+      const std::vector<pk::EntitySnapshot> snapshots = capture({2});
+      scene.DestroyEntity(children[1]);
+      pk::RestoreEntities(scene, registry, snapshots);
+      CHECK(GetChildNames(scene, root) == std::vector<std::string>{"A", "C", "D", "E"});
+   }
+
+   SECTION("The whole scene, roots included") {
+      const pk::Entity other = scene.CreateEntity("Other");
+      const std::vector<pk::EntitySnapshot> snapshots = pk::CaptureScene(scene, registry);
+      scene.PlaceChild(other, {}, {});
+      scene.PlaceChild(children[3], {}, other);
+      scene.PlaceChild(children[4], root, {});
+      scene.CreateEntity("Extra", root);
+      scene.DestroyEntity(children[1]);
+      pk::RestoreScene(scene, registry, snapshots);
+      CHECK(GetChildNames(scene, root) == before);
+      std::vector<pk::Entity> roots;
+      scene.ForEachRoot([&](const pk::Entity entity) {
+         roots.push_back(entity);
+      });
+      CHECK(roots == std::vector{root, other});
+   }
 }
 
 

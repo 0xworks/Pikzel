@@ -110,11 +110,11 @@ struct WorldTransform {
 // means following NextSibling from FirstChild.
 //
 // The links must stay consistent on both sides, so they are only ever changed by Scene
-// (CreateEntity, SetParent and DestroyEntity). Everyone else reads them: Scene hands out
-// Hierarchy only as const.
+// (CreateEntity, SetParent, PlaceChild and DestroyEntity). Everyone else reads them: Scene
+// hands out Hierarchy only as const.
 //
-// Entities without a parent are roots. Roots are not linked to each other; they are found
-// by querying for a null Parent.
+// Entities without a parent are roots. They are linked to each other as siblings are, so they
+// have an order too; Scene holds the ends of their list (see Scene::ForEachRoot).
 struct Hierarchy {
    Entity Parent;
    Entity FirstChild;

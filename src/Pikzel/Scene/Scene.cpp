@@ -6,6 +6,7 @@
 #include <rtm/matrix3x4f.h>
 #include <rtm/vqvf.h>
 
+#include <utility>
 #include <vector>
 
 namespace Pikzel {
@@ -52,7 +53,7 @@ Scene::CreateEntityInternal(const Id id, const Entity parent) {
 
    const Entity handle = FromEntt(entity);
    m_EntitiesById.emplace(id, handle);
-   Link(handle, parent);
+   Link(handle, parent, GetLastChild(parent));
    return handle;
 }
 
@@ -129,14 +130,23 @@ void
 Scene::SetParent(const Entity child, const Entity parent) {
    PKZL_CORE_ASSERT(IsValid(child), "SetParent() needs a valid child");
    PKZL_CORE_ASSERT(parent.IsNull() || IsValid(parent), "SetParent() needs a valid parent, or none");
+   if (GetParent(child) != parent) {
+      PlaceChild(child, parent, GetLastChild(parent));
+   }
+}
+
+
+void
+Scene::PlaceChild(const Entity child, const Entity parent, const Entity previousSibling) {
+   PKZL_CORE_ASSERT(IsValid(child), "PlaceChild() needs a valid child");
+   PKZL_CORE_ASSERT(parent.IsNull() || IsValid(parent), "PlaceChild() needs a valid parent, or none");
    PKZL_CORE_ASSERT(child != parent, "An entity cannot be its own parent");
    PKZL_CORE_ASSERT(parent.IsNull() || !IsAncestorOf(child, parent), "An entity cannot be moved into its own subtree");
+   PKZL_CORE_ASSERT(previousSibling != child, "An entity cannot be placed after itself");
+   PKZL_CORE_ASSERT(previousSibling.IsNull() || (IsValid(previousSibling) && GetParent(previousSibling) == parent), "PlaceChild() needs a previous sibling with the same parent, or none");
 
-   if (GetParent(child) == parent) {
-      return;
-   }
    Unlink(child);
-   Link(child, parent);
+   Link(child, parent, previousSibling);
 }
 
 
@@ -175,11 +185,9 @@ Scene::UpdateWorldTransforms() {
    // hierarchy, and the parent's world transform is ready before it is needed, as for any
    // child.
    std::vector<std::pair<Entity, Transform>> stack;
-   for (const auto [entity, hierarchy] : m_Registry.view<const Hierarchy>().each()) {
-      if (hierarchy.Parent.IsNull()) {
-         stack.emplace_back(FromEntt(entity), m_Registry.get<const Transform>(entity));
-      }
-   }
+   ForEachRoot([this, &stack](const Entity root) {
+      stack.emplace_back(root, m_Registry.get<const Transform>(ToEntt(root)));
+   });
 
    while (!stack.empty()) {
       const auto [entity, world] = stack.back();
@@ -231,48 +239,52 @@ Scene::ComputeWorldMatrix(const Entity entity) const {
 }
 
 
+// Finding a parent's last child walks the list, which is cheap for the handful of children most
+// entities have. A LastChild link would make it constant time, at the cost of one more link to keep
+// consistent, and a larger Hierarchy for every entity.
+Entity
+Scene::GetLastChild(const Entity parent) const {
+   if (parent.IsNull()) {
+      return m_LastRoot;
+   }
+   Entity last;
+   ForEachChild(parent, [&last](const Entity child) {
+      last = child;
+   });
+   return last;
+}
+
+
 void
-Scene::Link(const Entity child, const Entity parent) {
+Scene::Link(const Entity child, const Entity parent, const Entity previousSibling) {
    Hierarchy& childHierarchy = GetHierarchy(child);
    PKZL_CORE_ASSERT(childHierarchy.Parent.IsNull() && childHierarchy.PrevSibling.IsNull() && childHierarchy.NextSibling.IsNull(), "Link() needs an unlinked entity");
-   if (parent.IsNull()) {
-      return;
-   }
-   childHierarchy.Parent = parent;
 
-   // Append after the last child, so that children keep the order they were added in. That
-   // order is meaningful: the editor shows it, and it follows the order in source files.
-   // Finding the last child walks the list, which is cheap for the handful of children
-   // most entities have. A LastChild link would make it constant time, at the cost of one
-   // more link to keep consistent.
-   Hierarchy& parentHierarchy = GetHierarchy(parent);
-   if (parentHierarchy.FirstChild.IsNull()) {
-      parentHierarchy.FirstChild = child;
-      return;
+   // The link that is to lead to child: its previous sibling's, or the start of the list it is in.
+   Entity& first = parent.IsNull() ? m_FirstRoot : GetHierarchy(parent).FirstChild;
+   Entity& link = previousSibling.IsNull() ? first : GetHierarchy(previousSibling).NextSibling;
+   childHierarchy.Parent = parent;
+   childHierarchy.PrevSibling = previousSibling;
+   childHierarchy.NextSibling = std::exchange(link, child);
+   if (!childHierarchy.NextSibling.IsNull()) {
+      GetHierarchy(childHierarchy.NextSibling).PrevSibling = child;
+   } else if (parent.IsNull()) {
+      m_LastRoot = child;
    }
-   Entity last = parentHierarchy.FirstChild;
-   while (!GetHierarchy(last).NextSibling.IsNull()) {
-      last = GetHierarchy(last).NextSibling;
-   }
-   GetHierarchy(last).NextSibling = child;
-   childHierarchy.PrevSibling = last;
 }
 
 
 void
 Scene::Unlink(const Entity child) {
    Hierarchy& childHierarchy = GetHierarchy(child);
-   if (childHierarchy.Parent.IsNull()) {
-      return;
-   }
-
-   if (childHierarchy.PrevSibling.IsNull()) {
-      GetHierarchy(childHierarchy.Parent).FirstChild = childHierarchy.NextSibling;
-   } else {
-      GetHierarchy(childHierarchy.PrevSibling).NextSibling = childHierarchy.NextSibling;
-   }
+   const bool isRoot = childHierarchy.Parent.IsNull();
+   Entity& first = isRoot ? m_FirstRoot : GetHierarchy(childHierarchy.Parent).FirstChild;
+   Entity& link = childHierarchy.PrevSibling.IsNull() ? first : GetHierarchy(childHierarchy.PrevSibling).NextSibling;
+   link = childHierarchy.NextSibling;
    if (!childHierarchy.NextSibling.IsNull()) {
       GetHierarchy(childHierarchy.NextSibling).PrevSibling = childHierarchy.PrevSibling;
+   } else if (isRoot) {
+      m_LastRoot = childHierarchy.PrevSibling;
    }
 
    childHierarchy.Parent = {};

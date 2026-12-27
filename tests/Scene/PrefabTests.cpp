@@ -218,6 +218,59 @@ TEST_CASE("Entities added to and removed from a prefab are added to and removed 
 }
 
 
+TEST_CASE("An instance's entities follow the prefab's order, and what was added keeps its place among them", "[Scene][Prefab][Order]") {
+   const pk::ComponentRegistry registry = CreateRegistry();
+   LampPrefab prefab;
+   pk::Scene scene(2);
+   const pk::Entity root = pk::InstantiatePrefab(scene, registry, prefab.scene, s_PrefabId, {});
+   using Names = std::vector<std::string>;
+   const auto getNames = [&](const pk::Scene& from, const pk::Entity parent) {
+      Names names;
+      from.ForEachChild(parent, [&](const pk::Entity child) {
+         names.push_back(from.Get<const pk::Name>(child).Value);
+      });
+      return names;
+   };
+   CHECK(getNames(scene, root) == Names{"Bulb", "Shade"});
+
+   scene.PlaceChild(scene.CreateEntity("Tag"), root, {});
+   scene.PlaceChild(scene.CreateEntity("Moth"), root, FindChild(scene, root, "Bulb"));
+   const pk::Entity nested = pk::InstantiatePrefab(scene, registry, prefab.scene, s_PrefabId, {});
+   scene.Get<pk::Name>(nested).Value = "Nested";
+   scene.PlaceChild(nested, root, FindChild(scene, root, "Moth"));
+   scene.CreateEntity("Dust", root);
+   const Names placed = {"Tag", "Bulb", "Moth", "Nested", "Shade", "Dust"};
+   REQUIRE(getNames(scene, root) == placed);
+
+   SECTION("Updating with nothing changed leaves the order alone, and it is no override") {
+      pk::RecordPrefabOverrides(scene, registry, root, prefab.scene);
+      CHECK(scene.Get<pk::PrefabInstance>(root).Overrides.empty());
+      pk::UpdatePrefabInstance(scene, registry, root, prefab.scene);
+      CHECK(getNames(scene, root) == placed);
+   }
+
+   SECTION("Reordering the prefab, and adding to the middle of it") {
+      prefab.scene.PlaceChild(prefab.shade, prefab.root, {});
+      prefab.scene.PlaceChild(prefab.scene.CreateEntity("Switch"), prefab.root, prefab.shade);
+      pk::UpdatePrefabInstance(scene, registry, root, prefab.scene);
+      CHECK(getNames(scene, root) == Names{"Tag", "Shade", "Dust", "Switch", "Bulb", "Moth", "Nested"});
+   }
+
+   SECTION("Removing what an added entity followed") {
+      prefab.scene.DestroyEntity(prefab.bulb);
+      pk::UpdatePrefabInstance(scene, registry, root, prefab.scene);
+      CHECK(getNames(scene, root) == Names{"Tag", "Moth", "Nested", "Shade", "Dust"});
+   }
+
+   SECTION("Applying the instance gives the prefab its order") {
+      const pk::Scene applied = pk::ApplyPrefabInstance(scene, registry, root, prefab.scene);
+      CHECK(getNames(applied, pk::GetPrefabRoot(applied)) == Names{"Tag", "Bulb", "Moth", "Shade", "Dust"});
+      pk::UpdatePrefabInstance(scene, registry, root, applied);
+      CHECK(getNames(scene, root) == placed);
+   }
+}
+
+
 TEST_CASE("Overrides are saved, and still kept after loading", "[Scene][Prefab]") {
    const pk::ComponentRegistry registry = CreateRegistry();
    LampPrefab prefab;

@@ -248,10 +248,10 @@ AreEqual(const Transform& a, const Transform& b) {
 }
 
 
-// Why entity cannot be moved under newParent (see GetReparentRefusal), other than being there
-// already.
+// Why entity cannot be moved under newParent, or among its siblings if that is its parent already (see
+// GetMoveRefusal).
 std::string_view
-GetMoveRefusal(const EditorContext& context, const Entity entity, const Entity newParent) {
+GetEntityMoveRefusal(const EditorContext& context, const Entity entity, const Entity newParent) {
    const Scene& scene = context.scene;
    if (!newParent.IsNull() && (newParent == entity || scene.IsAncestorOf(entity, newParent))) {
       return "An entity cannot be moved under itself or one of its own descendants";
@@ -266,21 +266,49 @@ GetMoveRefusal(const EditorContext& context, const Entity entity, const Entity n
 }
 
 
-// Moves entity under newParent, keeping its place in the world.
+// The child of parent, or the root if parent is null, that entities moved before nextSibling will come
+// after, leaving out those entities themselves. Null if they will be first.
+Entity
+FindPreviousSibling(const Scene& scene, const std::span<const Entity> moved, const Entity parent, const Entity nextSibling) {
+   Entity previous;
+   bool isBefore = true;
+   const auto visit = [&](const Entity sibling) {
+      isBefore = isBefore && sibling != nextSibling;
+      if (isBefore && !std::ranges::contains(moved, sibling)) {
+         previous = sibling;
+      }
+   };
+   if (parent.IsNull()) {
+      scene.ForEachRoot(visit);
+   } else {
+      scene.ForEachChild(parent, visit);
+   }
+   return previous;
+}
+
+
+// Moves entity under newParent, just after previousSibling (see Scene::PlaceChild), keeping its place in
+// the world.
 void
-MoveUnderParent(EditorContext& context, const Entity entity, const Entity newParent) {
+MoveUnderParent(EditorContext& context, const Entity entity, const Entity newParent, const Entity previousSibling) {
    Scene& scene = context.scene;
+   // Nothing is worked out again for an entity that only changes places with its siblings: that would
+   // round its Transform.
+   if (scene.GetParent(entity) == newParent) {
+      scene.PlaceChild(entity, newParent, previousSibling);
+      return;
+   }
    // The world transform is taken before moving, while it still comes from the old parent,
    // and expressed relative to the new one. An entity attached to a joint is instead carried to
    // the corresponding joint of the new parent's skeleton (see Socket).
    if (scene.Has<Socket>(entity)) {
       const Entity oldParent = scene.GetParent(entity);
       RetargetSocket(context, entity, oldParent, newParent);
-      scene.SetParent(entity, newParent);
+      scene.PlaceChild(entity, newParent, previousSibling);
    } else {
       const Transform world = scene.ComputeWorldTransform(entity);
       const Transform newParentWorld = newParent.IsNull() ? Transform{} : scene.ComputeWorldTransform(newParent);
-      scene.SetParent(entity, newParent);
+      scene.PlaceChild(entity, newParent, previousSibling);
       Transform& local = scene.Get<Transform>(entity);
       local = RelativeTransform(world, newParentWorld, local);
    }
@@ -665,39 +693,55 @@ GetRootRefusal(const EditorContext& context, const std::span<const Entity> entit
 
 
 std::string_view
-GetReparentRefusal(const EditorContext& context, const std::span<const Entity> entities, const Entity newParent) {
-   bool isAnyMoved = false;
-   for (const Entity entity : GetTopmostEntities(context.scene, entities)) {
-      if (context.scene.GetParent(entity) == newParent) {
-         continue;
-      }
-      if (const std::string_view refusal = GetMoveRefusal(context, entity, newParent); !refusal.empty()) {
+GetMoveRefusal(const EditorContext& context, const std::span<const Entity> entities, const Entity newParent, const Entity nextSibling) {
+   const Scene& scene = context.scene;
+   const std::vector<Entity> moved = GetTopmostEntities(scene, entities);
+   for (const Entity entity : moved) {
+      if (const std::string_view refusal = GetEntityMoveRefusal(context, entity, newParent); !refusal.empty()) {
          return refusal;
       }
-      isAnyMoved = true;
    }
-   return isAnyMoved ? std::string_view() : "Already there";
+   // They are where they would go if each already comes after the one it would be placed after.
+   Entity previous = FindPreviousSibling(scene, moved, newParent, nextSibling);
+   for (const Entity entity : moved) {
+      const Hierarchy& hierarchy = scene.Get<const Hierarchy>(entity);
+      if (hierarchy.Parent != newParent || hierarchy.PrevSibling != previous) {
+         return {};
+      }
+      previous = entity;
+   }
+   return "Already there";
 }
 
 
 // Only the moved entities change: their descendants' Transforms are relative to them, so they come
-// along without being touched, and the step needs a snapshot of each moved entity alone.
+// along without being touched, and the step needs a snapshot of each moved entity alone. Nor does it
+// need their old and new siblings, which stay in order among themselves (see RestoreEntities). All are
+// captured before any is moved, and again once all have been, as moving one changes what the others come
+// after.
 void
-ReparentEntities(EditorContext& context, const std::span<const Entity> entities, const Entity newParent) {
-   PKZL_ASSERT(GetReparentRefusal(context, entities, newParent).empty(), "ReparentEntities() needs a move GetReparentRefusal allows");
+MoveEntities(EditorContext& context, const std::span<const Entity> entities, const Entity newParent, const Entity nextSibling) {
+   PKZL_ASSERT(GetMoveRefusal(context, entities, newParent, nextSibling).empty(), "MoveEntities() needs a move GetMoveRefusal allows");
    Scene& scene = context.scene;
-   std::vector<Entity> moved = GetTopmostEntities(scene, entities);
-   std::erase_if(moved, [&](const Entity entity) {
-      return scene.GetParent(entity) == newParent;
-   });
+   PKZL_ASSERT(nextSibling.IsNull() || scene.GetParent(nextSibling) == newParent, "MoveEntities() needs a next sibling that is a child of the new parent, or none");
+   const std::vector<Entity> moved = GetTopmostEntities(scene, entities);
    if (moved.empty()) {
       return;
    }
-   SceneEdit edit{.description = std::format("Reparent {}", GetEntitiesLabel(scene, moved)), .subjects = GetSubjects(context, moved)};
+   const bool isReorder = std::ranges::all_of(moved, [&](const Entity entity) {
+      return scene.GetParent(entity) == newParent;
+   });
+   SceneEdit edit{.description = std::format("{} {}", isReorder ? "Reorder" : "Reparent", GetEntitiesLabel(scene, moved)), .subjects = GetSubjects(context, moved)};
    for (const Entity entity : moved) {
-      std::optional<EntitySnapshot> before = CaptureEntity(scene, context.components, entity);
-      MoveUnderParent(context, entity, newParent);
-      edit.changes.push_back({.before = std::move(before), .after = CaptureEntity(scene, context.components, entity)});
+      edit.changes.push_back({.before = CaptureEntity(scene, context.components, entity)});
+   }
+   Entity previous = FindPreviousSibling(scene, moved, newParent, nextSibling);
+   for (const Entity entity : moved) {
+      MoveUnderParent(context, entity, newParent, previous);
+      previous = entity;
+   }
+   for (const auto [entity, change] : std::views::zip(moved, edit.changes)) {
+      change.after = CaptureEntity(scene, context.components, entity);
    }
    context.history.Record(std::move(edit));
 }

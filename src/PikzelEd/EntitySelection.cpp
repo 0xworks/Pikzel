@@ -22,12 +22,6 @@ FindInHierarchy(const Scene& scene, const std::span<const Entity> entities, cons
       return scene.IsValid(entities.front()) ? std::vector{entities.front()} : std::vector<Entity>();
    }
 
-   std::vector<Entity> roots;
-   scene.Each<const Hierarchy>([&roots](const Entity entity, const Hierarchy& hierarchy) {
-      if (hierarchy.Parent.IsNull()) {
-         roots.push_back(entity);
-      }
-   });
    const std::unordered_set<Entity> wanted(entities.begin(), entities.end());
    std::vector<Entity> found;
    const auto visit = [&](this const auto& self, const Entity entity) -> void {
@@ -39,9 +33,7 @@ FindInHierarchy(const Scene& scene, const std::span<const Entity> entities, cons
       }
       scene.ForEachChild(entity, self);
    };
-   for (const Entity root : roots) {
-      visit(root);
-   }
+   scene.ForEachRoot(visit);
    return found;
 }
 

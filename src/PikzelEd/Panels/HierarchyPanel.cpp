@@ -46,16 +46,55 @@ GetDraggedEntities(const EditorContext& context, const Entity entity) {
 }
 
 
-// Call between BeginDragDropTarget and EndDragDropTarget. Returns the entity dropped on
-// newParent (null for the empty space that stands for "no parent") once the mouse is
-// released, if it, and any entities dragged with it, may be moved there.
+// Where an entity dragged over a row would go: see MoveEntities.
+struct DropPlace {
+   Entity parent;
+   Entity nextSibling;
+   // Where to start a line between two rows, indented as the entity would be. Empty to highlight the row
+   // itself.
+   std::optional<ImVec2> lineStart;
+};
+
+
+// Where an entity dropped on the row just drawn, entity's, goes. The middle half of the row makes it the
+// entity's last child. The quarters at the top and bottom, with those of the rows above and below, stand
+// for the place between the rows. Below an open node, that is the start of its children: to go after the
+// node instead, drop above the row that follows its last descendant, or at the end of the parent's
+// children by dropping on the parent. firstShownChild is null if the node is not open. rowX is where the
+// row starts, indented.
+DropPlace
+GetDropPlace(const EditorContext& context, const Entity entity, const Entity firstShownChild, const float rowX) {
+   const float top = ImGui::GetItemRectMin().y;
+   const float bottom = ImGui::GetItemRectMax().y;
+   const float edge = (bottom - top) * 0.25f;
+   const float mouse = ImGui::GetIO().MousePos.y;
+   const Hierarchy& hierarchy = context.scene.Get<const Hierarchy>(entity);
+   // There is no place beside a prefab's one root (see IsPrefabRoot), so all of its row stands for it.
+   const bool hasSiblings = !IsPrefabRoot(context, entity);
+   if (mouse < top + edge && hasSiblings) {
+      return {.parent = hierarchy.Parent, .nextSibling = entity, .lineStart = ImVec2(rowX, top)};
+   }
+   if (mouse >= bottom - edge) {
+      if (!firstShownChild.IsNull()) {
+         return {.parent = entity, .nextSibling = firstShownChild, .lineStart = ImVec2(rowX + ImGui::GetStyle().IndentSpacing, bottom)};
+      }
+      if (hasSiblings) {
+         return {.parent = hierarchy.Parent, .nextSibling = hierarchy.NextSibling, .lineStart = ImVec2(rowX, bottom)};
+      }
+   }
+   return {.parent = entity};
+}
+
+
+// Call between BeginDragDropTarget and EndDragDropTarget. Returns the entity dropped, to go to place, once
+// the mouse is released, if it, and any entities dragged with it, may be moved there.
 //
 // A target that rejects the entity still claims the drop, without highlighting itself, and
 // shows a "not allowed" cursor, with the reason in a tooltip. Otherwise the drop would
 // fall through to the larger target behind it, the whole window, and dropping an entity onto one
 // of its own descendants would make it a root.
 Entity
-AcceptEntityDrop(const EditorContext& context, const Entity newParent) {
+AcceptEntityDrop(const EditorContext& context, const DropPlace& place) {
    const ImGuiPayload* peek = ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptPeekOnly);
    if (peek == nullptr) {
       return {};
@@ -63,18 +102,22 @@ AcceptEntityDrop(const EditorContext& context, const Entity newParent) {
    Id id;
    std::memcpy(&id, peek->Data, sizeof(id));
    const Entity entity = context.scene.FindEntity(id);
-   const std::string_view refusal = entity.IsNull() ? "The entity no longer exists" : GetReparentRefusal(context, GetDraggedEntities(context, entity), newParent);
+   const std::string_view refusal = entity.IsNull() ? "The entity no longer exists" : GetMoveRefusal(context, GetDraggedEntities(context, entity), place.parent, place.nextSibling);
    if (!refusal.empty()) {
-      ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+      // The last tooltip drawn in a frame is the one shown. The drag's source draws its own, which would
+      // come after this one, and hide it, if the source is a row further down.
+      ImGui::AcceptDragDropPayload(EntityPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect | ImGuiDragDropFlags_AcceptNoPreviewTooltip);
       ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
-      // Within a drop target, this takes the place of the tooltip that the drag's source draws.
       if (ImGui::BeginTooltip()) {
          ImGui::TextColored(Theme::Warning, "%s", std::string(refusal).c_str());
          ImGui::EndTooltip();
       }
       return {};
    }
-   const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(EntityPayloadType);
+   if (place.lineStart) {
+      ImGui::GetWindowDrawList()->AddLine(*place.lineStart, ImVec2(ImGui::GetItemRectMax().x, place.lineStart->y), ImGui::GetColorU32(ImGuiCol_DragDropTarget), 2.0f);
+   }
+   const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(EntityPayloadType, place.lineStart ? ImGuiDragDropFlags_AcceptNoDrawDefaultRect : ImGuiDragDropFlags_None);
    return payload != nullptr && payload->IsDelivery() ? entity : Entity();
 }
 
@@ -168,33 +211,17 @@ HierarchyPanel::IsShown(const Entity entity) const {
 
 void
 HierarchyPanel::DrawTree(EditorContext& context) {
-   const Scene& scene = context.scene;
-
-   // The roots are the entities without a parent; each draws its children beneath it. They
-   // are gathered first, rather than drawn from inside Each, so that nothing a click does
-   // can change the scene's storage while it is being iterated (see docs/Scene.md).
-   //
-   // The order is the order the scene stores entities in, which is not meaningful and changes
-   // as entities come and go. A stable, user-controlled order needs a sibling index the scene
-   // does not have yet.
-   std::vector<Entity> roots;
-   scene.Each<const Hierarchy>([&](const Entity entity, const Hierarchy& hierarchy) {
-      if (hierarchy.Parent.IsNull()) {
-         roots.push_back(entity);
-      }
-   });
-
    m_Rows.clear();
    m_RangeTarget = {};
    {
       // ImGui remembers which nodes are open by their IDs. Nodes found by a search have IDs of their own,
       // so opening them to show what is below leaves the tree as it was once the search is cleared.
       const ScopedId searchId(m_Search.c_str());
-      for (const Entity root : roots) {
+      context.scene.ForEachRoot([&](const Entity root) {
          if (IsShown(root)) {
             DrawEntity(context, root);
          }
-      }
+      });
    }
    if (!m_RangeTarget.IsNull()) {
       context.selection.SetRange(m_Rows, m_RangeAnchor, m_RangeTarget);
@@ -228,13 +255,13 @@ HierarchyPanel::DrawTree(EditorContext& context) {
       ImGui::EndPopup();
    }
 
-   // The whole window is a drop target that makes the dropped entity a root (refused in a
+   // The whole window is a drop target that makes the dropped entity the last root (refused in a
    // prefab). Where targets overlap, ImGui gives the drop to the smallest, so an entity's own
    // node takes precedence over this one.
    ImGuiWindow* window = ImGui::GetCurrentWindow();
    if (ImGui::BeginDragDropTargetCustom(window->InnerRect, window->ID)) {
       if (const Entity dropped = AcceptEntityDrop(context, {}); !dropped.IsNull()) {
-         m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped};
+         m_PendingEdit = {.kind = PendingEdit::Kind::Move, .entity = dropped};
       }
       // A model or prefab dragged from the asset browser is added as a root, or under a prefab's
       // root.
@@ -249,13 +276,15 @@ HierarchyPanel::DrawTree(EditorContext& context) {
 void
 HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
    const Scene& scene = context.scene;
-   bool hasChildren = false;
+   Entity firstShownChild;
    scene.ForEachChild(entity, [&](const Entity child) {
-      hasChildren |= IsShown(child);
+      if (firstShownChild.IsNull() && IsShown(child)) {
+         firstShownChild = child;
+      }
    });
 
    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DrawLinesToNodes | ImGuiTreeNodeFlags_FramePadding;
-   if (!hasChildren) {
+   if (firstShownChild.IsNull()) {
       flags |= ImGuiTreeNodeFlags_Leaf;
    }
    if (m_SearchResult) {
@@ -277,6 +306,7 @@ HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
    // Unnamed entities are greyed out, as the placeholder is in the properties panel.
    const Name* name = scene.TryGet<Name>(entity);
    const bool isNamed = name != nullptr && !name->Value.empty();
+   const float rowX = ImGui::GetCursorScreenPos().x;
    bool isOpen = false;
    {
       // Rows normally sit ItemSpacing.y apart, and the gap between them belongs to the
@@ -302,7 +332,7 @@ HierarchyPanel::DrawEntity(EditorContext& context, const Entity entity) {
    }
    HandleEntityClick(context, entity);
    DrawEntityContextMenu(context, entity);
-   DrawEntityDragAndDrop(context, entity);
+   DrawEntityDragAndDrop(context, entity, isOpen ? firstShownChild : Entity(), rowX);
    // Scrolls only if the node is out of view, and then centres it, so there is context
    // around it. The scroll takes effect next frame, when the window is laid out again.
    if (m_IsScrollToSelectionPending && entity == context.selection.GetActive()) {
@@ -409,9 +439,9 @@ HierarchyPanel::DrawCreatePrimitiveMenu(const char* label, const Entity parent) 
 
 
 // Each node is both a drag source, carrying its entity's Id, and a drop target that makes the
-// dropped entity its child.
+// dropped entity its child, or puts it before or after the node (see GetDropPlace).
 void
-HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity entity) {
+HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity entity, const Entity firstShownChild, const float rowX) {
    const Scene& scene = context.scene;
    if (ImGui::BeginDragDropSource()) {
       const Id id = scene.Get<Id>(entity);
@@ -420,8 +450,9 @@ HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity
       ImGui::EndDragDropSource();
    }
    if (ImGui::BeginDragDropTarget()) {
-      if (const Entity dropped = AcceptEntityDrop(context, entity); !dropped.IsNull()) {
-         m_PendingEdit = {.kind = PendingEdit::Kind::Reparent, .entity = dropped, .parent = entity};
+      const DropPlace place = GetDropPlace(context, entity, firstShownChild, rowX);
+      if (const Entity dropped = AcceptEntityDrop(context, place); !dropped.IsNull()) {
+         m_PendingEdit = {.kind = PendingEdit::Kind::Move, .entity = dropped, .parent = place.parent, .nextSibling = place.nextSibling};
       }
       // A model or prefab dropped on an entity is added as its last child.
       if (const std::optional<AssetId> asset = AcceptAssetDrop(context.assetDatabase, SceneAssetTypes)) {
@@ -447,7 +478,7 @@ HierarchyPanel::DrawEntityDragAndDrop(const EditorContext& context, const Entity
 void
 HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
    const PendingEdit edit = std::exchange(m_PendingEdit, {});
-   if (edit.kind != PendingEdit::Kind::None && edit.kind != PendingEdit::Kind::Reparent) {
+   if (edit.kind != PendingEdit::Kind::None && edit.kind != PendingEdit::Kind::Move) {
       // What is about to be added is unlikely to match the search, and should be seen.
       m_Search.clear();
    }
@@ -460,8 +491,8 @@ HierarchyPanel::ApplyPendingEdit(EditorContext& context) {
       case PendingEdit::Kind::CreatePrimitive:
          CreatePrimitive(context, edit.shape, edit.parent);
          break;
-      case PendingEdit::Kind::Reparent:
-         ReparentEntities(context, GetDraggedEntities(context, edit.entity), edit.parent);
+      case PendingEdit::Kind::Move:
+         MoveEntities(context, GetDraggedEntities(context, edit.entity), edit.parent, edit.nextSibling);
          if (!context.selection.Contains(edit.entity)) {
             context.selection.Set(edit.entity);
          }

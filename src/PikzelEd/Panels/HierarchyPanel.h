@@ -31,12 +31,11 @@ namespace Pikzel {
 //  - right-clicking an entity offers to create a child of it (empty, or a primitive shape), and
 //    the commands that act on the whole selection (see EntityCommands.h); right-clicking empty
 //    space offers to create a root entity or primitive, or to paste at the top;
-//  - dragging an entity onto another makes it that entity's last child, and dragging it onto
-//    empty space makes it a root. Dragging one of several selected entities moves them all;
+//  - dragging an entity onto another makes it that entity's last child, dragging it between two rows
+//    puts it there, which a line shows, and dragging it onto empty space makes it the last root.
+//    Dragging one of several selected entities moves them all;
 //  - an entity's menu makes a prefab of it, and an instance's entities are drawn in another
 //    color, with their menus offering to open the prefab (see Scene/Prefab.h).
-// Siblings cannot be reordered by dragging, because the scene keeps no sibling order of its
-// own yet: an entity moved to a new parent always becomes its last child.
 class HierarchyPanel final : public Panel {
 public:
    HierarchyPanel();
@@ -53,15 +52,17 @@ private:
          None,
          Create,
          CreatePrimitive,
-         Reparent,
+         Move,
          AddModel,
          AddPrefab,
       };
       Kind kind = Kind::None;
-      // The entity to move, for Reparent, with the rest of the selection if it is selected.
+      // The entity to move, for Move, with the rest of the selection if it is selected.
       Entity entity;
       // The parent to create under or move to. Null for a root.
       Entity parent;
+      // The sibling to move before, for Move. Null to move to the end.
+      Entity nextSibling;
       // The model or prefab asset to add, for AddModel and AddPrefab.
       AssetId model;
       // The shape to create, for CreatePrimitive.
@@ -81,7 +82,9 @@ private:
    // Selects the entity whose row was just drawn, if it was clicked.
    void HandleEntityClick(EditorContext& context, Entity entity);
    void DrawEntityContextMenu(EditorContext& context, Entity entity);
-   void DrawEntityDragAndDrop(const EditorContext& context, Entity entity);
+   // firstShownChild is the first of the entity's children to have a row, if its node is open, and rowX
+   // where the entity's own row starts, indented.
+   void DrawEntityDragAndDrop(const EditorContext& context, Entity entity, Entity firstShownChild, float rowX);
    void ApplyPendingEdit(EditorContext& context);
 
    PendingEdit m_PendingEdit;

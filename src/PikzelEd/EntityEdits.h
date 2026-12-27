@@ -95,7 +95,7 @@ void CopyEntities(EditorContext& context, std::span<const Entity> entities);
 
 // CopyEntities, then DeleteEntities, as one step. Pasting makes new entities, with new Ids, so
 // references to the ones cut from entities left behind are not to the ones pasted: to move entities
-// within a scene, ReparentEntities keeps them. GetRootRefusal must be empty.
+// within a scene, MoveEntities keeps them. GetRootRefusal must be empty.
 void CutEntities(EditorContext& context, std::span<const Entity> entities);
 
 // Creates copies of what is on the clipboard, selects them and records the step. Returns the
@@ -136,19 +136,20 @@ Entity GetTopLevelParent(const EditorContext& context);
 // prefab being edited. Empty if they can be.
 std::string_view GetRootRefusal(const EditorContext& context, std::span<const Entity> entities);
 
-// Why entities cannot be moved under newParent (null meaning "make them roots"), for telling the
-// user: not under themselves or their own descendants, which would make the hierarchy a cycle, not
+// Why entities cannot be moved under newParent (null meaning "make them roots"), before nextSibling (null
+// meaning "last"), for telling the user: not under themselves or their own descendants, which would make the hierarchy a cycle, not
 // to the top of a prefab (see IsPrefabRoot), and not an entity made from a prefab entity, other
-// than an instance's root, since reparenting within instances is not supported yet (see
-// Scene/Prefab.h). Entities already under newParent are no obstacle to moving the others, but if
-// that is all of them there is nothing to do, which is refused too. Empty if they can be moved.
-std::string_view GetReparentRefusal(const EditorContext& context, std::span<const Entity> entities, Entity newParent);
+// than an instance's root, whose parent and order are the prefab's (see Scene/Prefab.h). A move that
+// would leave everything where it is, is refused too. Empty if they can be moved.
+std::string_view GetMoveRefusal(const EditorContext& context, std::span<const Entity> entities, Entity newParent, Entity nextSibling = {});
 
-// Moves entities, with their descendants, to be the last children of newParent, or roots if
-// newParent is null, and records the step. Those already there stay where they are.
-// GetReparentRefusal must be empty.
+// Moves entities, with their descendants, to be children of newParent, or roots if newParent is null,
+// and records the step. They go together, in the order the hierarchy had them, just before nextSibling,
+// which must be a child of newParent, or last if it is null. nextSibling may be one of entities: they
+// then go before the first sibling after it that is not. With their own parent, this only changes their
+// order, and their Transforms are left alone. GetMoveRefusal must be empty.
 //
-// Each entity keeps its place in the world, as it does in most editors: its Transform is
+// An entity given a new parent keeps its place in the world, as it does in most editors: its Transform is
 // recomputed relative to the new parent. Scene::SetParent on its own keeps the Transform
 // instead, which would make the entity jump when the parents' placements differ. The new
 // Transform is exact, whatever the new parent's scale, because the hierarchy never shears (see
@@ -160,6 +161,6 @@ std::string_view GetReparentRefusal(const EditorContext& context, std::span<cons
 // (RetargetAttachment): a sword moves from "mixamorig:RightHand" to "hand_r", still in the
 // hand. Moving between characters of one skeleton, or of skeletons too unlike to map, it keeps
 // its joint name and Transform.
-void ReparentEntities(EditorContext& context, std::span<const Entity> entities, Entity newParent);
+void MoveEntities(EditorContext& context, std::span<const Entity> entities, Entity newParent, Entity nextSibling = {});
 
 }

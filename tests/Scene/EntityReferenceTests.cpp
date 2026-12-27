@@ -230,9 +230,7 @@ TEST_CASE("References survive their target being deleted and restored, as undo d
 
    // ...and undoing it recreates the target with its Id, which the reference finds again,
    // with nothing done to the reference itself.
-   for (const pk::EntitySnapshot& snapshot : deleted) {
-      pk::RestoreEntity(scene, registry, snapshot);
-   }
+   pk::RestoreEntities(scene, registry, deleted);
    CHECK(pk::FindUnresolvedEntityReferences(scene, registry).empty());
    CHECK(scene.Get<pk::Name>(scene.FindEntity(scene.Get<Follower>(follower).Target)).Value == "Target");
 }
@@ -253,9 +251,7 @@ TEST_CASE("Undoing and redoing a duplication keeps references between the copies
    // Undo destroys the copies; redo restores them, with the same Ids.
    scene.DestroyEntity(rootCopy);
    CHECK(scene.GetEntityCount() == 2);
-   for (const pk::EntitySnapshot& snapshot : after) {
-      pk::RestoreEntity(scene, registry, snapshot);
-   }
+   pk::RestoreEntities(scene, registry, after);
    const pk::Entity redone = scene.FindEntity(rootCopyId);
    REQUIRE(scene.IsValid(redone));
    const pk::Entity redoneChild = scene.FindEntity(scene.Get<Follower>(redone).Target);

@@ -30,9 +30,8 @@
 // Entities are a flat list, each naming its parent by Id, rather than nested inside their
 // parents: reparenting an entity then changes one line of the file, not the indentation of a
 // whole subtree, and components refer to other entities by the same Ids (see
-// EntityReferences.h). Parents are written before their children, and children in sibling order, which
-// loading preserves. Root entities are written in order of Id, so saving the same scene twice
-// gives the same file. See docs/SceneSerialization.md for the design.
+// EntityReferences.h). Parents are written before their children, and siblings, roots included, in
+// their order in the scene. That is the only record of the order, and loading preserves it. See docs/SceneSerialization.md for the design.
 //
 // What is saved: every entity's Id and parent, and every component whose type is in the
 // ComponentRegistry passed in, with the fields its description marks as saved (see

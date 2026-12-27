@@ -290,7 +290,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Transform gizmos, GPU picking and selection outlines
 - [x] Camera frustums and a preview of the selected camera
 - [x] Undo and redo
-- [x] Hierarchy editing and search
+- [x] Hierarchy editing, ordering and search
 - [x] Project launcher and project settings
 - [x] Import settings editing and reimport
 - [x] Clip viewer: scrubbing, frame stepping and event editing
@@ -298,7 +298,7 @@ The foundations (core, rendering, scene, editor, assets, node graphs) are in pla
 - [x] Material editor and per-instance material overrides
 - [x] Ragdoll editor: fitting, bone, shape and limit editing, relaxed pose from a clip
 - [x] Asset preview editors, and gizmos for jiggle and ragdoll colliders
-- [ ] Unsaved-change tracking
+- [x] Unsaved-change tracking
 - [x] Viewport icons for lights and other mesh-less entities
 - [x] Asset thumbnails, renaming and deleting assets
 - [ ] Moving assets between folders

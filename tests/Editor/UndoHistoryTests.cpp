@@ -88,7 +88,10 @@ TEST_CASE("Every edit undoes and redoes to exactly the state it left", "[Editor]
          });
       },
       [&] {
-         pk::ReparentEntities(editor.context, std::array{lamp}, copy);
+         pk::MoveEntities(editor.context, std::array{lamp}, copy);
+      },
+      [&] {
+         pk::MoveEntities(editor.context, std::array{copy}, {}, room);
       },
       [&] {
          pk::DeleteEntities(editor.context, std::array{copy});

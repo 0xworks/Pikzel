@@ -307,6 +307,32 @@ TEST_CASE("Saving an unchanged scene gives an identical file", "[Scene][Serializ
 }
 
 
+TEST_CASE("The order of roots and siblings is saved", "[Scene][Serialization][Order]") {
+   pk::Scene scene;
+   const pk::Entity c = scene.CreateEntityWithId({3});
+   const pk::Entity a = scene.CreateEntityWithId({1});
+   scene.CreateEntityWithId({2});
+   scene.CreateEntityWithId({20}, a);
+   const pk::Entity child = scene.CreateEntityWithId({10}, a);
+   scene.PlaceChild(c, {}, a);
+   scene.PlaceChild(child, a, {});
+
+   const std::string text = pk::SerializeScene(scene, GetComponents(), s_SceneDirectory);
+   const pk::Scene loaded = pk::DeserializeScene(text, GetComponents(), s_SceneDirectory);
+   std::vector<uint64_t> roots;
+   loaded.ForEachRoot([&](const pk::Entity root) {
+      roots.push_back(loaded.Get<pk::Id>(root).Value);
+   });
+   CHECK(roots == std::vector<uint64_t>{1, 3, 2});
+   std::vector<uint64_t> children;
+   loaded.ForEachChild(loaded.FindEntity({1}), [&](const pk::Entity entity) {
+      children.push_back(loaded.Get<pk::Id>(entity).Value);
+   });
+   CHECK(children == std::vector<uint64_t>{10, 20});
+   CHECK(pk::SerializeScene(loaded, GetComponents(), s_SceneDirectory) == text);
+}
+
+
 TEST_CASE("Scene files store Ids and asset ids as text", "[Scene][Serialization]") {
    const pk::Scene scene = CreateTestScene();
    const std::string text = pk::SerializeScene(scene, GetComponents(), s_SceneDirectory);

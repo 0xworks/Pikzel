@@ -75,8 +75,8 @@ CheckUndoRedo(EditorFixture& editor, const std::string& before, const pk::Id sel
 
 
 bool
-CanReparent(const EditorFixture& editor, const pk::Entity entity, const pk::Entity newParent) {
-   return pk::GetReparentRefusal(editor.context, std::array{entity}, newParent).empty();
+CanMove(const EditorFixture& editor, const pk::Entity entity, const pk::Entity newParent, const pk::Entity nextSibling = {}) {
+   return pk::GetMoveRefusal(editor.context, std::array{entity}, newParent, nextSibling).empty();
 }
 
 
@@ -244,7 +244,7 @@ TEST_CASE("Deleting an entity deletes its descendants, and undoing brings them b
 }
 
 
-TEST_CASE("Undoing a deletion puts the entity back as its parent's last child", "[Editor][EntityEdits]") {
+TEST_CASE("Undoing a deletion puts the entity back in its place among its siblings", "[Editor][EntityEdits]") {
    EditorFixture editor;
    const pk::Entity parent = editor.scene.CreateEntity("Parent");
    const pk::Entity first = editor.scene.CreateEntity("First", parent);
@@ -252,7 +252,7 @@ TEST_CASE("Undoing a deletion puts the entity back as its parent's last child", 
    const pk::Id firstId = editor.GetId(first);
    pk::DeleteEntities(editor.context, std::array{first});
    editor.Undo();
-   CHECK(editor.GetChildren(parent) == std::vector{second, editor.scene.FindEntity(firstId)});
+   CHECK(editor.GetChildren(parent) == std::vector{editor.scene.FindEntity(firstId), second});
 }
 
 
@@ -273,12 +273,12 @@ TEST_CASE("Reparenting keeps an entity's place in the world", "[Editor][EntityEd
    const std::string before = editor.GetState();
 
    SECTION("Under another parent, as its last child") {
-      pk::ReparentEntities(editor.context, std::array{cup}, shelf);
+      pk::MoveEntities(editor.context, std::array{cup}, shelf);
       CHECK(editor.GetChildren(shelf).back() == cup);
    }
 
    SECTION("As a root") {
-      pk::ReparentEntities(editor.context, std::array{cup}, {});
+      pk::MoveEntities(editor.context, std::array{cup}, {});
       CHECK(scene.GetParent(cup).IsNull());
    }
 
@@ -316,13 +316,13 @@ TEST_CASE("An entity on a joint moves to the matching joint of another skeleton"
    const std::string before = editor.GetState();
 
    SECTION("Of another rig, mapped and rescaled") {
-      pk::ReparentEntities(editor.context, std::array{sword}, large);
+      pk::MoveEntities(editor.context, std::array{sword}, large);
       CHECK(scene.Get<pk::Socket>(sword).Joint == "mixamorig:LeftHand");
       CheckVector(scene.Get<pk::Transform>(sword).Translation, rtm::vector_set(0.0f, 0.2f, 0.4f));
    }
 
    SECTION("Of the same skeleton, unchanged") {
-      pk::ReparentEntities(editor.context, std::array{sword}, twin);
+      pk::MoveEntities(editor.context, std::array{sword}, twin);
       CHECK(scene.Get<pk::Socket>(sword).Joint == "LeftHand");
       CheckVector(scene.Get<pk::Transform>(sword).Translation, rtm::vector_set(0.0f, 0.1f, 0.2f));
    }
@@ -338,15 +338,19 @@ TEST_CASE("Moves that would make a cycle, or change nothing, are refused", "[Edi
    const pk::Entity grandchild = editor.scene.CreateEntity("Grandchild", child);
    const pk::Entity other = editor.scene.CreateEntity("Other");
 
-   CHECK_FALSE(CanReparent(editor, root, root));
-   CHECK_FALSE(CanReparent(editor, root, child));
-   CHECK_FALSE(CanReparent(editor, root, grandchild));
-   CHECK_FALSE(CanReparent(editor, child, root));
-   CHECK_FALSE(CanReparent(editor, root, {}));
+   CHECK_FALSE(CanMove(editor, root, root));
+   CHECK_FALSE(CanMove(editor, root, child));
+   CHECK_FALSE(CanMove(editor, root, grandchild));
+   CHECK_FALSE(CanMove(editor, child, root));
+   CHECK_FALSE(CanMove(editor, other, {}));
+   CHECK_FALSE(CanMove(editor, root, {}, root));
+   CHECK_FALSE(CanMove(editor, root, {}, other));
 
-   CHECK(CanReparent(editor, root, other));
-   CHECK(CanReparent(editor, child, {}));
-   CHECK(CanReparent(editor, grandchild, root));
+   CHECK(CanMove(editor, root, {}));
+   CHECK(CanMove(editor, other, {}, root));
+   CHECK(CanMove(editor, root, other));
+   CHECK(CanMove(editor, child, {}));
+   CHECK(CanMove(editor, grandchild, root));
 }
 
 
@@ -359,7 +363,7 @@ TEST_CASE("A prefab being edited keeps its one root", "[Editor][EntityEdits][Pre
    SECTION("In a scene, no root is special") {
       CHECK_FALSE(pk::IsPrefabRoot(editor.context, root));
       CHECK(pk::GetTopLevelParent(editor.context).IsNull());
-      CHECK(CanReparent(editor, child, {}));
+      CHECK(CanMove(editor, child, {}));
    }
 
    SECTION("In a prefab, nothing else can become a root") {
@@ -367,8 +371,8 @@ TEST_CASE("A prefab being edited keeps its one root", "[Editor][EntityEdits][Pre
       CHECK(pk::IsPrefabRoot(editor.context, root));
       CHECK_FALSE(pk::IsPrefabRoot(editor.context, child));
       CHECK(pk::GetTopLevelParent(editor.context) == root);
-      CHECK_FALSE(CanReparent(editor, child, {}));
-      CHECK(CanReparent(editor, grandchild, root));
+      CHECK_FALSE(CanMove(editor, child, {}));
+      CHECK(CanMove(editor, grandchild, root));
 
       // Without exactly one root, there is nowhere to add to.
       editor.scene.CreateEntity("Second root");
@@ -407,11 +411,86 @@ TEST_CASE("Only a prefab instance's root, and entities added to it, can be moved
    const LampInstance lamp(editor);
    const pk::Entity room = editor.scene.CreateEntity("Room");
    const pk::Entity moth = editor.scene.CreateEntity("Moth", lamp.bulb);
-   CHECK(CanReparent(editor, lamp.root, room));
-   CHECK_FALSE(CanReparent(editor, lamp.bulb, room));
-   CHECK_FALSE(CanReparent(editor, lamp.bulb, {}));
-   CHECK(CanReparent(editor, moth, room));
-   CHECK(CanReparent(editor, room, lamp.bulb));
+   CHECK(CanMove(editor, lamp.root, room));
+   CHECK_FALSE(CanMove(editor, lamp.bulb, room));
+   CHECK_FALSE(CanMove(editor, lamp.bulb, {}));
+   CHECK(CanMove(editor, moth, room));
+   CHECK(CanMove(editor, room, lamp.bulb));
+
+   // Nor can they be reordered, though what was added can go anywhere among them.
+   const pk::Entity shadow = editor.scene.CreateEntity("Shadow", lamp.root);
+   CHECK_FALSE(CanMove(editor, lamp.bulb, lamp.root));
+   CHECK(CanMove(editor, shadow, lamp.root, lamp.bulb));
+}
+
+
+TEST_CASE("Entities are put in order among their siblings in one step", "[Editor][EntityEdits][Order]") {
+   EditorFixture editor;
+   pk::Scene& scene = editor.scene;
+   const pk::Entity room = scene.CreateEntity("Room");
+   scene.Get<pk::Transform>(room).Scale = rtm::vector_set(3.0f);
+   std::vector<pk::Entity> e;
+   for (const char* name : {"A", "B", "C", "D", "E"}) {
+      e.push_back(scene.CreateEntity(name, room));
+   }
+   scene.Get<pk::Transform>(e[0]).Translation = rtm::vector_set(0.1f, 0.2f, 0.3f);
+   const pk::Entity garden = scene.CreateEntity("Garden");
+   const pk::Entity tree = scene.CreateEntity("Tree", garden);
+   const std::string before = editor.GetState();
+   using Order = std::vector<pk::Entity>;
+
+   SECTION("One, before another") {
+      pk::MoveEntities(editor.context, std::array{e[3]}, room, e[1]);
+      CHECK(editor.GetChildren(room) == Order{e[0], e[3], e[1], e[2], e[4]});
+      CHECK(editor.history.GetUndoDescription() == "Reorder D");
+      CheckUndoRedo(editor, before, editor.GetId(e[3]), editor.GetId(e[3]));
+   }
+
+   SECTION("One, to the end, its Transform exactly as it was") {
+      pk::MoveEntities(editor.context, std::array{e[0]}, room);
+      CHECK(editor.GetChildren(room) == Order{e[1], e[2], e[3], e[4], e[0]});
+      CHECK(rtm::vector_all_equal3(scene.Get<pk::Transform>(e[0]).Translation, rtm::vector_set(0.1f, 0.2f, 0.3f)));
+      CheckUndoRedo(editor, before, editor.GetId(e[0]), editor.GetId(e[0]));
+   }
+
+   SECTION("Several, which go together in the order they were in") {
+      editor.context.selection.Set({e[4], e[0], e[2]});
+      pk::MoveEntities(editor.context, editor.context.selection.GetEntities(), room, e[3]);
+      CHECK(editor.GetChildren(room) == Order{e[1], e[0], e[2], e[4], e[3]});
+      CHECK(editor.history.GetUndoDescription() == "Reorder 3 Entities");
+      CheckUndoRedo(editor, before, editor.GetId(e[2]), editor.GetId(e[2]));
+   }
+
+   SECTION("Before one of themselves, meaning the next that stays") {
+      editor.context.selection.Set({e[1], e[2]});
+      CHECK_FALSE(pk::GetMoveRefusal(editor.context, std::array{e[1], e[2]}, room, e[1]).empty());
+      CHECK_FALSE(pk::GetMoveRefusal(editor.context, std::array{e[1], e[2]}, room, e[2]).empty());
+      CHECK_FALSE(pk::GetMoveRefusal(editor.context, std::array{e[1], e[2]}, room, e[3]).empty());
+      pk::MoveEntities(editor.context, std::array{e[0], e[2]}, room, e[2]);
+      CHECK(editor.GetChildren(room) == Order{e[1], e[0], e[2], e[3], e[4]});
+   }
+
+   SECTION("From several parents, into the middle of another's children") {
+      editor.context.selection.Set({tree, e[1]});
+      pk::MoveEntities(editor.context, std::array{tree, e[1]}, room, e[4]);
+      CHECK(editor.GetChildren(room) == Order{e[0], e[2], e[3], e[1], tree, e[4]});
+      CHECK(editor.history.GetUndoDescription() == "Reparent 2 Entities");
+      CheckUndoRedo(editor, before, editor.GetId(e[1]), editor.GetId(e[1]));
+   }
+
+   SECTION("Roots") {
+      pk::MoveEntities(editor.context, std::array{garden}, {}, room);
+      CHECK(scene.Get<const pk::Hierarchy>(garden).NextSibling == room);
+      CHECK(editor.GetState() != before);
+      CheckUndoRedo(editor, before, editor.GetId(garden), editor.GetId(garden));
+   }
+
+   SECTION("Deleted neighbours come back where they were") {
+      editor.context.selection.Set({e[0], e[1], e[3]});
+      const pk::Id active = editor.GetId(e[3]);
+      pk::DeleteEntities(editor.context, std::array{e[3], e[0], e[1]});
+      CheckUndoRedo(editor, before, active, {});
+   }
 }
 
 
@@ -602,9 +681,6 @@ TEST_CASE("Deleting several entities is one step, acting on the topmost", "[Edit
    CHECK(editor.GetState() == after);
    CHECK(editor.context.selection.IsEmpty());
    editor.Undo();
-   // As before, but for the lamp being its parent's last child now.
-   scene.SetParent(chair, {});
-   scene.SetParent(chair, room);
    CHECK(editor.GetState() == before);
 }
 
@@ -675,17 +751,17 @@ TEST_CASE("Reparenting several entities is one step, keeping each one's place in
    const pk::Transform vaseWorld = scene.ComputeWorldTransform(vase);
    const std::string before = editor.GetState();
 
-   // The spoon comes along with its cup, and the book is on the shelf already.
+   // The spoon comes along with its cup. The book is on the shelf already, but goes with the others, in the
+   // order the hierarchy lists them.
    const std::array entities = {vase, spoon, book, cup};
    editor.context.selection.Set({vase, spoon, book, cup});
-   REQUIRE(pk::GetReparentRefusal(editor.context, entities, shelf).empty());
-   pk::ReparentEntities(editor.context, entities, shelf);
-   CHECK(editor.GetChildren(shelf).size() == 3);
-   CHECK(editor.GetChildren(shelf).front() == book);
+   REQUIRE(pk::GetMoveRefusal(editor.context, entities, shelf).empty());
+   pk::MoveEntities(editor.context, entities, shelf);
+   CHECK(editor.GetChildren(shelf) == std::vector{cup, book, vase});
    CHECK(scene.GetParent(spoon) == cup);
    CheckTransform(scene.ComputeWorldTransform(cup), cupWorld);
    CheckTransform(scene.ComputeWorldTransform(vase), vaseWorld);
-   CHECK(editor.history.GetUndoDescription() == "Reparent 2 Entities");
+   CHECK(editor.history.GetUndoDescription() == "Reparent 3 Entities");
    CheckUndoRedo(editor, before, editor.GetId(cup), editor.GetId(cup));
    CHECK_FALSE(editor.history.CanRedo());
 }
@@ -700,12 +776,12 @@ TEST_CASE("Several entities are moved only if all of them can be", "[Editor][Ent
    const pk::Entity stool = scene.CreateEntity("Stool", room);
 
    // Nothing to do, one that would go under itself, and one that belongs to an instance.
-   CHECK_FALSE(pk::GetReparentRefusal(editor.context, std::array{chair, stool}, room).empty());
-   CHECK_FALSE(pk::GetReparentRefusal(editor.context, std::array{chair, stool}, stool).empty());
-   CHECK_FALSE(pk::GetReparentRefusal(editor.context, std::array{lamp.bulb, chair}, {}).empty());
+   CHECK_FALSE(pk::GetMoveRefusal(editor.context, std::array{chair, stool}, room).empty());
+   CHECK_FALSE(pk::GetMoveRefusal(editor.context, std::array{chair, stool}, stool).empty());
+   CHECK_FALSE(pk::GetMoveRefusal(editor.context, std::array{lamp.bulb, chair}, {}).empty());
    // With its instance, the bulb is no obstacle.
-   CHECK(pk::GetReparentRefusal(editor.context, std::array{lamp.bulb, lamp.root}, room).empty());
-   CHECK(pk::GetReparentRefusal(editor.context, std::array{chair, stool}, lamp.bulb).empty());
+   CHECK(pk::GetMoveRefusal(editor.context, std::array{lamp.bulb, lamp.root}, room).empty());
+   CHECK(pk::GetMoveRefusal(editor.context, std::array{chair, stool}, lamp.bulb).empty());
 }
 
 

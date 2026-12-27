@@ -80,7 +80,7 @@ Scene files are JSON, with the extension `.pkscene`:
 | Data | Saved as |
 |---|---|
 | `Id` | `id` |
-| `Hierarchy` | `parent` (the parent's `Id`), and the order of children in the file. Sibling links are not saved: they are rebuilt. |
+| `Hierarchy` | `parent` (the parent's `Id`), and the order of siblings, roots included, in the file. Sibling links are not saved: they are rebuilt. |
 | `Name` | `Name` component, if the entity has one |
 | `Transform` | `Transform` component, always |
 | `WorldTransform` | Not saved. Derived, and recomputed after loading. |
@@ -92,16 +92,18 @@ The serializer knows none of these types. It saves every component whose type is
 
 ### Order, and identical saves
 
-Entities are written depth first: every parent before its children, and children in sibling order. Roots are sorted by `Id`. The scene's own storage order depends on the history of creation and destruction, and loading recreates entities in a different order, so without sorting, saving an unchanged scene could produce a different file every time. With it, the file depends only on the scene's contents, and version control shows only real changes. A test checks that save, load, save gives identical text.
+Entities are written depth first: every parent before its children, and siblings, roots included, in the order the scene has them in (see [Scene.md](Scene.md#the-transform-hierarchy)). That order is part of the scene, not the ECS's storage order, which depends on the history of creation and destruction and which loading does not reproduce. So the file depends only on the scene's contents, and version control shows only real changes. A test checks that save, load, save gives identical text.
 
-One detail makes that true for rotations: loading normalises quaternions (a hand-typed one may not be unit length), but leaves alone those that are already unit length, as everything the engine writes is. Normalising them again could change the last bit, and the next save would differ from the file it came from.
+The order needs no field of its own: it is the order of the file. Roots used to be written sorted by `Id`, before they had an order, and such a file loads with its roots in that order and saves unchanged. What sorting gave was easier merging, since roots added on two branches usually landed in different parts of the file. Now both go at the end, unless they were placed elsewhere, and version control may ask which comes first; keeping both, in either order, is always right.
+
+One detail makes identical saves true for rotations: loading normalises quaternions (a hand-typed one may not be unit length), but leaves alone those that are already unit length, as everything the engine writes is. Normalising them again could change the last bit, and the next save would differ from the file it came from.
 
 ## Loading
 
 `DeserializeScene` takes three passes over the entities:
 
 1. **Create** every entity as a root, with its saved `Id` (`Scene::CreateEntityWithId`).
-2. **Parent** them, in file order, translating each `parent` `Id` into a handle with `FindEntity`. Each entity is appended to its parent's children as its parent is set, so taking them in file order recreates the saved sibling order.
+2. **Parent** them, in file order, translating each `parent` `Id` into a handle with `FindEntity`. Each entity is appended to the roots as it is created, and to its parent's children as its parent is set, so taking them in file order recreates the saved order.
 3. **Read components.**
 4. **Check entity references**, now that every entity exists (see [Entity references](#entity-references)).
 

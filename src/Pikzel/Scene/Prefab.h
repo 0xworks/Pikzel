@@ -37,6 +37,10 @@
 //
 // The root's Transform is always the instance's own: it is where the instance was placed.
 //
+// Order. The entities made from the prefab are always in the prefab's order, which is not something an
+// instance can change: like which parent they have, it is the prefab's to decide. An instance's added
+// entities can be anywhere among them, and keep their place after the one they follow.
+//
 // Not yet: nested prefabs (a prefab containing an instance of another; one made from a hierarchy
 // that contains instances has them made into plain entities), reparenting entities within an
 // instance, and applying a single override to the prefab. See docs/Scene.md.
@@ -84,7 +88,8 @@ PrefabInstance FindPrefabOverrides(const Scene& scene, const ComponentRegistry& 
 // components, which keep the instance's values, and removed components, which stay removed.
 // Entities the prefab has gained are created, and those it has lost (or the instance has
 // removed) are destroyed, with their descendants; entities added in the instance are left alone.
-// A newly created entity becomes its parent's last child. Throws std::runtime_error if the prefab
+// Siblings made from the prefab are put in its order, each followed by the added ones that followed it
+// before. Throws std::runtime_error if the prefab
 // does not have exactly one root.
 void UpdatePrefabInstance(Scene& scene, const ComponentRegistry& registry, Entity instanceRoot, const Scene& prefab);
 
@@ -113,8 +118,8 @@ MadePrefab MakePrefab(const Scene& scene, const ComponentRegistry& registry, Ent
 void ConvertToPrefabInstance(Scene& scene, Entity entity, const MadePrefab& made, AssetId prefabId);
 
 // Makes the instance whose root is instanceRoot the new version of its prefab, of which prefab is
-// the current version, and returns that version: the instance's entities and components, with
-// their Ids in the prefab, the prefab root's Transform, and the entities added in the instance
+// the current version, and returns that version: the instance's entities and components, in the
+// instance's order and with their Ids in the prefab, the prefab root's Transform, and the entities added in the instance
 // (but not instances placed in it) as new prefab entities. The instance is changed to match: its
 // added entities become prefab entities and its overrides are cleared. Writing the result to the
 // prefab's file, and compiling it, is the caller's.

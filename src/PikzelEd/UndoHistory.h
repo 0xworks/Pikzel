@@ -28,9 +28,9 @@ struct EntityChange {
 // menu ("Move Lamp").
 struct SceneEdit {
    std::string description;
-   // Parents before their children (see CaptureSubtree), unless some swapped places, when no order
-   // has them first both before and after, or none of them moved (see EntityEditRecorder), when any
-   // order will do.
+   // Every entity the edit created, destroyed, changed or moved in the hierarchy, each once. Not
+   // those that only have other neighbours now (see RestoreEntities). Parents come before their children
+   // where one order can do that both before and after, so that children are destroyed first.
    std::vector<EntityChange> changes;
    // The entities the user acted on, for undoing and redoing to select those that then exist, the
    // last of them active: a deletion of three entities selects all three when undone, but not their

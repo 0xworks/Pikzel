@@ -45,6 +45,16 @@ struct Health {
 struct Selected {};
 
 std::vector<pk::Entity>
+GetRoots(const pk::Scene& scene) {
+   std::vector<pk::Entity> roots;
+   scene.ForEachRoot([&](const pk::Entity root) {
+      roots.push_back(root);
+   });
+   return roots;
+}
+
+
+std::vector<pk::Entity>
 GetChildren(const pk::Scene& scene, const pk::Entity parent) {
    std::vector<pk::Entity> children;
    scene.ForEachChild(parent, [&children](const pk::Entity child) {
@@ -309,6 +319,24 @@ TEST_CASE("Hierarchy", "[Scene]") {
       CHECK(GetChildren(scene, parent) == std::vector{a, b, c});
    }
 
+   SECTION("placing a child among its siblings, and among another parent's children") {
+      scene.PlaceChild(c, parent, {});
+      CHECK(GetChildren(scene, parent) == std::vector{c, a, b});
+      scene.PlaceChild(c, parent, a);
+      CHECK(GetChildren(scene, parent) == std::vector{a, c, b});
+      scene.PlaceChild(a, parent, b);
+      CHECK(GetChildren(scene, parent) == std::vector{c, b, a});
+      // Where it is already.
+      scene.PlaceChild(b, parent, c);
+      CHECK(GetChildren(scene, parent) == std::vector{c, b, a});
+
+      const pk::Entity other = scene.CreateEntity("Other");
+      const pk::Entity d = scene.CreateEntity("D", other);
+      scene.PlaceChild(d, parent, c);
+      CHECK(GetChildren(scene, parent) == std::vector{c, d, b, a});
+      CHECK(GetChildren(scene, other).empty());
+   }
+
    SECTION("ancestry") {
       const pk::Entity grandchild = scene.CreateEntity("Grandchild", b);
       CHECK(scene.IsAncestorOf(parent, grandchild));
@@ -328,6 +356,54 @@ TEST_CASE("Hierarchy", "[Scene]") {
 
       scene.DestroyEntity(parent);
       CHECK(scene.GetEntityCount() == 0);
+   }
+}
+
+
+TEST_CASE("Roots have an order, as siblings do", "[Scene][Order]") {
+   pk::Scene scene;
+   CHECK(GetRoots(scene).empty());
+   const pk::Entity a = scene.CreateEntity("A");
+   const pk::Entity b = scene.CreateEntity("B");
+   const pk::Entity c = scene.CreateEntity("C");
+   const pk::Entity child = scene.CreateEntity("Child", b);
+   CHECK(GetRoots(scene) == std::vector{a, b, c});
+
+   SECTION("entities become roots, and stop being them") {
+      scene.SetParent(child, {});
+      CHECK(GetRoots(scene) == std::vector{a, b, c, child});
+      scene.SetParent(b, a);
+      CHECK(GetRoots(scene) == std::vector{a, c, child});
+      scene.PlaceChild(b, {}, a);
+      CHECK(GetRoots(scene) == std::vector{a, b, c, child});
+   }
+
+   SECTION("reordering") {
+      scene.PlaceChild(c, {}, {});
+      CHECK(GetRoots(scene) == std::vector{c, a, b});
+      scene.PlaceChild(c, {}, b);
+      CHECK(GetRoots(scene) == std::vector{a, b, c});
+      // The last root is still known, so a new one goes after it.
+      const pk::Entity d = scene.CreateEntity("D");
+      CHECK(GetRoots(scene) == std::vector{a, b, c, d});
+   }
+
+   SECTION("destroying the first, the last and the only one") {
+      scene.DestroyEntity(c);
+      CHECK(GetRoots(scene) == std::vector{a, b});
+      scene.DestroyEntity(a);
+      CHECK(GetRoots(scene) == std::vector{b});
+      scene.DestroyEntity(b);
+      CHECK(GetRoots(scene).empty());
+      const pk::Entity d = scene.CreateEntity("D");
+      CHECK(GetRoots(scene) == std::vector{d});
+   }
+
+   SECTION("moving the scene keeps it") {
+      pk::Scene moved = std::move(scene);
+      CHECK(GetRoots(moved) == std::vector{a, b, c});
+      const pk::Entity d = moved.CreateEntity("D");
+      CHECK(GetRoots(moved) == std::vector{a, b, c, d});
    }
 }
 

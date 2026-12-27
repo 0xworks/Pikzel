@@ -258,6 +258,47 @@ UpdateComponents(Scene& scene, const ComponentRegistry& registry, const PrefabIn
 }
 
 
+// Puts the children of each entity made from the prefab in the prefab's order, given the entity made
+// from each prefab entity. What the instance added among them (entities, and other instances) has no
+// place in the prefab, so each keeps the one it has relative to the children made from the prefab: after
+// the one it follows, whichever way that one moves, or at the start if it follows none.
+void
+OrderChildren(Scene& scene, const std::vector<ExpectedEntity>& prefabEntities, const std::unordered_map<Id, Entity>& made) {
+   std::unordered_map<Entity, std::vector<Entity>> madeChildren;
+   std::unordered_set<Entity> madeEntities;
+   for (const ExpectedEntity& wanted : prefabEntities) {
+      if (const auto found = made.find(wanted.source); found != made.end() && wanted.sourceParent.Value != 0) {
+         madeChildren[made.at(wanted.sourceParent)].push_back(found->second);
+         madeEntities.insert(found->second);
+      }
+   }
+
+   for (const auto& [parent, ordered] : madeChildren) {
+      // The added children, by the one made from the prefab that they follow: null at the start.
+      std::unordered_map<Entity, std::vector<Entity>> followers;
+      Entity followed;
+      for (const Entity child : GetChildren(scene, parent)) {
+         if (madeEntities.contains(child)) {
+            followed = child;
+         } else {
+            followers[followed].push_back(child);
+         }
+      }
+
+      Entity previous;
+      const auto placeNext = [&](const Entity child) {
+         scene.PlaceChild(child, parent, previous);
+         previous = child;
+      };
+      std::ranges::for_each(followers[{}], placeNext);
+      for (const Entity child : ordered) {
+         placeNext(child);
+         std::ranges::for_each(followers[child], placeNext);
+      }
+   }
+}
+
+
 // The instance's root and its entities, parents first, not including other instances placed in
 // it.
 std::vector<Entity>
@@ -283,11 +324,9 @@ Entity
 GetPrefabRoot(const Scene& prefab) {
    Entity root;
    std::size_t rootCount = 0;
-   prefab.Each<const Hierarchy>([&](const Entity entity, const Hierarchy& hierarchy) {
-      if (hierarchy.Parent.IsNull()) {
-         root = entity;
-         ++rootCount;
-      }
+   prefab.ForEachRoot([&](const Entity entity) {
+      root = entity;
+      ++rootCount;
    });
    if (rootCount != 1) {
       throw std::runtime_error(std::format("a prefab must have exactly one root entity, but this one has {}", rootCount));
@@ -465,6 +504,7 @@ UpdatePrefabInstance(Scene& scene, const ComponentRegistry& registry, const Enti
          scene.DestroyEntity(entity);
       }
    }
+   OrderChildren(scene, expected.entities, made);
 }
 
 

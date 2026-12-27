@@ -19,7 +19,7 @@ This document describes the scene layer: how entities and components are stored,
 | `SkeletonPose`, `Animator` | `Scene/Components/SkeletonPose.h`, `Animator.h` | A skeleton and its current pose, and the clip played on it (see [Animation.md](Animation.md#in-the-scene)). |
 | `Socket` | `Scene/Components/Socket.h` | Attaches an entity to a joint of the skeleton on its parent (see [Animation.md](Animation.md#sockets)). |
 | `InstantiateModel` | `Scene/ModelInstantiation.h` | Creates entities for a `ModelAsset`'s node hierarchy. |
-| `EntitySnapshot`, `CaptureEntity`, `RestoreEntity`, `InstantiateCopies` | `Scene/EntitySnapshot.h` | Copies of an entity's state that can be put back later, for editor undo, or made into new entities, for duplicating. |
+| `EntitySnapshot`, `CaptureEntity`, `RestoreEntities`, `InstantiateCopies` | `Scene/EntitySnapshot.h` | Copies of an entity's state that can be put back later, for editor undo, or made into new entities, for duplicating. |
 | `ForEachEntityReference`, `FindUnresolvedEntityReferences`, `RemapEntityReferences` | `Scene/EntityReferences.h` | References from components to other entities: finding them, finding those whose target is missing, and pointing them at copies (see [Entity references](#entity-references)). |
 | `SaveScene`, `LoadScene` | `Scene/SceneSerializer.h` | Saves scenes to, and loads them from, scene files (see [SceneSerialization.md](SceneSerialization.md)). |
 | `PrefabInstance`, `PrefabSource` | `Scene/Components/Prefab.h` | Mark a prefab instance's root, with its overrides, and each entity made from a prefab (see [Prefabs](#prefabs)). |
@@ -96,7 +96,7 @@ Each `Scene` has its own generator (`std::mt19937_64`), seeded from `std::random
 
 Saved scenes use Ids this way (see [SceneSerialization.md](SceneSerialization.md)):
 
-- Each entity is written with its `Id`, its components, and its parent's `Id`. Children are written in sibling order, and the sibling links themselves are not saved: loading rebuilds them by setting parents in file order.
+- Each entity is written with its `Id`, its components, and its parent's `Id`. Siblings, roots included, are written in order, and the sibling links themselves are not saved: loading rebuilds them by creating entities and setting parents in file order.
 - Loading takes separate passes, because a reference may point at an entity later in the file: first create every entity with its saved `Id`, then set parents and fill in components, translating saved Ids back into handles with `FindEntity`.
 
 Copies of entities get new Ids, with a table from old Id to new to rewrite references within the copied set (see below).
@@ -129,11 +129,13 @@ Parent      FirstChild ──► A ◄──► B ◄──► C
 
 The obvious alternative is a `std::vector<Entity>` of children on each parent. The linked form was chosen because every `Hierarchy` is the same small size with no heap allocation, and attaching, detaching or reordering a child updates a fixed number of links rather than searching and shifting a vector. The cost is that walking children means following links, and finding the last child (to append) walks the list. A `LastChild` link would make appending constant time, but entities rarely have enough children for that to matter.
 
-Roots are not linked to each other. They are found by querying for entities whose `Parent` is null, so their order is unspecified. If the editor needs a stable root order, that will be added then.
+Roots are linked to each other in the same way, with `Scene` holding the first and the last (`ForEachRoot`). The last one is worth a link where a parent's last child is not: a scene can have thousands of roots, and loading creates every entity as a root before giving it its parent.
+
+**Order.** So every entity has a place among its siblings, which the scene file keeps (see [SceneSerialization.md](SceneSerialization.md#order-and-identical-saves)) and the user can change. A new or reparented entity goes last (`CreateEntity`, `SetParent`); `PlaceChild(child, parent, previousSibling)` puts one just after a given sibling. The order means nothing to the engine: it is for people, to keep a long hierarchy readable, and for tools that need some order that does not change by itself. The alternative was a number on each entity to sort siblings by. Links were there already for children, cannot disagree (two siblings with the same number), and moving one entity never renumbers the others.
 
 ### Keeping the links consistent
 
-The links must agree on both sides: if A's `NextSibling` is B, B's `PrevSibling` must be A. To make that a property of the code rather than of every caller's care, only `Scene` changes them. Non-const `Get<Hierarchy>`, `TryGet<Hierarchy>` and `Each<Hierarchy>` are compile errors (as they are for `Id`); callers read `const Hierarchy` and change the structure through `CreateEntity(name, parent)`, `SetParent` and `DestroyEntity`.
+The links must agree on both sides: if A's `NextSibling` is B, B's `PrevSibling` must be A. To make that a property of the code rather than of every caller's care, only `Scene` changes them. Non-const `Get<Hierarchy>`, `TryGet<Hierarchy>` and `Each<Hierarchy>` are compile errors (as they are for `Id`); callers read `const Hierarchy` and change the structure through `CreateEntity(name, parent)`, `SetParent`, `PlaceChild` and `DestroyEntity`.
 
 `SetParent` keeps the entity's local `Transform`, so the entity moves in the world when it changes to a differently placed parent. Keeping the world position instead, as the editor does when an entity is dragged in the hierarchy panel, is `RelativeTransform(world, newParentWorld, ...)` on top (see below). Moving an entity into its own subtree would create a cycle, and is caught by an assertion.
 
@@ -184,13 +186,15 @@ The traversal mirrors `ComputeWorldTransforms`: depth-first with an explicit sta
 
 ## Entity snapshots
 
-`CaptureEntity` copies an entity's state: its `Id`, its parent's `Id`, and every component it has whose type is registered (see [ComponentReflection.md](ComponentReflection.md)), each as a whole value. `RestoreEntity` makes the scene match a snapshot again: it recreates the entity with the same `Id` if it no longer exists, moves it back under its parent, and gives it exactly the registered components the snapshot holds, adding, replacing and removing as needed. `CaptureSubtree` captures an entity and its descendants with parents first and siblings in order, the order they can be restored in. The editor's undo history is built on these (see [Editor.md](Editor.md#undo-and-redo)).
+`CaptureEntity` copies an entity's state: its `Id`, its parent's `Id`, the `Id` of the sibling it comes after, and every component it has whose type is registered (see [ComponentReflection.md](ComponentReflection.md)), each as a whole value. `RestoreEntities` makes the scene match a set of snapshots again: it recreates each entity with the same `Id` if it no longer exists, moves it back to its place in the hierarchy, and gives it exactly the registered components the snapshot holds, adding, replacing and removing as needed. `CaptureSubtree` captures an entity and its descendants, with parents first and siblings in order. The editor's undo history is built on these (see [Editor.md](Editor.md#undo-and-redo)).
 
-`CaptureScene` captures every entity, each root followed by its subtree, and `RestoreScene` makes the whole scene match such a capture: it restores every snapshot, parents first, then destroys every entity the capture does not mention. It works in place rather than rebuilding the scene, so entities that still exist keep their `Entity` handles; the editor's play mode uses it to put the scene back when play stops (see [Editor.md](Editor.md#play-mode)). Restoring before destroying is what makes both passes safe. Once every captured entity is back under its captured parent, none can be below an entity about to be destroyed; and an entity is only ever moved under a parent whose ancestors have all been restored already, which cannot make a cycle.
+`CaptureScene` captures every entity, each root followed by its subtree, and `RestoreScene` makes the whole scene match such a capture: it restores every snapshot, then destroys every entity the capture does not mention. It works in place rather than rebuilding the scene, so entities that still exist keep their `Entity` handles; the editor's play mode uses it to put the scene back when play stops (see [Editor.md](Editor.md#play-mode)). Restoring before destroying is what makes both passes safe. Once every captured entity is back under its captured parent, none can be below an entity about to be destroyed; and an entity is only ever moved under a parent whose ancestors have all been restored already, which cannot make a cycle.
 
 Snapshots refer to entities by `Id`, because a destroyed and recreated entity may get a different `Entity` handle. They live in the runtime rather than the editor because nothing in them is editor-specific: duplicating entities, copy and paste, and prefabs need the same thing, and the runtime can be tested headlessly.
 
-A snapshot does not record unregistered components, which restoring leaves alone, or sibling order, which the scene keeps only in its links. A recreated or reparented entity becomes its parent's last child, so restoring a whole subtree in `CaptureSubtree`'s order rebuilds it in its original order, but a single entity restored among existing siblings goes to the end.
+**Restoring the order.** A snapshot records an entity's place as the sibling it comes after, not as a number, which would be wrong as soon as an entity before it was added or removed. Deleting an entity changes what the next one comes after, but the next one need not be captured: it stays where it is, and what was deleted goes back in front of it. `RestoreEntities` therefore restores entities under their parents first, and then puts each after its neighbour, starting from the front of each run of neighbours. That gives every entity its old place, provided the snapshots hold all those that were created, destroyed or moved. If a neighbour is gone for good, the entity stays where it is, or goes last if it had to be recreated.
+
+A snapshot does not record unregistered components, which restoring leaves alone.
 
 ## Prefabs
 
@@ -216,7 +220,10 @@ Overrides are recorded against the version of the prefab the instance last follo
 - overridden fields keep the instance's values, written back field by field through the reflection, and whole components the instance added stay;
 - removed components and entities stay removed;
 - entities the prefab gained are created, and entities whose prefab entity is gone are destroyed;
-- entities added to the instance (those with no `PrefabSource`) and their descendants are left as they are, and an instance of another prefab inside one is left to its own prefab.
+- entities added to the instance (those with no `PrefabSource`) and their descendants are left as they are, and an instance of another prefab inside one is left to its own prefab;
+- siblings that came from the prefab are put in the prefab's order.
+
+**The order of an instance's entities is the prefab's.** It cannot be changed in the instance, as which parent they have cannot, and the editor refuses to: to change it, reorder the prefab. Letting an instance override it would need a record of how its order differs that still makes sense after the prefab gains, loses and reorders entities itself, which is a lot of machinery for something that has no effect on the game. What an instance adds (entities, and instances of other prefabs) can be placed anywhere among its siblings. Each keeps following the entity it was placed after, wherever the prefab moves that one; if that one goes, it follows the one before. Applying an instance gives the prefab the instance's order, added entities included.
 
 Entities are matched to the prefab's by their `PrefabSource`, not by name or position, so renaming and reordering in the prefab are followed. A new entity's `Id` is derived from the instance root's and the prefab entity's (`DeriveId`, a SplitMix64 mix of the two), so an entity made for the same prefab entity in the same instance always gets the same `Id`: references to it from elsewhere in the scene hold across an update that destroyed and remade it, and two programs updating the same scene agree. `UpdatePrefabInstances` updates every instance in a scene, given a way to find each prefab; an instance whose prefab cannot be found, or that cannot be updated, is reported and left as it was.
 
