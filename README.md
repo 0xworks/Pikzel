@@ -11,7 +11,7 @@
 
 A general-purpose game engine built from scratch in modern C++, with a particular focus on animation, inverse kinematics, physics and rendering.
 
-**Pikzel is in active development.** The editor, asset pipeline, renderer, animation, IK, physics and C# scripting all work today, and projects can be packaged as standalone games. There is no stable release yet: APIs and file formats can still change, and some areas (particles, networking) have not been started. See the [project status](docs/DesignGoals.md#project-status) for details. An earlier, much simpler incarnation lives in the [1.x branch](https://github.com/0xworks/Pikzel/tree/1.x).
+**Pikzel is in active development.** The editor, asset pipeline, renderer, animation, IK, physics and C# scripting all work today, and projects can be packaged as standalone games. There is no stable release yet: APIs and file formats can still change, and some areas (particles, networking) have not been started. See the [project status](docs/DesignGoals.md#project-status) for details, and the [limitations](docs/Limitations.md) for what it cannot do today. An earlier, much simpler incarnation lives in the [1.x branch](https://github.com/0xworks/Pikzel/tree/1.x).
 
 ## What makes it different
 
@@ -160,6 +160,11 @@ They can also be started by hand from the repository's Actions page. The runners
 | `cmake/` | Shared CMake modules: compiler options, third-party dependencies and shader compilation |
 | `docs/` | Design notes for each subsystem (start with [`docs/DesignGoals.md`](docs/DesignGoals.md)) |
 
+
+
+## Contributing
+
+Clear bug reports are the most useful help. Pikzel is a one-person project, so pull requests are unlikely to be accepted: please read [CONTRIBUTING.md](CONTRIBUTING.md) before writing any code.
 
 
 ## License

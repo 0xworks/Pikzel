@@ -870,7 +870,7 @@ A change starts a build once the fingerprint has stayed the same for a whole pol
 
 - **Static fields reset.** They belong to the old assembly, and the new one starts with its own. A game that keeps state in statics (a score, a singleton) loses it at each reload. Keep state in scripts' instance fields, which are carried, or on an entity.
 - **Threads and tasks started by scripts are not stopped.** The engine does not know about them. They keep running old code, and keep the old assembly in memory (see [What keeps a context alive](#what-keeps-a-context-alive)). Stop them in `OnBeforeReload`.
-- **Collections and references are not carried.** Lists, arrays and objects start again from their initial values; a script that keeps, say, a list of entities it has seen should rebuild it in `OnAfterReload`.
+- **Some fields are not carried.** Lists and arrays of the supported types are, but dictionaries, lists of lists and objects of the game's own classes start again from their initial values, and a reference to another script is null (see [Carrying state over](#carrying-state-over)). A script that keeps, say, a dictionary of the entities it has seen should rebuild it in `OnAfterReload`.
 - **Only scripts reload.** The engine's own C# (`Pikzel.Managed`) and the engine itself cannot be reloaded while running.
 
 ### Testing
