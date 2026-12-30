@@ -13,8 +13,8 @@
 #include "Pikzel/Scene/AnimationSystem.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/FootPlacement.h"
-#include "Pikzel/Scene/Components/Ragdoll.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
+#include "Pikzel/Scene/RagdollSystem.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <rtm/quatf.h>
@@ -373,7 +373,7 @@ FootPlacementSystem::Resolve(Body& body, const FootPlacement& placement, const S
 
 
 bool
-FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const PhysicsWorld& physics, const float deltaTime) {
+FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const RagdollSystem& ragdolls, const PhysicsWorld& physics, const float deltaTime) {
    PKZL_PROFILE_FUNCTION();
    ++m_UpdateCount;
    m_Characters.clear();
@@ -389,12 +389,13 @@ FootPlacementSystem::Update(Scene& scene, AnimationSystem& animation, const Phys
       }
       float weight = std::clamp(placement.Weight, 0.0f, 1.0f);
       float lowering = std::max(placement.BodyLowering, 0.0f);
-      if (const Ragdoll* ragdoll = scene.TryGet<const Ragdoll>(entity)) {
-         // Whatever of the pose is the ragdoll's, physics placed.
-         const float animated = 1.0f - std::clamp(ragdoll->Weight, 0.0f, 1.0f);
-         weight *= animated;
-         lowering *= animated;
+      // Whatever of the legs is a ragdoll's, physics placed (see "Ragdolls" in FootPlacementSystem.h).
+      float simulated = 0.0f;
+      for (const FootPlacementLeg& leg : placement.Legs) {
+         simulated = std::max(simulated, ragdolls.GetJointWeight(id, leg.Foot));
       }
+      weight *= 1.0f - simulated;
+      lowering *= 1.0f - simulated;
       if (weight <= 1e-4f) {
          // In the air, or a ragdoll: a foot is not to be found where it stood before.
          for (FootPlacementLeg& leg : placement.Legs) {

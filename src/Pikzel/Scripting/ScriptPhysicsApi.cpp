@@ -9,12 +9,15 @@
 
 #include <rtm/quatf.h>
 #include <rtm/vector4f.h>
+#include <rtm/vqvf.h>
 
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 // The physics functions C# scripts call, through NativeApi (see ScriptInterop.h): bodies,
 // queries and characters. Joints, and the settings of bodies and characters, are components that
@@ -626,6 +629,31 @@ ApplyRagdollAngularImpulse(ScriptContext* context, const uint64_t entity, const 
 
 
 int32_t
+StartRagdollMoving(ScriptContext* context, const uint64_t entity, const ScriptTransform* earlierPose, const int32_t count, const float elapsed) {
+   return CallSafely("StartRagdollMoving", 0, [&] {
+      const Entity resolved = earlierPose && count > 0 ? ResolveRagdoll(context, entity) : Entity{};
+      if (resolved.IsNull()) {
+         return 0;
+      }
+      std::vector<rtm::vqvf> pose;
+      pose.reserve(static_cast<size_t>(count));
+      for (const ScriptTransform& joint : std::span(earlierPose, static_cast<size_t>(count))) {
+         const std::optional<rtm::vqvf> transform = ReadJointTransform(joint);
+         if (!transform) {
+            return 0;
+         }
+         pose.push_back(*transform);
+      }
+      if (!context->ragdolls->StartMoving(context->scene, resolved, pose, elapsed)) {
+         PKZL_LOG_ERROR("A script called Ragdoll.StartMoving with {} joints and {} seconds. It takes every joint of the character's skeleton, once it has loaded, and a time above zero. It was ignored.", count, elapsed);
+         return 0;
+      }
+      return 1;
+   });
+}
+
+
+int32_t
 GetRagdollFacing(ScriptContext* context, const uint64_t entity, int32_t* facing) {
    return CallSafely("GetRagdollFacing", 0, [&] {
       const Entity resolved = facing ? ResolveRagdoll(context, entity) : Entity{};
@@ -707,6 +735,7 @@ SetScriptPhysicsApiFunctions(NativeApi& api) {
    api.applyRagdollImpulse = &ApplyRagdollImpulse;
    api.applyRagdollAngularImpulse = &ApplyRagdollAngularImpulse;
    api.getRagdollFacing = &GetRagdollFacing;
+   api.startRagdollMoving = &StartRagdollMoving;
    api.applyBlast = &ApplyBlast;
 }
 

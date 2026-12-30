@@ -51,36 +51,6 @@ ToScriptTransform(const rtm::vqvf& transform) {
 }
 
 
-// A joint transform a script passed in, if it is finite and its rotation is not zero. The
-// rotation is made unit length, unlike an entity's (see FromScriptTransform in ScriptApi.cpp):
-// it goes into skinning, where a quaternion a little off unit length scales the mesh, and a
-// script integrating rotations itself drifts off it.
-std::optional<rtm::vqvf>
-ReadJointTransform(const ScriptTransform& transform) {
-   const float values[] = {
-      transform.translation.x, transform.translation.y, transform.translation.z,
-      transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w,
-      transform.scale.x, transform.scale.y, transform.scale.z
-   };
-   for (const float value : values) {
-      if (!std::isfinite(value)) {
-         PKZL_LOG_ERROR("A script set a joint transform that is not finite (NaN or infinity). The joints were left as they were.");
-         return std::nullopt;
-      }
-   }
-   const rtm::quatf rotation = rtm::quat_set(transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w);
-   if (rtm::quat_length(rotation) < MinRotationLength) {
-      PKZL_LOG_ERROR("A script set a joint rotation of zero length. The joints were left as they were.");
-      return std::nullopt;
-   }
-   return rtm::vqv_set(
-      rtm::quat_normalize(rotation),
-      rtm::vector_set(transform.translation.x, transform.translation.y, transform.translation.z),
-      rtm::vector_set(transform.scale.x, transform.scale.y, transform.scale.z)
-   );
-}
-
-
 // The SkeletonPose a skeleton function is about, or null if the handle is stale, or the entity
 // has no SkeletonPose (reported once).
 SkeletonPose*
@@ -252,6 +222,32 @@ ClearSkeletonJointOverrides(ScriptContext* context, const uint64_t entity, const
    });
 }
 
+}
+
+
+std::optional<rtm::vqvf>
+ReadJointTransform(const ScriptTransform& transform) {
+   const float values[] = {
+      transform.translation.x, transform.translation.y, transform.translation.z,
+      transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w,
+      transform.scale.x, transform.scale.y, transform.scale.z
+   };
+   for (const float value : values) {
+      if (!std::isfinite(value)) {
+         PKZL_LOG_ERROR("A script set a joint transform that is not finite (NaN or infinity). The joints were left as they were.");
+         return std::nullopt;
+      }
+   }
+   const rtm::quatf rotation = rtm::quat_set(transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w);
+   if (rtm::quat_length(rotation) < MinRotationLength) {
+      PKZL_LOG_ERROR("A script set a joint rotation of zero length. The joints were left as they were.");
+      return std::nullopt;
+   }
+   return rtm::vqv_set(
+      rtm::quat_normalize(rotation),
+      rtm::vector_set(transform.translation.x, transform.translation.y, transform.translation.z),
+      rtm::vector_set(transform.scale.x, transform.scale.y, transform.scale.z)
+   );
 }
 
 

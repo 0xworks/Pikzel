@@ -21,6 +21,7 @@ namespace Pikzel {
 class AnimationSystem;
 class JobPool;
 class PhysicsWorld;
+class RagdollSystem;
 class Scene;
 struct FootPlacement;
 struct SkeletonAsset;
@@ -127,7 +128,17 @@ BodyPlane FitBodyPlane(std::span<const GirdleSample> girdles);
 // The offsets, normals, body offset and tilt are smoothed over time (exponentially, at
 // BodySpeed and FootSpeed), so a foot passing over the edge of a step eases up rather than
 // snapping, and blended by the component's Weight and, for a character with a ragdoll, by how
-// much of the pose is not the ragdoll's.
+// much of its legs is not the ragdoll's.
+//
+// Ragdolls
+// --------
+// A leg that physics placed is not to be placed again, so placement gives way to a ragdoll, and
+// comes back as it blends out: altogether for a limp one, which has the whole body, but for a
+// powered one only if it simulates a leg (RagdollSystem::GetJointWeight, asked of each foot). With
+// an upper-body mask the legs are still the animation's, so a character that reels from a hit
+// keeps its feet on the ground, and can be made to step while it reels. The upper body is carried
+// along: its drawn pose hangs from the pelvis, wherever placement moves that. One simulated leg is
+// enough for the whole character to give way, as the legs share the body that placement moves.
 //
 // Toes
 // ----
@@ -227,9 +238,10 @@ public:
 
    // Places every FootPlacement character's feet on the ground physics finds, smoothing over
    // deltaTime seconds. Skeletons are found through animation, which must have posed them this
-   // frame. Returns whether any pose changed, so that sockets can follow (see
+   // frame, and ragdolls, which must have written their share of the poses, say which legs are
+   // theirs. Returns whether any pose changed, so that sockets can follow (see
    // AnimationSystem::UpdateSockets).
-   bool Update(Scene& scene, AnimationSystem& animation, const PhysicsWorld& physics, float deltaTime);
+   bool Update(Scene& scene, AnimationSystem& animation, const RagdollSystem& ragdolls, const PhysicsWorld& physics, float deltaTime);
 
    // Forgets every character's resolved joints and rays, for when the scene is replaced or the
    // simulation stops.

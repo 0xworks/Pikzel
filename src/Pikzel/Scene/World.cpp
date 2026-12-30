@@ -157,7 +157,7 @@ World::Update(InputFrame input, const float deltaTime) {
       // Sockets follow joints, and the ragdolls may have moved some since animation placed them.
       const bool isRagdollPosed = m_Ragdolls.UpdateAfterPhysics(m_Scene, m_Physics, m_DeltaTime);
       // 6c. Foot placement, which needs the physics world for its rays, so not while previewing.
-      const bool isFootPlaced = m_FootPlacement.Update(m_Scene, m_Animation, m_Physics, m_DeltaTime);
+      const bool isFootPlaced = m_FootPlacement.Update(m_Scene, m_Animation, m_Ragdolls, m_Physics, m_DeltaTime);
       if (isRagdollPosed || isFootPlaced) {
          m_Animation.UpdateSockets(m_Scene);
       }

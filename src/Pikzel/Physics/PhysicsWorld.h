@@ -68,6 +68,12 @@ struct RagdollSettings {
    float scale = 1.0f;
    // Whether the bodies start kinematic, following targets, or dynamic, simulating.
    bool isKinematic = true;
+   // For bodies that take over a moving pose: how long the next Update is, in seconds. The steps it
+   // takes do not add up to its length, so bodies that started in the pose would be drawn up to a
+   // step behind it or a whole Update ahead, as a jump. Given this, they start as far back along
+   // their velocities as makes them drawn in the pose at the end of that Update. 0 starts them in
+   // the pose.
+   float poseLeadTime = 0.0f;
 };
 
 // A ragdoll joint's angles, in radians, as of the last step. A ball joint has a swing and a
@@ -308,6 +314,10 @@ public:
    // the dynamic bodies and characters are to their Transforms. A deltaTime of zero, as while
    // paused, does everything but move and advance.
    void Update(Scene& scene, float deltaTime);
+
+   // Whether an Update of deltaTime would take a step. At more frames a second than there are steps,
+   // most take none, and what is changed on a body in several frames is simulated all at once.
+   bool IsStepDue(float deltaTime) const;
 
    // Whether there is a simulation: from the first Update until Clear. Without one there are no
    // bodies, so queries hit nothing, and gameplay that asks what is in the way would be told that

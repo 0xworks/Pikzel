@@ -160,6 +160,14 @@ struct RagdollBlast {
 // character, and when animation takes over again it plays where the body lies. The pose is written
 // relative to the moved character.
 //
+// Gameplay that poses the skeleton itself, and knows how it moves, switches on with StartMoving
+// instead. Following gives the bodies the velocity that takes them to the pose in whole physics
+// steps, which is right on average, but in one uneven frame can be twice the pose's own, or half:
+// a frame of 30 ms may take one step of 1/60 s. And bodies made in the pose are drawn up to a step
+// away from it. Neither shows when a ragdoll is hit, but both do when it carries on a fall that
+// is already under way. StartMoving builds the bodies afresh, moving as the pose does by the
+// time gameplay gives, and drawn in it at the end of the frame (RagdollSettings::poseLeadTime).
+//
 // Switching off, the pose the ragdoll was last written in is kept, and animation's pose is blended
 // over it, joint by joint in joint-local space, by a weight falling from 1 to 0 over
 // BlendOutTime; at 0, the pose is animation's, exactly. The bodies go back to kinematic following,
@@ -205,6 +213,12 @@ struct RagdollBlast {
 // as it is powered (thrown back off a wall) would leave it carrying on into the wall, cancelling
 // a blast given in the same frame. The springs then only take out what hits, gravity and the
 // solver add.
+//
+// The animation's velocity is measured from physics step to physics step, not from frame to frame.
+// A step moves the bodies by their velocity for the whole of its 1/60 s, but at 240 frames a second
+// a frame is a quarter of that. A jump of 3 mm in the animation, as where a clip loops, would be
+// four times too fast measured over the frame, and if that frame took a step, would throw a hand
+// four times too far.
 //
 // The pose is written from the simulated bodies' rotations, with each joint's position relative to its parent kept from the
 // animation, so that bones stay joined to the animated pelvis exactly, without the lag of reading
@@ -283,6 +297,14 @@ public:
    // horizon. None for an entity with no ragdoll.
    std::optional<RagdollFacing> GetFacing(const PhysicsWorld& physics, Entity entity) const;
 
+   // How much of the pose of the character's joint, found by its name, is the ragdoll's, as last
+   // written by UpdateAfterPhysics, from 0 (the animation's) to 1. While the ragdoll is simulated, or
+   // blending out of it, that is Ragdoll::Weight for every joint. While it is powered it is so only
+   // for its simulated bones' joints and those below them: the rest, such as the legs under an
+   // upper body that reels, are the animation's. Foot placement leaves alone the legs that physics
+   // placed, and only those.
+   float GetJointWeight(Id character, std::string_view joint) const;
+
    // A ragdoll or skeleton asset, loaded on first request, for tools (the editor's physics view
    // draws ragdolls with them). Null while it loads, if it failed to, or for a null id.
    const RagdollAsset* FindRagdoll(AssetId id);
@@ -306,6 +328,17 @@ public:
    // "Powered").
    void ApplyImpulse(const Scene& scene, Entity entity, uint32_t bone, rtm::vector4f impulse, std::optional<rtm::vector4f> point = std::nullopt);
    void ApplyAngularImpulse(const Scene& scene, Entity entity, uint32_t bone, rtm::vector4f impulse);
+
+   // Switches the character's ragdoll on (Ragdoll::IsSimulated) in the pose animation, or joint
+   // overrides, give it this frame, moving as it would have to have been in earlierPose, elapsed
+   // seconds before: whatever the bodies were doing, and however long the frame is (see "Animated
+   // and simulated"). earlierPose is one transform per joint, in model space where the skeleton's
+   // entity is this frame, so the entity's own movement must be in it, and a teleport is not
+   // taken for speed. Kept until the next UpdateBeforePhysics, as impulses are, which can be given
+   // as well. Returns false, changing nothing, if elapsed is not positive and finite, the entity
+   // has no Ragdoll or skeleton, or earlierPose is not one transform for each of its joints. A
+   // ragdoll already simulating goes on as it was.
+   bool StartMoving(Scene& scene, Entity entity, std::span<const rtm::vqvf> earlierPose, float elapsed);
 
    // A blast (see RagdollBlast): throws the dynamic bodies around it outwards at once, and
    // switches on and throws the ragdolls it reaches, bone by bone, as their bodies become dynamic
@@ -361,6 +394,9 @@ private:
       // which, by bone, as last chosen.
       bool isPowered = false;
       std::vector<bool> poweredBones;
+      // Whether weight is of a pose that physics had all of, not only the powered bones: from
+      // switching on until the ragdoll is next powered, and so all the while it blends out.
+      bool isWholeBody = false;
       // Ragdoll::Weight, and how long it takes to fall back to 0 once neither simulated nor
       // powered: BlendOutTime after being simulated, BlendInTime after being powered.
       float weight = 0.0f;
@@ -370,15 +406,17 @@ private:
       float deviation = 0.0f;
       // Ragdoll::Tone, for the next steps (see "Falling with tone").
       float tone = 0.0f;
-      // While powered: each bone's animated velocity, at its centre of mass, as of the last
-      // UpdateBeforePhysics, for the next to feed its change to the bodies (see "Powered").
+      // While powered: each bone's animated velocity, at its centre of mass, as last fed to the
+      // bodies, for the next physics step to be fed its change (see "Powered").
       // Empty until there is one.
       std::vector<BoneVelocity> animatedVelocities;
-      // The bones' places in the world in the last two animated poses, and the time between
-      // them, for velocities when the ragdoll is built dynamic.
+      // The bones' places in the world in the animated pose now and as of the last frame that took
+      // a physics step, and the time between them, for the animation's velocities (see "Powered").
       std::vector<RagdollBonePose> bones;
       std::vector<RagdollBonePose> previousBones;
       float bonesDeltaTime = 0.0f;
+      // Whether the last frame took a physics step.
+      bool hasStepped = false;
       // Joint-local, by joint: the animated pose when the ragdoll took over, which joints without
       // bodies keep; and the pose the ragdoll was last written in, which blending out starts from.
       std::vector<rtm::vqvf> takeoverPose;
@@ -394,6 +432,10 @@ private:
       // Impulses and blasts for the next UpdateBeforePhysics (see ApplyImpulse).
       std::vector<PendingImpulse> impulses;
       std::vector<RagdollBlast> blasts;
+      // The pose to start moving from in the next UpdateBeforePhysics, and how long before (see
+      // StartMoving). Empty for none.
+      std::vector<rtm::vqvf> earlierPose;
+      float earlierTime = 0.0f;
    };
 
    AssetHandle<RagdollAsset>& RequestRagdoll(AssetId id);
@@ -408,8 +450,8 @@ private:
    static void Release(PhysicsWorld& physics, Character& character);
 
    // Switches the character's ragdoll on (see "Animated and simulated"), from the animated
-   // pose, modelPose.
-   void SwitchOn(Scene& scene, PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, std::span<const rtm::vqvf> modelPose, float scale);
+   // pose, modelPose. If it has no bodies, they are built with poseLeadTime (see Build).
+   void SwitchOn(Scene& scene, PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, std::span<const rtm::vqvf> modelPose, float scale, float poseLeadTime);
 
    // Powers the character's ragdoll for the coming steps (see "Powered"): chooses its simulated
    // bones, starts a hit reaction if it is hit, and sets their springs towards the animated pose.
@@ -431,8 +473,9 @@ private:
    // (every bone) for a null id; null while the mask loads, or if it failed to.
    const std::vector<float>* FindMaskWeights(AssetId maskId, AssetId skeletonId, const Skeleton& skeleton);
 
-   // Builds the character's ragdoll with its bones where they are in the animated pose.
-   static void Build(const Scene& scene, PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, bool isKinematic, float scale);
+   // Builds the character's ragdoll with its bones where they are in the animated pose, or, given a
+   // poseLeadTime (see RagdollSettings), where they will be drawn there.
+   static void Build(const Scene& scene, PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, bool isKinematic, float scale, float poseLeadTime = 0.0f);
 
    // Moves the character's Transform after its pelvis (see "Animated and simulated").
    static void FollowPelvis(Scene& scene, const PhysicsWorld& physics, const Character& character, const Ragdoll& ragdoll, rtm::vector4f pelvis);

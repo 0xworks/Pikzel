@@ -125,8 +125,8 @@ struct FootPlacement {
    // metres, with the legs bending to keep the feet where they were: the compression of a landing
    // or of crouching to jump, laid over whatever the legs are doing. Set each frame by gameplay,
    // usually from a spring; not smoothed, and not scaled by Weight, so it also works in the air
-   // or with Weight at 0, holding the feet where the animation has them. A ragdoll's share of the
-   // pose is not lowered.
+   // or with Weight at 0, holding the feet where the animation has them. Legs a ragdoll simulates
+   // are not lowered.
    float BodyLowering = 0.0f;
 
    // Runtime state, written by the FootPlacementSystem and not saved.

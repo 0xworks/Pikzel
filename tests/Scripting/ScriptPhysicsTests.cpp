@@ -501,6 +501,19 @@ TEST_CASE("Scripts find a ragdoll's bones, push the bone a ray hit, and set off 
    CHECK(fixture.GetScene().Get<Ragdoll>(character).IsSimulated);
    CHECK(rtm::vector_get_z(fixture.GetPhysics().GetRagdollLinearVelocity(character, 1)) > 0.1f);
 
+   // Another, started at a speed of its script's choosing.
+   const Entity moving = scene.CreateEntity("Moving");
+   scene.Get<Transform>(moving).Translation = rtm::vector_set(-20.0f, 5.0f, 0.0f);
+   scene.Add<Animator>(moving);
+   scene.Add<SkeletonPose>(moving, SkeletonPose{.Skeleton = skeletonId});
+   scene.Add<Ragdoll>(moving, Ragdoll{.Asset = ragdollId});
+   scene.Add<Script>(moving, Script{.ClassName = "Tests.MovingRagdollScript"});
+   for (int frame = 0; frame < 3; ++frame) {
+      fixture.Frame();
+   }
+   CHECK_THAT(capture.GetMessages("Moving short"), Equals(std::vector<std::string>{"Moving short=False timeless=False started=True simulated=True"}));
+   CHECK_THAT(rtm::vector_get_z(fixture.GetPhysics().GetRagdollLinearVelocity(moving, 0)), WithinAbs(5.0f, 0.1f));
+
    // A blast from a box's -X side throws it along +X, out of reach of the character.
    const Entity box = fixture.AddDynamicBox("Box", rtm::vector_set(20.0f, 5.0f, 0.0f), 0.25f, "Tests.BlastScript");
    fixture.GetScene().Get<RigidBody>(box).GravityScale = 0.0f;

@@ -236,6 +236,7 @@ internal unsafe struct NativeApi {
    public delegate* unmanaged<void*, ulong, int, Vector3*, Vector3*, int> ApplyRagdollImpulse;
    public delegate* unmanaged<void*, ulong, int, Vector3*, int> ApplyRagdollAngularImpulse;
    public delegate* unmanaged<void*, ulong, int*, int> GetRagdollFacing;
+   public delegate* unmanaged<void*, ulong, JointTransform*, int, float, int> StartRagdollMoving;
    public delegate* unmanaged<void*, BlastData*, int> ApplyBlast;
 
    public delegate* unmanaged<void*, ulong, int, int> HasComponent;

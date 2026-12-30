@@ -305,6 +305,28 @@ public class RagdollScript : Script {
 }
 
 
+// Starts its ragdoll moving along +Z on its third frame, after two calls that are refused.
+public class MovingRagdollScript : Script {
+   private int _frame;
+
+   protected override void OnUpdate(float deltaTime) {
+      if (++_frame != 3) {
+         return;
+      }
+      SkeletonPose skeleton = Entity.Get<SkeletonPose>();
+      JointTransform[] earlier = new JointTransform[skeleton.JointCount];
+      skeleton.GetJointTransforms(0, earlier);
+      foreach (ref JointTransform joint in earlier.AsSpan()) {
+         joint.Translation -= new Vector3(0.0f, 0.0f, 0.05f);
+      }
+      Ragdoll ragdoll = Entity.Get<Ragdoll>();
+      bool isShort = ragdoll.StartMoving(earlier.AsSpan(1), 0.01f);
+      bool isTimeless = ragdoll.StartMoving(earlier, 0.0f);
+      Log.Info($"Moving short={isShort} timeless={isTimeless} started={ragdoll.StartMoving(earlier, 0.01f)} simulated={ragdoll.IsSimulated}");
+   }
+}
+
+
 // Sets off a blast a metre to its -X side on its second frame, once its body is built.
 public class BlastScript : Script {
    private int _frame;

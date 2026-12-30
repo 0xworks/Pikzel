@@ -109,6 +109,26 @@ public readonly partial struct Ragdoll {
       Bootstrap.Native.ApplyRagdollAngularImpulse(ScriptRuntime.RequireContext(), Entity.Handle, bone, &impulse);
    }
 
+   // Switches the ragdoll on in the pose the skeleton has this frame, from animation or from joint
+   // overrides, moving as it would have to have been in earlierPose, elapsed seconds before. For a
+   // script that poses the character itself and knows how it moves, a fall already under way, say:
+   // set the joints to where they are now, and pass where they were a moment ago.
+   //
+   //    skeleton.SetJointTransforms(now);
+   //    ragdoll.StartMoving(justBefore, 0.01f);
+   //
+   // Setting IsSimulated carries on with the speed the bodies had from following the animation,
+   // which is out for a frame when frames are uneven. This has the speed given, whatever the frame's
+   // length, and the first frame drawn is the pose itself. earlierPose has every joint, in model
+   // space as SkeletonPose.GetJointTransforms gives them, where the character stands now. Impulses
+   // given in the same frame are added. Returns false, changing nothing, if the pose does not have
+   // the skeleton's joints or elapsed is not above zero. A ragdoll already simulating goes on as it was.
+   public unsafe bool StartMoving(ReadOnlySpan<JointTransform> earlierPose, float elapsed) {
+      fixed (JointTransform* data = earlierPose) {
+         return Bootstrap.Native.StartRagdollMoving(ScriptRuntime.RequireContext(), Entity.Handle, data, earlierPose.Length, elapsed) != 0;
+      }
+   }
+
    // Which way the ragdoll lies, while it has bodies.
    public unsafe bool TryGetFacing(out RagdollFacing facing) {
       int value = 0;

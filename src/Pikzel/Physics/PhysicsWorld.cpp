@@ -1560,6 +1560,57 @@ struct PhysicsWorld::Impl {
             ragdoll.joints[i] = CreateRagdollJoint(definition, definitionBone, placement, parentBone.id, bone.id);
          }
       }
+
+      if (settings.poseLeadTime > 0.0f) {
+         // At the end of an Update a body is drawn between its last two steps, a step behind the
+         // clock (see GetRagdollBonePose), and the steps begin with what the accumulator holds
+         // now. So a body drawn in the pose then is there a step before the clock has run out:
+         // it starts this much earlier, or later, when negative, in an Update too short to step.
+         const float timeBefore = accumulator + settings.poseLeadTime - FixedDeltaTime;
+         const std::vector<RagdollBonePose> start = MoveBack(definition, placements, settings.scale, timeBefore);
+         const std::vector<RagdollBonePose> stepBefore = MoveBack(definition, placements, settings.scale, timeBefore + FixedDeltaTime);
+         for (size_t i = 0; i < boneCount; ++i) {
+            PhysicsBody& bone = ragdoll.bones[i];
+            b3Body_SetTransform(bone.id, ToB3Pos(start[i].position), ToB3Quat(start[i].rotation));
+            bone.currentPose = b3Body_GetTransform(bone.id);
+            bone.previousPose = {.p = ToB3Pos(stepBefore[i].position), .q = ToB3Quat(stepBefore[i].rotation)};
+            ragdoll.targets[i] = bone.currentPose;
+         }
+      }
+   }
+
+   // Runs a ragdoll's motion backwards: given where its bones are now and how fast they are moving
+   // (placements), returns where they were time seconds ago. A negative time gives where they will
+   // be.
+   //
+   // Moving every bone back separately, in a straight line, would pull the joints apart: a turning
+   // forearm moves along an arc, and its elbow would no longer meet the upper arm's. So only the
+   // root bone (the pelvis) is moved back by its linear velocity. Every bone is turned back by its
+   // angular velocity, and each one after the root is then put back on its parent, at the same
+   // point of the parent as now.
+   static std::vector<RagdollBonePose> MoveBack(const RagdollDefinition& definition, const std::span<const RagdollBonePlacement> placements, const float scale, const float time) {
+      std::vector<RagdollBonePose> poses(placements.size());
+      for (size_t i = 0; i < placements.size(); ++i) {
+         const RagdollBonePlacement& placement = placements[i];
+         const rtm::quatf rotation = rtm::quat_normalize(placement.pose.rotation);
+         const float speed = rtm::vector_length3(placement.angularVelocity);
+         constexpr float minSpeed = 1e-6f;
+         const rtm::quatf turn = speed > minSpeed ? rtm::quat_from_axis_angle(rtm::vector_mul(placement.angularVelocity, 1.0f / speed), -speed * time) : rtm::quat_identity();
+         // rtm::quat_mul applies its first argument first.
+         poses[i].rotation = rtm::quat_normalize(rtm::quat_mul(rotation, turn));
+         if (i == 0) {
+            const rtm::vector4f center = rtm::vector_mul(rtm::vector_load3(definition.bones[i].shape.center.data()), scale);
+            const rtm::vector4f centerBefore = rtm::vector_sub(rtm::vector_add(placement.pose.position, rtm::quat_mul_vector3(center, rotation)), rtm::vector_mul(placement.linearVelocity, time));
+            poses[i].position = rtm::vector_sub(centerBefore, rtm::quat_mul_vector3(center, poses[i].rotation));
+            continue;
+         }
+         // A checked definition declares every parent before its children.
+         const auto parent = static_cast<size_t>(std::ranges::find(definition.bones, definition.bones[i].parent, &RagdollBone::joint) - definition.bones.begin());
+         const rtm::vector4f fromParent = rtm::vector_sub(placement.pose.position, placements[parent].pose.position);
+         const rtm::vector4f inParent = rtm::quat_mul_vector3(fromParent, rtm::quat_conjugate(rtm::quat_normalize(placements[parent].pose.rotation)));
+         poses[i].position = rtm::vector_add(poses[parent].position, rtm::quat_mul_vector3(inParent, poses[parent].rotation));
+      }
+      return poses;
    }
 
    // The joint holding a bone (bodyB) to its parent bone (bodyA), as the definition starts it (see
@@ -1847,6 +1898,13 @@ PhysicsWorld::Update(Scene& scene, const float deltaTime) {
    // While paused nothing steps, and a force is for the steps of the frame it was applied in, so
    // forces are forgotten either way.
    m_Impl->ClearForces();
+}
+
+
+bool
+PhysicsWorld::IsStepDue(const float deltaTime) const {
+   // Worked out as Step does, so that rounding cannot make the two disagree.
+   return static_cast<int>((m_Impl->accumulator + deltaTime) / FixedDeltaTime) > 0;
 }
 
 

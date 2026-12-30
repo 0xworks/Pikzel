@@ -1,3 +1,4 @@
+#include "Pikzel/Animation/BoneMask.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetManager.h"
 #include "Pikzel/Core/JobPool.h"
@@ -5,6 +6,7 @@
 #include "Pikzel/Physics/RagdollDefinition.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/FootPlacement.h"
+#include "Pikzel/Scene/Components/Ragdoll.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Transform.h"
 #include "Pikzel/Scene/FootPlacementSystem.h"
@@ -426,6 +428,73 @@ TEST_CASE("A foot that a lean puts in the ground is lifted to its height at rest
    fixture.world.GetScene().Get<pk::Transform>(model).Translation = rtm::vector_set(0.0f, 0.2f, 0.0f);
    fixture.Run(90);
    CHECK_THAT(getWorldHeight(s_RightFoot), WithinAbs(0.2f + (0.06f * std::cos(lean)), 2e-3f));
+}
+
+
+TEST_CASE("Feet stay placed while a ragdoll has only the upper body, and are left to physics when it has a leg", "[scene][footplacement][ragdoll]") {
+   constexpr pk::AssetId ragdollId{.High = 11, .Low = 2};
+   constexpr pk::AssetId upperBodyId{.High = 11, .Low = 3};
+   constexpr pk::AssetId leftLegId{.High = 11, .Low = 4};
+   FootFixture fixture;
+   // Bodies for the hips, the head and the legs, a sphere each: only which bones are simulated
+   // matters here.
+   const auto makeBone = [](const std::string& joint, const std::string& parent) {
+      return pk::RagdollBone{.joint = joint, .parent = parent, .shape = {.type = pk::RagdollShapeType::Sphere, .radius = 0.08f}, .constraint = {.type = pk::RagdollJointType::Ball, .axis = {0.0f, 1.0f, 0.0f}, .coneAngle = 1.0f, .lowerTwistAngle = -0.5f, .upperTwistAngle = 0.5f}};
+   };
+   pk::RagdollDefinition definition;
+   definition.bones = {makeBone("Hips", ""), makeBone("Head", "Hips"), makeBone("LeftUpLeg", "Hips"), makeBone("LeftLeg", "LeftUpLeg"), makeBone("RightUpLeg", "Hips"), makeBone("RightLeg", "RightUpLeg")};
+   fixture.assets.Add(ragdollId, pk::RagdollAsset{.name = "Legs Ragdoll", .skeleton = s_SkeletonId, .ragdoll = definition});
+   fixture.assets.Add(upperBodyId, pk::BoneMaskAsset{.name = "Upper Body", .skeleton = s_SkeletonId, .mask = {.weights = {{"Head", 1.0f}}}});
+   fixture.assets.Add(leftLegId, pk::BoneMaskAsset{.name = "Left Leg", .skeleton = s_SkeletonId, .mask = {.weights = {{"LeftUpLeg", 1.0f}}}});
+
+   // The left foot on a step, the right one planted ahead by gameplay, and the body lowered.
+   constexpr float stepHeight = 0.12f;
+   constexpr float lowering = 0.1f;
+   fixture.AddGround(rtm::vector_zero(), rtm::vector_set(10.0f, 0.5f, 10.0f));
+   fixture.AddGround(rtm::vector_set(0.25f, stepHeight, 0.0f), rtm::vector_set(0.2f, 0.06f, 0.5f));
+   fixture.Start();
+   fixture.GetPlacement().BodyLowering = lowering;
+   const rtm::vector4f target = rtm::vector_set(-0.1f, s_AnkleHeight, 0.2f);
+   pk::FootPlacementLeg& rightLeg = fixture.GetPlacement().Legs[1];
+   rightLeg.TargetPosition = target;
+   rightLeg.TargetWeight = 1.0f;
+   pk::Scene& scene = fixture.world.GetScene();
+   scene.Add<pk::Ragdoll>(fixture.character, pk::Ragdoll{.Asset = ragdollId, .BlendOutTime = 0.5f});
+   fixture.Run(60);
+
+   const auto checkPlaced = [&] {
+      CHECK(fixture.GetPlacement().GroundedLegCount == 2);
+      CHECK_THAT(fixture.GetHeight(s_LeftFoot), WithinAbs(s_AnkleHeight + stepHeight, 1e-3f));
+      CHECK_THAT(rtm::vector_distance3(fixture.GetPose()[s_RightFoot].translation, target), WithinAbs(0.0f, 1e-3f));
+      CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.95f - lowering, 1e-3f));
+      fixture.CheckLegLengths();
+   };
+   checkPlaced();
+
+   // Reeling, and as the reel blends back to the animation.
+   scene.Get<pk::Ragdoll>(fixture.character).PoweredMask = upperBodyId;
+   scene.Get<pk::Ragdoll>(fixture.character).IsPowered = true;
+   fixture.Run(30);
+   REQUIRE(scene.Get<pk::Ragdoll>(fixture.character).Weight == 1.0f);
+   checkPlaced();
+   scene.Get<pk::Ragdoll>(fixture.character).IsPowered = false;
+   fixture.Run(2);
+   REQUIRE(scene.Get<pk::Ragdoll>(fixture.character).Weight > 0.0f);
+   checkPlaced();
+
+   // With a leg simulated, placement gives way.
+   fixture.Run(30);
+   scene.Get<pk::Ragdoll>(fixture.character).PoweredMask = leftLegId;
+   scene.Get<pk::Ragdoll>(fixture.character).IsPowered = true;
+   fixture.Run(30);
+   REQUIRE(scene.Get<pk::Ragdoll>(fixture.character).Weight == 1.0f);
+   CHECK(fixture.GetPlacement().GroundedLegCount == 0);
+   CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.95f, 1e-3f));
+
+   // So it does for a limp one, and comes back only as that blends out.
+   scene.Get<pk::Ragdoll>(fixture.character).IsSimulated = true;
+   fixture.Run(30);
+   CHECK(fixture.GetPlacement().GroundedLegCount == 0);
 }
 
 
