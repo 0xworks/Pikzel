@@ -370,6 +370,47 @@ TEST_CASE("Fitted shoulder and hip cones are aimed between the limb's extremes",
 }
 
 
+TEST_CASE("A fitted ragdoll weighs what a person of its height does, shared out as a person's mass is", "[asset][ragdoll]") {
+   // With meshes, whose shins are fattened by the feet, and without, when every capsule is thin.
+   const bool hasMeshes = GENERATE(true, false);
+   CAPTURE(hasMeshes);
+   const TestCharacter character = MakeCharacter(0.0f);
+   const pk::MeshAsset* meshes[] = {&character.mesh};
+   const pk::RagdollDefinition ragdoll = pk::FitRagdoll(character.skeleton, hasMeshes ? std::span<const pk::MeshAsset* const>(meshes) : std::span<const pk::MeshAsset* const>());
+
+   const auto getMass = [&](const std::string& joint) {
+      const pk::RagdollShape& shape = FindBone(ragdoll, "mixamorig:" + joint)->shape;
+      return shape.density * s_Pi * shape.radius * shape.radius * (4.0f / 3.0f * shape.radius + 2.0f * shape.halfLength);
+   };
+   const float torso = getMass("Hips") + getMass("Spine") + getMass("Spine2");
+   const float arms = getMass("LeftArm") + getMass("LeftForeArm") + getMass("RightArm") + getMass("RightForeArm");
+   const float legs = getMass("LeftUpLeg") + getMass("LeftLeg") + getMass("RightUpLeg") + getMass("RightLeg");
+   const float total = torso + arms + legs + getMass("Neck");
+   // About 1.8 m tall.
+   CAPTURE(total);
+   CHECK(total > 55.0f);
+   CHECK(total < 95.0f);
+   CHECK(std::abs(torso / total - 0.497f) < 0.001f);
+   CHECK(std::abs(arms / total - 0.1f) < 0.001f);
+   CHECK(std::abs(legs / total - 0.322f) < 0.001f);
+
+   // The heavier part of a limb is nearer the body, and both sides weigh the same.
+   CHECK(getMass("LeftUpLeg") > getMass("LeftLeg"));
+   CHECK(getMass("LeftArm") > getMass("LeftForeArm"));
+   CHECK(std::abs(getMass("LeftLeg") - getMass("RightLeg")) < 0.01f);
+}
+
+
+TEST_CASE("A ragdoll fitted to a rig without the usual bodies keeps the density of water", "[asset][ragdoll]") {
+   const pk::Skeleton skeleton({"Hips", "Spine"}, {pk::NoParent, 0}, {rtm::vqv_identity(), rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 0.3f, 0.0f), rtm::vector_set(1.0f))});
+   const pk::RagdollDefinition ragdoll = pk::FitRagdoll(skeleton, {});
+   REQUIRE(ragdoll.bones.size() == 2);
+   for (const pk::RagdollBone& bone : ragdoll.bones) {
+      CHECK(bone.shape.density == 1000.0f);
+   }
+}
+
+
 TEST_CASE("Fitting a ragdoll with no meshes gives capsules along the bones, and needs hips", "[asset][ragdoll]") {
    const TestCharacter character = MakeCharacter(0.0f);
    const pk::RagdollDefinition ragdoll = pk::FitRagdoll(character.skeleton, {});

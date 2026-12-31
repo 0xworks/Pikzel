@@ -52,7 +52,9 @@ struct RagdollShape {
    std::array<float, 3> halfExtents = {0.1f, 0.1f, 0.1f};
    std::array<float, 4> rotation = {0.0f, 0.0f, 0.0f, 1.0f};
    // kg per cubic metre: the mass is the shape's volume times this, as for a Collider. A body
-   // of water is 1000; human bodies are close to it.
+   // of water is 1000. Human bodies are close to it, but a shape is often fatter than the part it
+   // stands for, or overlaps its neighbours, and then needs less to weigh the same (see
+   // FitRagdoll).
    float density = 1000.0f;
 
    bool operator==(const RagdollShape&) const = default;
@@ -128,19 +130,22 @@ struct RagdollDefinition {
    // Parents before their children, so that walking the bones in order meets every bone after
    // its parent, and the first bone is the root.
    std::vector<RagdollBone> bones;
-   // The torque, in newton metres, that every joint resists turning with: enough that a limp
-   // ragdoll folds rather than flopping like a sack of loose limbs.
+   // The torque, in newton metres, that every joint resists turning with. A little keeps a limp
+   // ragdoll from flopping like a sack of loose limbs, but the relaxed spring cannot move a joint
+   // until it pulls harder than this, and a forearm weighs so little that even 5 N m holds it
+   // still: the relaxed spring's damping is the better way to slow a joint.
    float jointFriction = 5.0f;
    // The spring pulling each bone towards its relaxed rotation while the character is limp: its
    // frequency, in hertz, and its damping ratio (1 for critical damping). A frequency of 0 turns
-   // the spring off. Do not expect much of a weak one: gravity and friction decide how a body lies,
-   // and at 0.5 Hz it makes no difference that can be seen (see "Weight and tension" in
-   // docs/Physics.md).
+   // the spring off. As for the muscles below, the frequency is that of the bone and everything
+   // hanging from it. Keep it under 1 Hz or so: gravity should win, and the body not be held up
+   // (see "Weight and tension" in docs/Physics.md).
    float relaxedHertz = 0.0f;
    float relaxedDampingRatio = 1.0f;
    // Soft limits: within softLimitAngle of a limit, a joint's friction rises from jointFriction to
    // limitFriction at the limit (newton metres), so the joint slows as it nears the limit, as
-   // ligaments do, rather than stopping dead at it. A softLimitAngle of 0 turns them off, leaving
+   // ligaments do, rather than stopping dead at it. Only a joint closing on its limit is slowed,
+   // not one leaving it or at rest. A softLimitAngle of 0 turns them off, leaving
    // only Box3D's hard limits.
    float limitFriction = 0.0f;
    float softLimitAngle = 0.0f;

@@ -4,12 +4,14 @@
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Core/Log.h"
 #include "Pikzel/Core/Profiler.h"
+#include "Pikzel/IK/JointLimits.h"
 #include "Pikzel/Physics/PhysicsComponents.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
 #include "Pikzel/Scene/Components/Animator.h"
 #include "Pikzel/Scene/Components/Ragdoll.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Transform.h"
+#include "Pikzel/Scene/IKJointLimits.h"
 #include "Pikzel/Scene/Scene.h"
 
 #include <rtm/quatf.h>
@@ -36,6 +38,11 @@ namespace {
 // another, and with springs much above this, each overcorrects for its neighbours and the whole
 // upper body shakes (see "Powered ragdolls" in docs/Physics.md).
 constexpr float s_MaxMuscleHertz = 0.375f * static_cast<float>(PhysicsWorld::SubStepCount) / PhysicsWorld::FixedDeltaTime;
+
+// How fast a joint must be closing on a limit, in radians per second, for its soft limit to resist
+// with all its friction (see FindJointFriction). Slow beside a limb in a fall, which swings at several
+// radians per second, so the soft limit fades out only as the limb has all but stopped.
+constexpr float s_FullFrictionSpeed = 1.0f;
 
 
 template<typename T>
@@ -195,14 +202,21 @@ FindLimitMargin(const RagdollJoint& joint, const RagdollJointAngles& angles) {
 
 
 // Soft limits (see "Weight and tension" in RagdollSystem.h): the joint's friction, rising in a
-// straight line from jointFriction, softLimitAngle from the nearest limit, to limitFriction at it.
+// straight line from jointFriction, softLimitAngle from the nearest limit, to limitFriction at it,
+// for a joint closing on that limit. margin is how far it is from it (see FindLimitMargin), and
+// closingSpeed how fast that is shrinking, in radians per second.
+//
+// Friction resists turning either way, but a stretched ligament does not hold a limb out. So the
+// rise is scaled by the closing speed, up to s_FullFrictionSpeed: none for a joint that is
+// leaving its limit, or is at rest near it, such as a straight knee.
 float
-FindJointFriction(const RagdollDefinition& definition, const RagdollJoint& joint, const RagdollJointAngles& angles) {
+FindJointFriction(const RagdollDefinition& definition, const float margin, const float closingSpeed) {
    if (definition.softLimitAngle <= 0.0f) {
       return definition.jointFriction;
    }
-   const float closeness = std::clamp(1.0f - FindLimitMargin(joint, angles) / definition.softLimitAngle, 0.0f, 1.0f);
-   return definition.jointFriction + (definition.limitFriction - definition.jointFriction) * closeness;
+   const float closeness = std::clamp(1.0f - margin / definition.softLimitAngle, 0.0f, 1.0f);
+   const float speedShare = std::clamp(closingSpeed / s_FullFrictionSpeed, 0.0f, 1.0f);
+   return definition.jointFriction + (definition.limitFriction - definition.jointFriction) * closeness * speedShare;
 }
 
 
@@ -326,6 +340,22 @@ MakeRelaxedPose(const RagdollDefinition& definition, const RagdollBinding& bindi
       model[joint] = rtm::vqv_set(rotation, model[joint].translation, model[joint].scale);
    }
    return model;
+}
+
+
+void
+KeepRelaxedPose(const RagdollDefinition& previous, RagdollDefinition& definition) {
+   for (RagdollBone& bone : definition.bones) {
+      const auto old = std::ranges::find(previous.bones, bone.joint, &RagdollBone::joint);
+      if (bone.parent.empty() || old == previous.bones.end() || old->parent.empty()) {
+         continue;
+      }
+      // Relaxed rotations are measured from the bind pose, as the limits are, so the rest rotation
+      // is none.
+      const rtm::quatf relaxed = rtm::quat_normalize(rtm::quat_load(old->relaxedRotation.data()));
+      const rtm::quatf clamped = ApplyJointLimit(MakeIKJointLimit(bone.constraint, rtm::quat_identity()), relaxed);
+      rtm::quat_store(clamped, bone.relaxedRotation.data());
+   }
 }
 
 
@@ -581,6 +611,14 @@ RagdollSystem::StartFalling(Scene& scene, PhysicsWorld& physics, Character& char
    character.isPowered = false;
    character.isWholeBody = true;
    character.tone = GetFallStrength(ragdoll) > 0.0f && ragdoll.FadeTime > 0.0f ? 1.0f : 0.0f;
+   character.limitMargins.clear();
+   // The loads the relaxed springs are scaled for, in the rest pose, limbs straight.
+   const std::span<const rtm::vqvf> restPose = character.skeleton->GetModelRestPose();
+   std::vector<RagdollBonePose> restBones;
+   for (const uint16_t joint : character.binding->joints) {
+      restBones.push_back(ToBonePose(restPose[joint], Transform{.Scale = rtm::vector_set(scale)}));
+   }
+   character.relaxedLoadFactors = FindMuscleLoadFactors(*character.definition, *character.binding, restBones, scale);
 }
 
 
@@ -659,6 +697,7 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          release();
          return;
       }
+      const bool isAfterStep = character.hasStepped && deltaTime > 0.0f;
       if (deltaTime > 0.0f) {
          if (character.hasStepped || character.previousBones.size() != character.bones.size()) {
             std::swap(character.previousBones, character.bones);
@@ -783,24 +822,43 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          }
          loadFactors = FindMuscleLoadFactors(definition, binding, m_Simulated, character.builtScale);
       }
+      // How fast each joint is closing on its nearest limit, for the soft limits: measured
+      // between frames that took a physics step, as joints turn only in those.
+      const bool isFirstMeasure = character.limitMargins.size() != definition.bones.size();
+      if (isFirstMeasure) {
+         character.limitMargins.assign(definition.bones.size(), 0.0f);
+         character.closingSpeeds.assign(definition.bones.size(), 0.0f);
+      }
+      const float marginsDeltaTime = std::max(character.marginsDeltaTime, PhysicsWorld::FixedDeltaTime);
+      for (uint32_t bone = 1; bone < definition.bones.size() && (isAfterStep || isFirstMeasure); ++bone) {
+         if (const std::optional<RagdollJointAngles> angles = physics.GetRagdollJointAngles(entity, bone)) {
+            const float margin = FindLimitMargin(definition.bones[bone].constraint, *angles);
+            character.closingSpeeds[bone] = isFirstMeasure ? 0.0f : (character.limitMargins[bone] - margin) / marginsDeltaTime;
+            character.limitMargins[bone] = margin;
+         }
+      }
+      character.marginsDeltaTime = isAfterStep || isFirstMeasure ? deltaTime : character.marginsDeltaTime + deltaTime;
+
       for (uint32_t bone = 1; bone < definition.bones.size(); ++bone) {
          const RagdollBone& definitionBone = definition.bones[bone];
+         // Scaled for the load the joint carries, as the muscles are, or it would be far too weak to
+         // move a limb.
+         const float relaxedLoadFactor = character.relaxedLoadFactors[bone];
+         const float relaxedHertz = std::min(definition.relaxedHertz * relaxedLoadFactor, s_MaxMuscleHertz);
          // The muscles have the joint while their fading spring is stiffer than the relaxed one, so
          // that the hand-over from one to the other comes where the two are alike, rather than when
          // tone reaches 0.
          const float muscleHertz = fallStrength > 0.0f ? GetMuscleHertz(definition, bone, fallStrength) * loadFactors[bone] : 0.0f;
-         if (muscleHertz > definition.relaxedHertz) {
+         if (muscleHertz > relaxedHertz) {
             physics.SetRagdollJointSpring(entity, bone, muscleHertz, definition.muscleDampingRatio * loadFactors[bone]);
             physics.SetRagdollJointTarget(entity, bone, FindAnimatedTarget(binding, character.bones, bone));
             // No friction, as for a powered joint: it would hold the joint against its spring.
             physics.SetRagdollJointFriction(entity, bone, 0.0f);
             continue;
          }
-         physics.SetRagdollJointSpring(entity, bone, definition.relaxedHertz, definition.relaxedDampingRatio);
+         physics.SetRagdollJointSpring(entity, bone, relaxedHertz, definition.relaxedDampingRatio * relaxedLoadFactor);
          physics.SetRagdollJointTarget(entity, bone, rtm::quat_load(definitionBone.relaxedRotation.data()));
-         if (const std::optional<RagdollJointAngles> angles = physics.GetRagdollJointAngles(entity, bone)) {
-            physics.SetRagdollJointFriction(entity, bone, FindJointFriction(definition, definitionBone.constraint, *angles));
-         }
+         physics.SetRagdollJointFriction(entity, bone, FindJointFriction(definition, character.limitMargins[bone], character.closingSpeeds[bone]));
       }
       ragdoll.Tone = character.tone;
       character.tone = AdvanceWeight(character.tone, deltaTime, ragdoll.FadeTime, false);

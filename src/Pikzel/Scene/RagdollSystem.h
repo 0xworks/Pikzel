@@ -63,6 +63,14 @@ RagdollBinding BindRagdoll(const RagdollDefinition& definition, const Skeleton& 
 // limits are not applied to it. For tools to show.
 std::vector<rtm::vqvf> MakeRelaxedPose(const RagdollDefinition& definition, const RagdollBinding& binding, const Skeleton& skeleton);
 
+// Gives each of definition's bones the relaxed rotation that the bone of the same joint has in
+// previous, brought within the bone's own limits. Bones that previous lacks, or has as its root
+// (whose relaxed rotation is unused), keep theirs. For fitting a ragdoll again (see
+// Asset/RagdollFitting.h): the fit's relaxed rotations are rough defaults, while a designer's come
+// from a clip or by hand, and do not depend on the meshes. The fit can narrow a limit the designer
+// had widened, though, and a spring pulling past a limit would press the joint against it for ever.
+void KeepRelaxedPose(const RagdollDefinition& previous, RagdollDefinition& definition);
+
 // Which of a ragdoll's bones physics moves in the Powered mode (see "Powered" in RagdollSystem),
 // by bone: those whose joint has a weight above 0 in jointWeights, a bone mask resolved to the
 // skeleton's joints (see ResolveBoneMask), or every bone if jointWeights is empty; and every bone
@@ -196,7 +204,10 @@ struct RagdollBlast {
 // towards the bone's relaxedRotation (passed to physics as it is), and a friction from its angles:
 // jointFriction, rising to limitFriction as the joint comes within softLimitAngle of any of its
 // limits, so a limb slows as it nears a limit, as ligaments stretch, rather than hitting it at
-// full speed (see "Weight and tension" in docs/Physics.md). The angles are those of the last step, a frame behind the
+// full speed (see "Weight and tension" in docs/Physics.md). It rises only for a joint closing on
+// its limit, so that a joint near one, such as a straight knee, is free to leave it. The spring is
+// scaled for the load the joint carries, as a powered joint's is (see "Powered"), measured in the
+// rest pose. The angles are those of the last step, a frame behind the
 // steps they are used in, which at 60 steps a second is too little to see.
 //
 // Powered
@@ -429,6 +440,16 @@ private:
       float deviation = 0.0f;
       // Ragdoll::Tone, for the next steps (see "Falling").
       float tone = 0.0f;
+      // While falling, by bone: how far each joint is from its nearest limit, in radians, and how
+      // fast it is closing on it, in radians per second, as of the last frame that took a physics
+      // step; and the time since then, in seconds (see "Weight and tension").
+      std::vector<float> limitMargins;
+      std::vector<float> closingSpeeds;
+      float marginsDeltaTime = 0.0f;
+      // While falling, by bone: the load factors of the relaxed springs. Found once, as the fall
+      // starts, rather than followed as the body moves as the muscles' are: a pull this weak is not
+      // worth working them out each frame for.
+      std::vector<float> relaxedLoadFactors;
       // While powered: the animated velocity of each bone, at its centre of mass, that was last
       // passed on to its body. The next physics step adds only the change since then (see
       // "Powered").

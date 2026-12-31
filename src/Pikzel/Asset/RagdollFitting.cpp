@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -48,13 +49,25 @@ constexpr float s_ElbowMaxBend = 145.0f * s_Degree;
 constexpr float s_KneeRelaxedBend = 50.0f * s_Degree;
 constexpr float s_ElbowRelaxedBend = 30.0f * s_Degree;
 
-// The ragdoll-wide spring and soft limit settings a fitted ragdoll starts with: a weak, critically
-// damped spring towards the relaxed pose, and friction rising fourfold over the last 15 degrees or
-// so before a limit. Starting points to tune by eye.
-constexpr float s_RelaxedHertz = 0.5f;
+// The ragdoll-wide friction, spring and soft limit settings a fitted ragdoll starts with: a weak,
+// critically damped spring towards the relaxed pose, too little friction to hold a forearm against
+// it, and much more friction over the last 30 degrees or so before a limit. Starting points to tune
+// by eye.
+constexpr float s_JointFriction = 0.5f;
+constexpr float s_RelaxedHertz = 0.8f;
 constexpr float s_RelaxedDampingRatio = 1.0f;
-constexpr float s_LimitFriction = 20.0f;
-constexpr float s_SoftLimitAngle = 0.25f;
+constexpr float s_LimitFriction = 30.0f;
+constexpr float s_SoftLimitAngle = 0.5f;
+
+// A person's mass over the cube of their height (the ponderal index), in kg per cubic metre: 76 kg
+// at 1.8 m. The cube, unlike the body mass index's square, keeps densities the same whatever size a
+// character is made at, as they are when a ragdoll is scaled.
+constexpr float s_PonderalIndex = 13.0f;
+
+// The spine's shares of a person's mass (see GetMassShare): its lower body carries the abdomen and
+// its upper one the chest and shoulders, or its only one both.
+constexpr float s_AbdomenShare = 0.139f;
+constexpr float s_ThoraxShare = 0.216f;
 
 enum class BoneRole {
    Pelvis,
@@ -381,6 +394,81 @@ SignedAngle(const rtm::vector4f a, const rtm::vector4f b, const rtm::vector4f ax
    return std::atan2(rtm::vector_dot3(rtm::vector_cross3(a, b), axis), rtm::vector_dot3(a, b));
 }
 
+
+// Each part's share of a person's mass, from Winter's "Biomechanics and Motor Control of Human
+// Movement", with what rides with each body added to it: the head to the neck, the hand to the
+// forearm and the foot to the shin. The shares of a whole body (one pelvis, spine and neck, and
+// two of each limb) add up to 1. The spine's is for all its bodies together.
+float
+GetMassShare(const BoneRole role) {
+   switch (role) {
+      case BoneRole::Pelvis:
+         return 0.142f;
+      case BoneRole::Spine:
+         return s_AbdomenShare + s_ThoraxShare;
+      case BoneRole::Neck:
+         return 0.081f;
+      case BoneRole::UpperArm:
+         return 0.028f;
+      case BoneRole::LowerArm:
+         return 0.022f;
+      case BoneRole::UpperLeg:
+         return 0.1f;
+      case BoneRole::LowerLeg:
+         return 0.061f;
+   }
+   return 0.0f;
+}
+
+
+// Step 5: densities that give the bodies a real person's masses. capsules are the fitted ones, in
+// model space, by body, and boneEnds the furthest each body's joints reach along its bone.
+void
+SetDensities(const std::span<const ChosenBone> chosen, const std::span<const Capsule> capsules, const std::span<const rtm::vector4f> boneEnds, const rtm::vector4f up, RagdollDefinition& ragdoll) {
+   const auto count = [&](const BoneRole role) {
+      return std::ranges::count(chosen, role, &ChosenBone::role);
+   };
+   const auto spineCount = count(BoneRole::Spine);
+   const bool isWhole = spineCount > 0 && count(BoneRole::Neck) == 1 && std::ranges::all_of(std::array{BoneRole::UpperArm, BoneRole::LowerArm, BoneRole::UpperLeg, BoneRole::LowerLeg}, [&](const BoneRole role) {
+      return count(role) == 2;
+   });
+   if (!isWhole) {
+      return;
+   }
+
+   // The height, from the soles to the top of the head. Not the arms, which may be raised. The
+   // joints count as well as the capsules, which without vertices stop at the ankles and neck.
+   float bottom = std::numeric_limits<float>::max();
+   float top = std::numeric_limits<float>::lowest();
+   for (std::size_t body = 0; body < chosen.size(); ++body) {
+      if (chosen[body].role == BoneRole::UpperArm || chosen[body].role == BoneRole::LowerArm) {
+         continue;
+      }
+      const Capsule& capsule = capsules[body];
+      const float middle = rtm::vector_dot3(capsule.center, up);
+      const float slope = rtm::vector_dot3(capsule.axis, up);
+      const float extent = capsule.halfLength * std::abs(slope) + capsule.radius;
+      const float boneEnd = rtm::vector_dot3(boneEnds[body], up);
+      bottom = std::min({bottom, middle - extent, boneEnd});
+      top = std::max({top, middle + extent, boneEnd});
+   }
+   const float height = top - bottom;
+   const float mass = s_PonderalIndex * height * height * height;
+
+   bool isLowerSpine = spineCount == 2;
+   for (std::size_t body = 0; body < chosen.size(); ++body) {
+      float share = GetMassShare(chosen[body].role);
+      if (chosen[body].role == BoneRole::Spine && spineCount == 2) {
+         // Parents come first, so the lower spine does.
+         share = isLowerSpine ? s_AbdomenShare : s_ThoraxShare;
+         isLowerSpine = false;
+      }
+      const float radius = capsules[body].radius;
+      const float volume = std::numbers::pi_v<float> * radius * radius * (4.0f / 3.0f * radius + 2.0f * capsules[body].halfLength);
+      ragdoll.bones[body].shape.density = share * mass / volume;
+   }
+}
+
 }
 
 
@@ -428,11 +516,14 @@ FitRagdoll(const Skeleton& skeleton, const std::span<const MeshAsset* const> mes
    };
 
    RagdollDefinition ragdoll{
+      .jointFriction = s_JointFriction,
       .relaxedHertz = s_RelaxedHertz,
       .relaxedDampingRatio = s_RelaxedDampingRatio,
       .limitFriction = s_LimitFriction,
       .softLimitAngle = s_SoftLimitAngle,
    };
+   std::vector<Capsule> capsules;
+   std::vector<rtm::vector4f> boneEnds;
    for (std::size_t body = 0; body < chosen.size(); ++body) {
       const ChosenBone& bone = chosen[body];
       const rtm::vector4f position = GetPosition(skeleton, bone.joint);
@@ -469,6 +560,8 @@ FitRagdoll(const Skeleton& skeleton, const std::span<const MeshAsset* const> mes
       const rtm::vector4f capsuleDirection = isTorso ? frame.left : boneDirection;
       // A torso capsule with nothing to fit spans the hips, about twice its bone's length wide.
       const Capsule capsule = FitCapsule(nearVertices, isTorso ? rtm::vector_sub(position, rtm::vector_mul(frame.left, boneLength)) : position, capsuleDirection, isTorso ? 2.0f * boneLength : boneLength);
+      capsules.push_back(capsule);
+      boneEnds.push_back(boneEnd);
 
       RagdollBone& added = ragdoll.bones.emplace_back();
       added.joint = skeleton.GetJointNames()[bone.joint];
@@ -555,6 +648,7 @@ FitRagdoll(const Skeleton& skeleton, const std::span<const MeshAsset* const> mes
             break;
       }
    }
+   SetDensities(chosen, capsules, boneEnds, frame.up, ragdoll);
    CheckRagdollDefinition(ragdoll);
    return ragdoll;
 }

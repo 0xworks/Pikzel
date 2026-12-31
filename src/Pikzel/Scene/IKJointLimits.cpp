@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
 
+#include <rtm/quatf.h>
 #include <rtm/vector4f.h>
 
 #include <array>
@@ -16,6 +17,24 @@ ToAxis(const std::array<float, 3>& value) {
    return rtm::vector_normalize3(rtm::vector_set(value[0], value[1], value[2]), rtm::vector_set(0.0f, 1.0f, 0.0f));
 }
 
+}
+
+
+IKJointLimit
+MakeIKJointLimit(const RagdollJoint& joint, const rtm::quatf& restRotation) {
+   IKJointLimit limit{.restRotation = restRotation, .axis = ToAxis(joint.axis)};
+   if (joint.type == RagdollJointType::Hinge) {
+      limit.type = IKJointLimitType::Hinge;
+      limit.lowerAngle = joint.lowerAngle;
+      limit.upperAngle = joint.upperAngle;
+   } else {
+      limit.type = IKJointLimitType::Ball;
+      limit.coneAxis = joint.coneAxis ? ToAxis(*joint.coneAxis) : limit.axis;
+      limit.coneAngle = joint.coneAngle;
+      limit.lowerAngle = joint.lowerTwistAngle;
+      limit.upperAngle = joint.upperTwistAngle;
+   }
+   return limit;
 }
 
 
@@ -36,21 +55,7 @@ MakeIKJointLimits(const RagdollDefinition& ragdoll, const Skeleton& skeleton, st
       if (bone.parent.empty()) {
          continue;
       }
-      const RagdollJoint& constraint = bone.constraint;
-      IKJointLimit& limit = limits[*joint];
-      limit.restRotation = restPose[*joint].rotation;
-      limit.axis = ToAxis(constraint.axis);
-      if (constraint.type == RagdollJointType::Hinge) {
-         limit.type = IKJointLimitType::Hinge;
-         limit.lowerAngle = constraint.lowerAngle;
-         limit.upperAngle = constraint.upperAngle;
-      } else {
-         limit.type = IKJointLimitType::Ball;
-         limit.coneAxis = constraint.coneAxis ? ToAxis(*constraint.coneAxis) : limit.axis;
-         limit.coneAngle = constraint.coneAngle;
-         limit.lowerAngle = constraint.lowerTwistAngle;
-         limit.upperAngle = constraint.upperTwistAngle;
-      }
+      limits[*joint] = MakeIKJointLimit(bone.constraint, restPose[*joint].rotation);
    }
    return limits;
 }

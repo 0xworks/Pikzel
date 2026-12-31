@@ -627,13 +627,13 @@ RagdollEditorPanel::DrawSettings(const Skeleton* skeleton) {
          }
          ImGui::EndDragDropTarget();
       }
-      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: the torque every joint resists turning with, so that a limp body folds rather than flopping.");
+      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: the torque every joint resists turning with.\n\nKeep it low, around 0.5 N m. The relaxed spring cannot move a joint until it pulls harder than this, and 5 N m is enough to hold a forearm still in mid-air. To slow the joints, raise Relaxed Damping instead.");
       Widgets::Float("Joint Friction", ragdoll.jointFriction, {.speed = 0.05f, .min = 0.0f, .max = 1000.0f, .format = "%.2f N m"});
-      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: how strongly each bone is pulled towards its relaxed rotation, as a spring's frequency in hertz. 0 turns it off.\n\nKeep it well under 1 Hz, or the body is held up. Expect little of it: gravity and friction decide how the body lies, and at 0.5 Hz no difference can be seen.");
+      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: how strongly each bone is pulled towards its relaxed rotation, as a spring's frequency in hertz. 0 turns it off.\n\nAround 0.5 to 0.8 Hz draws the limbs in without holding the body up. If it seems to do nothing, Joint Friction is too high for it.");
       Widgets::Float("Relaxed Stiffness", ragdoll.relaxedHertz, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f Hz"});
       Widgets::SetNextRowTooltip("Falling, once the muscles have faded: the damping ratio of the relaxed spring. 1 settles without overshooting.");
       Widgets::Float("Relaxed Damping", ragdoll.relaxedDampingRatio, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
-      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: the friction a joint reaches at its limit, rising from Joint Friction over the Soft Limit Angle, so joints slow as they near their limits rather than stopping dead.");
+      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: the friction a joint reaches at its limit, rising from Joint Friction over the Soft Limit Angle, so joints slow as they near their limits rather than stopping dead. A joint moving away from its limit is not slowed.");
       Widgets::Float("Limit Friction", ragdoll.limitFriction, {.speed = 0.05f, .min = 0.0f, .max = 1000.0f, .format = "%.2f N m"});
       Widgets::SetNextRowTooltip("Falling, once the muscles have faded: how far from a limit the friction starts to rise. 0 leaves only the hard limits.");
       Widgets::Angle("Soft Limit Angle", ragdoll.softLimitAngle, 0.0f, 90.0f);
@@ -689,7 +689,9 @@ RagdollEditorPanel::DrawFit() {
       const bool isSkeletonOnly = chosen.empty();
       if (ImGui::Button(isSkeletonOnly ? "Fit to Skeleton###FitButton" : "Fit to Meshes###FitButton")) {
          try {
-            m_Edited.ragdoll.bones = FitRagdollToMeshes(m_Database, m_Edited.skeleton, chosen).bones;
+            RagdollDefinition fitted = FitRagdollToMeshes(m_Database, m_Edited.skeleton, chosen);
+            KeepRelaxedPose(m_Edited.ragdoll, fitted);
+            m_Edited.ragdoll.bones = std::move(fitted.bones);
             m_EditDescription = "Fit";
             m_SelectedBone.reset();
             m_Message = isSkeletonOnly ? std::format("Fitted {} bones to the skeleton.", m_Edited.ragdoll.bones.size()) : std::format("Fitted {} bones to {} meshes.", m_Edited.ragdoll.bones.size(), chosen.size());
@@ -697,7 +699,7 @@ RagdollEditorPanel::DrawFit() {
             m_Message = std::format("Cannot fit the ragdoll: {}", e.what());
          }
       }
-      ImGui::SetItemTooltip(isSkeletonOnly ? "Replace every bone with a fit to the skeleton alone: shapes sized from each bone's length, and default limits and relaxed rotations. Tick a mesh to fit shapes around its vertices instead. The ragdoll's own settings are kept. Undo (Ctrl+Z) undoes it." : "Replace every bone with a fit to the ticked meshes: shapes around the vertices each bone moves, and default limits and relaxed rotations. The ragdoll's own settings are kept. Undo (Ctrl+Z) undoes it.");
+      ImGui::SetItemTooltip(isSkeletonOnly ? "Replace every bone with a fit to the skeleton alone: shapes sized from each bone's length, and default limits and muscle strengths. Tick a mesh to fit shapes around its vertices instead. The ragdoll's own settings are kept, and so is the relaxed pose, brought within the new limits; new bones get a default one. Undo (Ctrl+Z) undoes it." : "Replace every bone with a fit to the ticked meshes: shapes around the vertices each bone moves, and default limits and muscle strengths. The ragdoll's own settings are kept, and so is the relaxed pose, brought within the new limits; new bones get a default one. Undo (Ctrl+Z) undoes it.");
    }
 }
 

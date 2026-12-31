@@ -9,6 +9,10 @@ namespace Pikzel {
 
 class Skeleton;
 struct RagdollDefinition;
+struct RagdollJoint;
+
+// One ragdoll joint's limits, for a rotation measured from restRotation.
+IKJointLimit MakeIKJointLimit(const RagdollJoint& joint, const rtm::quatf& restRotation);
 
 // A skeleton's IK joint limits (see IK/JointLimits.h) from a ragdoll's: one per joint of the
 // skeleton, None for a joint without a ragdoll bone, and for the root bone, which has no joint.

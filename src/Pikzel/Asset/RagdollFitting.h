@@ -14,7 +14,7 @@
 // meshes or physics, so neither of those could hold it. It needs no GPU, like the rest of Asset,
 // so the editor and tests can call it.
 //
-// The fit, in four steps:
+// The fit, in five steps:
 //
 //  1. Choose the joints by their normalised names (NormalizeJointNames, from retargeting, which
 //     makes different rigs' names agree): the hips; the first and last spine joints (a lower and
@@ -45,6 +45,13 @@
 //  4. Give each joint a relaxed rotation: hinges a bend (knees about 50 degrees, elbows about
 //     30), ball joints their bind pose. Rest poses differ from rig to rig, so these are rough; the
 //     editor sets better ones from a pose.
+//
+//  5. Give each body a density that makes its mass a real person's. The capsules' volumes are no
+//     guide to mass: they overlap, and one that takes in a foot is far fatter than the shin. At
+//     water's density an average adult came to 177 kg, with shins of 29 kg hanging from thighs of
+//     11, which swing like clubs. So the whole body's mass is found from its height, and shared out by
+//     each part's typical share of a person's. The capsules themselves are left alone. A rig
+//     missing any of the usual bodies keeps water's density, as its height or shares would be wrong.
 //
 // The character's up, left and forward directions are worked out from the skeleton: up from the
 // hips towards the neck or head, left from the right leg (or arm) to the left one, and forward

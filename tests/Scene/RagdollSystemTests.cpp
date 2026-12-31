@@ -720,6 +720,95 @@ TEST_CASE("Soft limits slow a joint as it nears its limit", "[scene][ragdoll]") 
 }
 
 
+TEST_CASE("Fitting a ragdoll again keeps its relaxed pose, within the new limits", "[scene][ragdoll]") {
+   const auto toArray = [](const rtm::quatf rotation) {
+      return std::array{static_cast<float>(rtm::quat_get_x(rotation)), static_cast<float>(rtm::quat_get_y(rotation)), static_cast<float>(rtm::quat_get_z(rotation)), static_cast<float>(rtm::quat_get_w(rotation))};
+   };
+   // The angle between two rotations, in radians.
+   const auto getDifference = [](const std::array<float, 4>& a, const rtm::quatf b) {
+      const float dot = rtm::quat_dot(rtm::quat_load(a.data()), b);
+      return 2.0f * std::acos(std::min(std::abs(dot), 1.0f));
+   };
+   const rtm::vector4f side = rtm::vector_set(1.0f, 0.0f, 0.0f);
+
+   pk::RagdollDefinition previous = MakeDefinition();
+   const rtm::quatf spine = rtm::quat_from_axis_angle(side, 0.4f);
+   previous.bones[s_SpineBone].relaxedRotation = toArray(spine);
+   previous.bones[s_UpLegBone].relaxedRotation = toArray(rtm::quat_from_axis_angle(side, -0.9f));
+   previous.bones[s_LegBone].relaxedRotation = toArray(rtm::quat_from_axis_angle(side, 2.0f));
+   previous.bones[s_LegBone].muscleStrength = 0.5f;
+   std::erase_if(previous.bones, [](const pk::RagdollBone& bone) {
+      return bone.joint == "LeftForeArm";
+   });
+
+   // The new fit has a tighter hip and knee, and defaults of its own.
+   pk::RagdollDefinition fitted = MakeDefinition();
+   fitted.bones[s_UpLegBone].constraint.coneAngle = 0.5f;
+   fitted.bones[s_LegBone].constraint.upperAngle = 1.5f;
+   const rtm::quatf defaultElbow = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, -1.0f, 0.0f), 0.5f);
+   fitted.bones[s_ForeArmBone].relaxedRotation = toArray(defaultElbow);
+   const pk::RagdollDefinition fit = fitted;
+   pk::KeepRelaxedPose(previous, fitted);
+
+   // Within its limits: kept as it was. Outside: turned as far as the new limit.
+   CHECK(getDifference(fitted.bones[s_SpineBone].relaxedRotation, spine) < 1e-3f);
+   CHECK(getDifference(fitted.bones[s_UpLegBone].relaxedRotation, rtm::quat_from_axis_angle(side, -0.5f)) < 2e-3f);
+   CHECK(getDifference(fitted.bones[s_LegBone].relaxedRotation, rtm::quat_from_axis_angle(side, 1.5f)) < 2e-3f);
+   // A bone the ragdoll did not have keeps the fit's.
+   CHECK(fitted.bones[s_ForeArmBone].relaxedRotation == fit.bones[s_ForeArmBone].relaxedRotation);
+   // Nothing else is carried over.
+   for (size_t i = 0; i < fitted.bones.size(); ++i) {
+      fitted.bones[i].relaxedRotation = fit.bones[i].relaxedRotation;
+   }
+   CHECK(fitted == fit);
+   CHECK_NOTHROW(pk::CheckRagdollDefinition(fitted));
+}
+
+
+// In free fall nothing but the springs turns the joints, as in zero gravity.
+TEST_CASE("A limp body with nothing under it is drawn into its relaxed pose", "[scene][ragdoll]") {
+   pk::RagdollDefinition definition = MakeDefinition();
+   definition.jointFriction = 0.2f;
+   definition.relaxedHertz = 1.0f;
+   definition.relaxedDampingRatio = 1.0f;
+   const auto setRelaxed = [&](const uint32_t bone, const rtm::vector4f axis, const float angle) {
+      const rtm::quatf rotation = rtm::quat_from_axis_angle(axis, angle);
+      definition.bones[bone].relaxedRotation = {rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)};
+   };
+
+   SECTION("A straight knee is not held at its limit by the soft limit") {
+      constexpr float bend = 0.9f;
+      definition.limitFriction = 100.0f;
+      definition.softLimitAngle = 0.5f;
+      setRelaxed(s_LegBone, rtm::vector_load3(definition.bones[s_LegBone].constraint.axis.data()), bend);
+      RagdollFixture fixture(definition, 0, false);
+      fixture.Run(2);
+      GoLimp(fixture.GetRagdoll());
+      fixture.Run(120);
+      CHECK(fixture.world.GetPhysics().GetRagdollJointAngles(fixture.character, s_LegBone)->hingeAngle > 0.8f * bend);
+   }
+
+   SECTION("A thigh carrying a shin gets there as fast as the frequency says") {
+      constexpr float swing = 0.4f;
+      setRelaxed(s_UpLegBone, rtm::vector_set(1.0f, 0.0f, 0.0f), -swing);
+      RagdollFixture fixture(definition, 0, false);
+      fixture.Run(2);
+      GoLimp(fixture.GetRagdoll());
+      const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+      const auto getSwing = [&] {
+         const rtm::quatf thigh = physics.GetRagdollBonePose(fixture.character, s_UpLegBone)->rotation;
+         const rtm::quatf hips = physics.GetRagdollBonePose(fixture.character, s_HipsBone)->rotation;
+         const float dot = std::abs(rtm::vector_dot(rtm::quat_to_vector(thigh), rtm::quat_to_vector(hips)));
+         return 2.0f * std::acos(std::min(dot, 1.0f));
+      };
+      // A critically damped 1 Hz spring is 82% of the way there after half a second.
+      fixture.Run(30);
+      CAPTURE(getSwing());
+      CHECK(getSwing() > 0.6f * swing);
+   }
+}
+
+
 TEST_CASE("Ragdolls give exactly the same results on any number of threads", "[scene][ragdoll][jobs]") {
    const auto play = [](const uint32_t threadCount) {
       RagdollFixture fixture(MakeDefinition(), threadCount);
