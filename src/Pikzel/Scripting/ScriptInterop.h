@@ -361,8 +361,9 @@ struct NativeApi {
    int32_t (*applyRagdollImpulse)(ScriptContext* context, uint64_t entity, int32_t bone, const ScriptVector3* impulse, const ScriptVector3* point);
    int32_t (*applyRagdollAngularImpulse)(ScriptContext* context, uint64_t entity, int32_t bone, const ScriptVector3* impulse);
    int32_t (*getRagdollFacing)(ScriptContext* context, uint64_t entity, int32_t* facing);
-   // startRagdollMoving switches a ragdoll on, moving from earlierPose, count joints' model space
-   // transforms, elapsed seconds before this frame's pose (see RagdollSystem::StartMoving).
+   // startRagdollMoving switches a ragdoll on at the speed that takes it from earlierPose to this
+   // frame's pose in elapsed seconds. earlierPose has count transforms, one per joint, in model
+   // space (see RagdollSystem::StartMoving).
    int32_t (*startRagdollMoving)(ScriptContext* context, uint64_t entity, const ScriptTransform* earlierPose, int32_t count, float elapsed);
    int32_t (*applyBlast)(ScriptContext* context, const ScriptBlast* blast);
 

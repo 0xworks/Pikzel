@@ -116,6 +116,11 @@ struct RagdollBone {
    // as stiff. Lower for a loose neck or arms, higher for a stiff spine. Unused
    // for the root bone.
    float poweredStrength = 1.0f;
+   // Whether the bone collides with the ragdoll's other bones, apart from those it is joined to: for
+   // a forearm or a hand, which reaches the trunk whatever the joint limits. Off, it passes through
+   // them. The bones' shapes should then not overlap in the poses the ragdoll starts from, or they
+   // are pushed apart.
+   bool isSelfColliding = false;
 
    bool operator==(const RagdollBone&) const = default;
 };

@@ -914,6 +914,8 @@ RagdollEditorPanel::DrawBone(const Skeleton* skeleton, const uint32_t index) {
       }
       Widgets::Float("Density", shape.density, {.speed = 5.0f, .min = 1.0f, .max = 100000.0f, .format = "%.0f kg/m3"});
       ImGui::SetItemTooltip("The body's mass is its shape's volume times this. Water, and so roughly a body, is 1000.");
+      Widgets::Checkbox("Self Colliding", bone.isSelfColliding);
+      ImGui::SetItemTooltip("Collide with the ragdoll's other bones, apart from those this one is joined to. For a forearm or hand, which would otherwise pass through the trunk.");
    }
    if (isRoot) {
       return;

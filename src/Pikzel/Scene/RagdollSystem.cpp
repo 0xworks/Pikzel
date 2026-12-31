@@ -592,9 +592,9 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          }
       }
 
-      // Where the bones are in the animated pose. Their places as of the last physics step are kept
-      // for velocities (see "Powered"), and so are those before it while the clock stands still
-      // (paused).
+      // Find where the animated pose has the bones. Velocities are measured from the last frame
+      // that took a physics step (see "Powered"), so previousBones is only replaced after such a
+      // frame. While paused, nothing moves on.
       const Transform skeletonWorld = scene.ComputeWorldTransform(skeletonEntity);
       const float scale = GetUniformScale(skeletonWorld.Scale);
       constexpr float minScale = 1e-6f;
@@ -628,7 +628,8 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
       if (ragdoll.IsSimulated && !character.isSimulated) {
          const bool isStartingMoving = earlierPose.size() == pose.ModelPose.size();
          if (isStartingMoving) {
-            // Built afresh, from the velocities between the earlier pose and this one.
+            // Build new bodies. SwitchOn finds their velocities from previousBones, so put the
+            // earlier pose there.
             physics.DestroyRagdoll(entity);
             character.previousBones.resize(binding.joints.size());
             for (size_t i = 0; i < binding.joints.size(); ++i) {
@@ -674,8 +675,8 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          if (physics.HasRagdoll(entity) && (!needsBodies || character.builtLayer != ragdoll.Layer || character.builtScale != scale)) {
             physics.DestroyRagdoll(entity);
             if (!needsBodies) {
-               // Bodies built later start afresh: a character put somewhere else meanwhile did not
-               // fly there.
+               // Forget where the bones were. The character may be moved before its bodies are
+               // built again, and that move must not count as speed.
                character.previousBones.clear();
             }
          }
@@ -831,7 +832,8 @@ RagdollSystem::CarryWithAnimation(PhysicsWorld& physics, Character& character, c
          physics.SetRagdollVelocity(character.entity, bone, velocities[bone].linear, velocities[bone].angular);
          character.animatedVelocities[bone] = velocities[bone];
       } else if (hasAnimatedVelocities && character.hasStepped) {
-         // Only for a frame that takes a step, as only then has the whole time between two gone by.
+         // Wait for a frame that takes a step: the change in velocity is measured from one step to
+         // the next.
          const rtm::vector4f linearChange = rtm::vector_sub(velocities[bone].linear, character.animatedVelocities[bone].linear);
          const rtm::vector4f angularChange = rtm::vector_sub(velocities[bone].angular, character.animatedVelocities[bone].angular);
          const rtm::vector4f linear = rtm::vector_add(physics.GetRagdollLinearVelocity(character.entity, bone), linearChange);
@@ -921,8 +923,14 @@ RagdollSystem::UpdateAfterPhysics(Scene& scene, const PhysicsWorld& physics, con
          }
          FollowPelvis(scene, physics, character, *ragdoll, m_Simulated[0].position);
 
+         // A character falling with tone still moves the joints that have no body, such as the
+         // fingers, as the animation does. Once the tone is gone they stay as they are.
+         if (ragdoll->Tone > 0.0f) {
+            ModelToLocal(skeleton, pose->ModelPose, character.takeoverPose);
+         }
+
          // The ragdoll's pose: joints with bodies where their bodies are, and the others as they
-         // were, relative to their parents, when the ragdoll took over.
+         // were, relative to their parents, when the ragdoll took over or its tone ran out.
          const Transform skeletonWorld = scene.ComputeWorldTransform(character.skeletonEntity);
          const std::span<const uint16_t> parents = skeleton.GetParents();
          m_Model.resize(pose->ModelPose.size());

@@ -57,7 +57,8 @@ namespace {
 // 34: animation graph Play Clips' Mirror slot.
 // 35: animation graph Two-Bone IK nodes' rotation weight slot.
 // 36: meshes' levels of detail.
-constexpr uint32_t s_AssetFileVersion = 39;
+// 40: ragdoll bones that collide with their own ragdoll.
+constexpr uint32_t s_AssetFileVersion = 40;
 
 constexpr std::array<char, 4> s_Magic = {'P', 'K', 'Z', 'A'};
 
@@ -1210,7 +1211,7 @@ ReadData(BinaryReader& reader, BoneMaskAsset& asset) {
 // A ragdoll's skeleton, joint friction, relaxed spring and soft limits, then its bones in order,
 // each its joint, its parent, its shape (every field, whatever the type, as the editor keeps
 // them), its constraint (its cone axis as a flag and a vector, the vector zero if there is none)
-// its relaxed rotation and its powered strength.
+// its relaxed rotation, its powered strength and whether it collides with the other bones.
 void
 WriteData(BinaryWriter& writer, const RagdollAsset& asset) {
    writer.WriteString(asset.name);
@@ -1247,6 +1248,7 @@ WriteData(BinaryWriter& writer, const RagdollAsset& asset) {
       writer.Write(joint.coneAxis.value_or(std::array<float, 3>{}));
       writer.Write(bone.relaxedRotation);
       writer.Write(bone.poweredStrength);
+      writer.Write(static_cast<uint8_t>(bone.isSelfColliding));
    }
 }
 
@@ -1262,8 +1264,8 @@ ReadData(BinaryReader& reader, RagdollAsset& asset) {
    asset.ragdoll.softLimitAngle = reader.Read<float>();
    asset.ragdoll.poweredHertz = reader.Read<float>();
    asset.ragdoll.poweredDampingRatio = reader.Read<float>();
-   // A bone is at least its two names' lengths, two enumerators, a flag and 32 floats.
-   asset.ragdoll.bones.resize(reader.ReadCount(2 * sizeof(uint32_t) + 3 + 32 * sizeof(float)));
+   // A bone is at least its two names' lengths, two enumerators, two flags and 32 floats.
+   asset.ragdoll.bones.resize(reader.ReadCount(2 * sizeof(uint32_t) + 4 + 32 * sizeof(float)));
    for (RagdollBone& bone : asset.ragdoll.bones) {
       bone.joint = reader.ReadString();
       bone.parent = reader.ReadString();
@@ -1291,6 +1293,7 @@ ReadData(BinaryReader& reader, RagdollAsset& asset) {
       }
       bone.relaxedRotation = reader.Read<std::array<float, 4>>();
       bone.poweredStrength = reader.Read<float>();
+      bone.isSelfColliding = ReadFlag(reader);
    }
    // Checked again, as the physics world relies on it (a parent before its child, limits Box3D
    // accepts), and a damaged file should be reported rather than built.

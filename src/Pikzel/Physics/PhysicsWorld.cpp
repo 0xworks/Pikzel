@@ -1357,7 +1357,8 @@ struct PhysicsWorld::Impl {
       const auto addContactEvent = [&](const b3ShapeId shapeA, const b3ShapeId shapeB, const TouchPhase phase) {
          const Entity entityA = FindShapeEntity(shapeA);
          const Entity entityB = FindShapeEntity(shapeB);
-         if (!entityA.IsNull() && !entityB.IsNull()) {
+         // A ragdoll touching itself is not news to the game.
+         if (!entityA.IsNull() && !entityB.IsNull() && entityA != entityB) {
             events.contacts.push_back({.entityA = entityA, .entityB = entityB, .phase = phase});
          }
       };
@@ -1371,7 +1372,7 @@ struct PhysicsWorld::Impl {
       for (const b3ContactHitEvent& event : std::span(contactEvents.hitEvents, static_cast<size_t>(contactEvents.hitCount))) {
          const Entity entityA = FindShapeEntity(event.shapeIdA);
          const Entity entityB = FindShapeEntity(event.shapeIdB);
-         if (!entityA.IsNull() && !entityB.IsNull()) {
+         if (!entityA.IsNull() && !entityB.IsNull() && entityA != entityB) {
             events.hits.push_back({.point = FromB3Pos(event.point), .normal = FromB3Vector(event.normal), .entityA = entityA, .entityB = entityB, .approachSpeed = event.approachSpeed});
          }
       }
@@ -1547,7 +1548,13 @@ struct PhysicsWorld::Impl {
          bodyDef.angularVelocity = ToB3Vector(placement.angularVelocity);
          bodyDef.userData = &bone;
          bone.id = b3CreateBody(worldId, &bodyDef);
-         CreateRagdollShape(bone.id, definitionBone.shape, settings.scale, MakeShapeDef(&bone, filter, false, false));
+         // Out of the group, a bone collides with the other bones as with anything else on their
+         // layer. Box3D still keeps it from the bones it is joined to.
+         b3Filter boneFilter = filter;
+         if (definitionBone.isSelfColliding) {
+            boneFilter.groupIndex = 0;
+         }
+         CreateRagdollShape(bone.id, definitionBone.shape, settings.scale, MakeShapeDef(&bone, boneFilter, false, false));
          RegisterShapes(bone.id, entity);
          bone.currentPose = b3Body_GetTransform(bone.id);
          bone.previousPose = bone.currentPose;
@@ -1562,10 +1569,12 @@ struct PhysicsWorld::Impl {
       }
 
       if (settings.poseLeadTime > 0.0f) {
-         // At the end of an Update a body is drawn between its last two steps, a step behind the
-         // clock (see GetRagdollBonePose), and the steps begin with what the accumulator holds
-         // now. So a body drawn in the pose then is there a step before the clock has run out:
-         // it starts this much earlier, or later, when negative, in an Update too short to step.
+         // Start the bodies early enough that they are drawn in the pose at the end of this Update.
+         // Bodies are drawn one step (FixedDeltaTime) behind the clock (see GetRagdollBonePose).
+         // The clock ends this Update accumulator + poseLeadTime after the time the bodies start
+         // at, so what is drawn then is where they are timeBefore seconds after they start. That is
+         // negative in an Update too short to take a step, and the bodies then start ahead of the
+         // pose.
          const float timeBefore = accumulator + settings.poseLeadTime - FixedDeltaTime;
          const std::vector<RagdollBonePose> start = MoveBack(definition, placements, settings.scale, timeBefore);
          const std::vector<RagdollBonePose> stepBefore = MoveBack(definition, placements, settings.scale, timeBefore + FixedDeltaTime);
@@ -1579,15 +1588,12 @@ struct PhysicsWorld::Impl {
       }
    }
 
-   // Runs a ragdoll's motion backwards: given where its bones are now and how fast they are moving
-   // (placements), returns where they were time seconds ago. A negative time gives where they will
-   // be.
+   // Estimates the pose the ragdoll had time seconds ago, by running its current velocities
+   // backwards. A negative time gives the pose it will have.
    //
-   // Moving every bone back separately, in a straight line, would pull the joints apart: a turning
-   // forearm moves along an arc, and its elbow would no longer meet the upper arm's. So only the
-   // root bone (the pelvis) is moved back by its linear velocity. Every bone is turned back by its
-   // angular velocity, and each one after the root is then put back on its parent, at the same
-   // point of the parent as now.
+   // The root bone is moved and rotated back. Every other bone is only rotated back: its position
+   // comes from its parent, so that the two still meet at their joint. If each bone were moved back
+   // on its own, in a straight line, the joints would come apart, more so the larger time is.
    static std::vector<RagdollBonePose> MoveBack(const RagdollDefinition& definition, const std::span<const RagdollBonePlacement> placements, const float scale, const float time) {
       std::vector<RagdollBonePose> poses(placements.size());
       for (size_t i = 0; i < placements.size(); ++i) {

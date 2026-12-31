@@ -68,11 +68,13 @@ struct RagdollSettings {
    float scale = 1.0f;
    // Whether the bodies start kinematic, following targets, or dynamic, simulating.
    bool isKinematic = true;
-   // For bodies that take over a moving pose: how long the next Update is, in seconds. The steps it
-   // takes do not add up to its length, so bodies that started in the pose would be drawn up to a
-   // step behind it or a whole Update ahead, as a jump. Given this, they start as far back along
-   // their velocities as makes them drawn in the pose at the end of that Update. 0 starts them in
-   // the pose.
+   // The length of the next Update, in seconds, for a ragdoll that takes over a moving pose. The
+   // bodies then start slightly behind the pose, or ahead of it, so that they are drawn exactly in
+   // it at the end of that Update.
+   // Without this, they would be drawn up to one step behind the pose, or a whole Update ahead of
+   // it, and the character would visibly jump: an Update takes whole steps, which rarely add up to
+   // its length.
+   // 0 starts the bodies in the pose itself.
    float poseLeadTime = 0.0f;
 };
 
@@ -251,9 +253,11 @@ struct JointPose {
 //    cone has one: so the joint's angles, and so its limits, are measured from the bind pose,
 //    whatever pose the ragdoll is built in. Its anchor on the parent is where the bone's joint is
 //    as built.
-//  - A ragdoll's bodies never collide with each other: each ragdoll has a negative Box3D group
-//    index of its own, which Box3D reads as "never collide within the group". They collide with
-//    everything else as their layer does.
+//  - A ragdoll's bodies do not collide with each other: each ragdoll has a negative Box3D group
+//    index of its own, which Box3D reads as "never collide within the group". A bone that is
+//    isSelfColliding is left out of the group, and collides with the others, if their layer
+//    collides with itself, but not with the bones it is joined to. All of them collide with
+//    everything else as their layer does. A ragdoll touching itself makes no contact events.
 //  - The joints start with the definition's limits, its jointFriction (as a motor held at zero
 //    speed, with that much torque) and, if relaxedHertz is above zero, a spring towards each bone's
 //    relaxedRotation. The RagdollSystem changes the friction and springs before each Update (soft
@@ -315,8 +319,9 @@ public:
    // paused, does everything but move and advance.
    void Update(Scene& scene, float deltaTime);
 
-   // Whether an Update of deltaTime would take a step. At more frames a second than there are steps,
-   // most take none, and what is changed on a body in several frames is simulated all at once.
+   // Whether an Update of deltaTime seconds would take a physics step. When frames are shorter than
+   // steps, most frames take none, and changes made to a body over several frames all take effect
+   // in the next step.
    bool IsStepDue(float deltaTime) const;
 
    // Whether there is a simulation: from the first Update until Clear. Without one there are no

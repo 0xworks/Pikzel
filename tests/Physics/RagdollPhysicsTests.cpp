@@ -279,6 +279,57 @@ TEST_CASE("A ragdoll's relaxed spring brings a bent joint back to its relaxed ro
 }
 
 
+TEST_CASE("A self-colliding bone stays out of the ragdoll's other bones", "[physics][ragdoll]") {
+   // A trunk with an arm at its side, whose elbow's spring folds the forearm into it. In free fall,
+   // as above.
+   const bool isSelfColliding = GENERATE(false, true);
+   CAPTURE(isSelfColliding);
+   PhysicsFixture fixture;
+   pk::RagdollDefinition definition;
+   definition.bones.push_back(MakeBone("Trunk", "", MakeCapsule({0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.2f, 0.3f)));
+   pk::RagdollBone arm = MakeBone("Arm", "Trunk", MakeCapsule({0.0f, -0.15f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.05f, 0.05f));
+   arm.constraint = MakeBall({0.0f, 1.0f, 0.0f}, 0.05f, 0.05f);
+   definition.bones.push_back(arm);
+   pk::RagdollBone foreArm = MakeBone("ForeArm", "Arm", MakeCapsule({0.0f, -0.15f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.05f, 0.1f));
+   foreArm.constraint = MakeHinge({0.0f, 0.0f, 1.0f}, -2.5f, 0.1f);
+   // Turned -1.5 rad about Z, the forearm points at the trunk's middle.
+   foreArm.relaxedRotation = {0.0f, 0.0f, -std::sin(0.75f), std::cos(0.75f)};
+   foreArm.isSelfColliding = isSelfColliding;
+   definition.bones.push_back(foreArm);
+   definition.jointFriction = 0.0f;
+   definition.relaxedHertz = 2.0f;
+
+   const rtm::vector4f origin = rtm::vector_set(0.0f, 100.0f, 0.0f);
+   const std::vector<pk::RagdollBonePlacement> placements = {
+      {.pose = {.position = origin}},
+      {.pose = {.position = rtm::vector_add(origin, rtm::vector_set(0.3f, 0.2f, 0.0f))}},
+      {.pose = {.position = rtm::vector_add(origin, rtm::vector_set(0.3f, -0.1f, 0.0f))}},
+   };
+   const pk::Entity entity = fixture.scene.CreateEntity();
+   fixture.physics.CreateRagdoll(entity, definition, placements, {.isKinematic = false});
+
+   bool hasContactEvent = false;
+   for (int frame = 0; frame < 120; ++frame) {
+      fixture.physics.Update(fixture.scene, FrameTime);
+      hasContactEvent |= !fixture.physics.GetEvents().contacts.empty() || !fixture.physics.GetEvents().hits.empty();
+   }
+
+   // How far the forearm's end is from the trunk's axis.
+   const pk::RagdollBonePose trunk = *fixture.physics.GetRagdollBonePose(entity, 0);
+   const pk::RagdollBonePose hand = *fixture.physics.GetRagdollBonePose(entity, 2);
+   const rtm::vector4f end = rtm::vector_add(hand.position, rtm::quat_mul_vector3(rtm::vector_set(0.0f, -0.25f, 0.0f), hand.rotation));
+   const rtm::vector4f inTrunk = rtm::quat_mul_vector3(rtm::vector_sub(end, trunk.position), rtm::quat_conjugate(trunk.rotation));
+   const float distance = std::hypot(rtm::vector_get_x(inTrunk), rtm::vector_get_z(inTrunk));
+   if (isSelfColliding) {
+      // The trunk's radius and the forearm's, with a little give.
+      CHECK(distance > 0.24f);
+   } else {
+      CHECK(distance < 0.15f);
+   }
+   CHECK_FALSE(hasContactEvent);
+}
+
+
 TEST_CASE("A kinematic ragdoll follows its targets, and teleports to them while paused", "[physics][ragdoll]") {
    PhysicsFixture fixture;
    const Humanoid humanoid = MakeHumanoid();

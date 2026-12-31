@@ -179,10 +179,11 @@ void ReportMissingComponent(ScriptContext& context, uint64_t handle, int32_t kin
 // A UTF-8 string from managed code, or false if the pointer and length do not make one.
 bool ToScriptStringView(const char* text, int32_t length, std::string_view& view);
 
-// A joint transform a script passed in, or none, having logged it, if it is not finite or its
-// rotation is zero. The rotation is made unit length, unlike an entity's (see FromScriptTransform in
-// ScriptApi.cpp): it goes into skinning, where a quaternion a little off unit length scales the
-// mesh, and a script integrating rotations itself drifts off it.
+// Reads a joint transform a script passed in. If it is not finite, or its rotation is zero, logs an
+// error and returns nothing.
+// The rotation is made unit length, unlike an entity's (see FromScriptTransform in ScriptApi.cpp).
+// Skinning uses it, where a quaternion that is not quite unit length scales the mesh, and a script
+// that integrates rotations itself drifts away from unit length.
 std::optional<rtm::vqvf> ReadJointTransform(const ScriptTransform& transform);
 
 }

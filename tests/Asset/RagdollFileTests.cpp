@@ -61,6 +61,7 @@ MakeRagdoll() {
       .constraint = {.type = pk::RagdollJointType::Hinge, .axis = {1.0f, 0.0f, 0.0f}, .lowerAngle = 0.0f, .upperAngle = 2.4f},
       // 50 degrees about the axle.
       .relaxedRotation = {0.42261827f, 0.0f, 0.0f, 0.90630776f},
+      .isSelfColliding = true,
    });
    return source;
 }
@@ -103,6 +104,9 @@ TEST_CASE("Ragdoll files round-trip, keeping their bones' order and only each sh
    // Only the head is driven at other than full strength.
    CHECK(text.find(R"("poweredStrength": 0.25)") != std::string::npos);
    CHECK(text.find(R"("poweredStrength")") == text.rfind(R"("poweredStrength")"));
+   // Only the shin collides with the other bones.
+   CHECK(text.find(R"("selfColliding": true)") != std::string::npos);
+   CHECK(text.find(R"("selfColliding")") == text.rfind(R"("selfColliding")"));
    // Only the thigh's cone is moved, and only the shin relaxes away from its bind pose.
    CHECK(text.find(R"("coneAxis")") == text.rfind(R"("coneAxis")"));
    CHECK(text.find(R"("relaxedRotation")") == text.rfind(R"("relaxedRotation")"));

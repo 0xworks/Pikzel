@@ -132,13 +132,17 @@ BodyPlane FitBodyPlane(std::span<const GirdleSample> girdles);
 //
 // Ragdolls
 // --------
-// A leg that physics placed is not to be placed again, so placement gives way to a ragdoll, and
-// comes back as it blends out: altogether for a limp one, which has the whole body, but for a
-// powered one only if it simulates a leg (RagdollSystem::GetJointWeight, asked of each foot). With
-// an upper-body mask the legs are still the animation's, so a character that reels from a hit
-// keeps its feet on the ground, and can be made to step while it reels. The upper body is carried
-// along: its drawn pose hangs from the pelvis, wherever placement moves that. One simulated leg is
-// enough for the whole character to give way, as the legs share the body that placement moves.
+// Foot placement must not move a leg that physics has already placed. So it fades out for a
+// ragdoll, and fades back in as the ragdoll blends out. It asks RagdollSystem::GetJointWeight about
+// each foot:
+//
+// - A limp ragdoll has every joint, so placement always gives way to it.
+// - A powered ragdoll has only the bones in its mask. With an upper-body mask, the legs still
+// belong to the animation, so a character that reels from a hit keeps its feet on the ground, and
+// gameplay can make it step while it reels. The upper body hangs from the pelvis, so it follows
+// wherever placement moves that.
+// - If even one leg is simulated, placement gives way for the whole character, because it moves the
+// body that both legs hang from.
 //
 // Toes
 // ----
@@ -238,8 +242,8 @@ public:
 
    // Places every FootPlacement character's feet on the ground physics finds, smoothing over
    // deltaTime seconds. Skeletons are found through animation, which must have posed them this
-   // frame, and ragdolls, which must have written their share of the poses, say which legs are
-   // theirs. Returns whether any pose changed, so that sockets can follow (see
+   // frame. ragdolls says which legs physics has placed, so it must have written its poses first.
+   // Returns whether any pose changed, so that sockets can follow (see
    // AnimationSystem::UpdateSockets).
    bool Update(Scene& scene, AnimationSystem& animation, const RagdollSystem& ragdolls, const PhysicsWorld& physics, float deltaTime);
 

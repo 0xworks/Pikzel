@@ -129,6 +129,15 @@ public:
       }
    }
 
+   void ReadBool(const std::string_view key, bool& value) const {
+      if (const Json* found = Find(key)) {
+         if (!found->is_boolean()) {
+            throw std::runtime_error(std::format("'{}' of {} must be true or false", key, m_Where));
+         }
+         value = found->get<bool>();
+      }
+   }
+
    template<std::size_t N>
    void ReadFloats(const std::string_view key, std::array<float, N>& values) const {
       if (const Json* found = Find(key)) {
@@ -213,6 +222,7 @@ ReadBone(const Json& json, const std::size_t index) {
    fields.ReadFloats("halfExtents", shape.halfExtents);
    fields.ReadUnit("rotation", shape.rotation);
    fields.ReadFloat("density", shape.density);
+   fields.ReadBool("selfColliding", bone.isSelfColliding);
 
    const Json* constraint = fields.Find("constraint");
    if (bone.parent.empty() && constraint != nullptr) {
@@ -258,6 +268,9 @@ WriteRagdollSource(const RagdollSource& source) {
          json["parent"] = bone.parent;
       }
       json.update(WriteShape(bone.shape));
+      if (bone.isSelfColliding) {
+         json["selfColliding"] = true;
+      }
       if (!bone.parent.empty()) {
          json["constraint"] = WriteJoint(bone.constraint);
          // Written only when the bone relaxes somewhere other than its bind pose.

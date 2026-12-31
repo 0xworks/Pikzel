@@ -436,14 +436,15 @@ TEST_CASE("Switching a ragdoll on mid-run keeps the momentum the limbs had", "[s
 
 TEST_CASE("A ragdoll started moving has the speed it is given, and is drawn in its pose, in a frame of any length", "[scene][ragdoll]") {
    const bool isKinematicWhenAnimated = GENERATE(true, false);
-   // Shorter than a physics step, with no step in it; and longer, by up to several.
+   // Frame lengths: some too short to take a physics step, some long enough to take several.
    const float startTime = GENERATE(0.002f, 1.0f / 60.0f, 0.03f, 0.05f, 0.1f);
    CAPTURE(isKinematicWhenAnimated, startTime);
    RagdollFixture fixture(MakeDefinition(), 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
    fixture.GetRagdoll().IsKinematicWhenAnimated = isKinematicWhenAnimated;
    fixture.GetRagdoll().BlendInTime = 0.0f;
    fixture.Run(20);
-   // Somewhere else in the frame it starts, which is not speed, and part way into a step.
+   // Teleport the character in the frame it starts, which must not count as speed, and start part
+   // way between two physics steps.
    fixture.Run(1, 0.007f);
    fixture.GetScene().Get<pk::Transform>(fixture.character).Translation = rtm::vector_set(5.0f, 20.0f, 0.0f);
 
@@ -465,7 +466,8 @@ TEST_CASE("A ragdoll started moving has the speed it is given, and is drawn in i
       CHECK_THAT(rtm::vector_get_x(velocity), WithinAbs(speed, 0.05f));
       CHECK_THAT(rtm::vector_get_z(velocity), WithinAbs(0.0f, 0.05f));
    }
-   // Drawn in the pose in that frame, and on from there as far as each frame's time takes it.
+   // It is drawn in the pose in the first frame, and after that moves on by its speed times each
+   // frame's length.
    float x = hipsX;
    CHECK_THAT(rtm::vector_get_x(fixture.GetJointPosition("Hips")), WithinAbs(x, 0.01f));
    for (const float frameTime : {0.004f, 0.03f, 0.011f, 0.05f, 0.002f}) {
@@ -478,7 +480,7 @@ TEST_CASE("A ragdoll started moving has the speed it is given, and is drawn in i
 
 
 TEST_CASE("A ragdoll started turning keeps its turn, and its joints together", "[scene][ragdoll]") {
-   // Long enough that the bodies start well before the pose they are drawn in.
+   // A long frame, so that the bodies start well before the pose they are drawn in.
    const float startTime = GENERATE(0.002f, 1.0f / 60.0f, 0.1f);
    CAPTURE(startTime);
    RagdollFixture fixture(MakeDefinition(), 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
@@ -496,7 +498,7 @@ TEST_CASE("A ragdoll started turning keeps its turn, and its joints together", "
    REQUIRE(fixture.world.GetRagdolls().StartMoving(fixture.GetScene(), fixture.character, earlier, elapsed));
    fixture.Run(1, startTime);
    CHECK_THAT(rtm::vector_get_y(fixture.world.GetPhysics().GetRagdollAngularVelocity(fixture.character, 0)), WithinAbs(turnSpeed, 0.5f));
-   // Every joint as far from its parent as it was.
+   // Every joint is still as far from its parent as it was.
    const pk::Skeleton skeleton = MakeSkeleton();
    for (size_t joint = 0; joint < pose.size(); ++joint) {
       const uint16_t parent = skeleton.GetParents()[joint];
@@ -1159,6 +1161,45 @@ TEST_CASE("A ragdoll falling with tone holds the animated pose at first, then go
    CAPTURE(limp, toned);
    CHECK(std::abs(limp - 1.0f) > 0.5f);
    CHECK(std::abs(toned - 1.0f) < 0.2f);
+}
+
+
+TEST_CASE("Joints without a body follow the animation while a ragdoll falls with tone, then stay", "[scene][ragdoll]") {
+   // LeftHand has no body. The clip that turns it starts only once the ragdoll has the pose.
+   const bool hasTone = GENERATE(false, true);
+   CAPTURE(hasTone);
+   RagdollFixture fixture;
+   constexpr pk::AssetId handClipId{.High = 7, .Low = 77};
+   const rtm::quatf turn = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), 0.8f);
+   const pk::Skeleton skeleton = MakeSkeleton();
+   std::vector<pk::ClipJoint> joints(skeleton.GetJointCount());
+   joints[*skeleton.FindJoint("LeftHand")].rotation = {.first = 0, .count = 1};
+   fixture.assets.Add(handClipId, pk::ClipAsset{.name = "Hand", .skeleton = s_SkeletonId, .clip = pk::Clip(0.0f, 1, std::move(joints), {turn}, {}, {})});
+   // How far the hand is turned from the forearm.
+   const auto getHandAngle = [&] {
+      const rtm::quatf hand = fixture.GetPose()[*skeleton.FindJoint("LeftHand")].rotation;
+      const rtm::quatf foreArm = fixture.GetPose()[*skeleton.FindJoint("LeftForeArm")].rotation;
+      const float dot = std::abs(rtm::vector_dot(rtm::quat_to_vector(hand), rtm::quat_to_vector(foreArm)));
+      return 2.0f * std::acos(std::min(dot, 1.0f));
+   };
+   fixture.Run(5);
+   pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+   ragdoll.FallStrength = hasTone ? 0.2f : 0.0f;
+   ragdoll.FallToneTime = 0.5f;
+   ragdoll.IsSimulated = true;
+   fixture.Run(1);
+   CHECK_THAT(getHandAngle(), WithinAbs(0.0f, 1e-2f));
+
+   fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = handClipId;
+   fixture.Run(20);
+   CHECK_THAT(getHandAngle(), WithinAbs(hasTone ? 0.8f : 0.0f, 1e-2f));
+
+   // With the tone gone, it no longer follows.
+   fixture.Run(20);
+   REQUIRE(fixture.GetRagdoll().Tone == 0.0f);
+   fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = {};
+   fixture.Run(10);
+   CHECK_THAT(getHandAngle(), WithinAbs(hasTone ? 0.8f : 0.0f, 1e-2f));
 }
 
 
