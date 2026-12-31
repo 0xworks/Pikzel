@@ -34,6 +34,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -328,6 +329,70 @@ TEST_CASE("A ragdoll's bones are bound to the skeleton's joints, with their rest
    SECTION("A bone whose parent's joint is not one of its joint's ancestors is rejected") {
       definition.bones[6].parent = "LeftArm";
       CHECK_THROWS_WITH(pk::BindRagdoll(definition, skeleton), ContainsSubstring("'LeftLeg'") && ContainsSubstring("ancestors"));
+   }
+}
+
+
+TEST_CASE("A ragdoll's relaxed pose turns each bone from its bind pose by its relaxed rotation", "[scene][ragdoll]") {
+   // Rest rotations that differ from joint to joint, including Chest, which has no body and lies
+   // between Spine and LeftArm, so that a wrong order of rotations shows.
+   const pk::Skeleton unturned = MakeSkeleton();
+   std::vector<rtm::vqvf> restPose(unturned.GetRestPose().begin(), unturned.GetRestPose().end());
+   for (size_t joint = 0; joint < restPose.size(); ++joint) {
+      const rtm::vector4f axis = rtm::vector_normalize3(rtm::vector_set(1.0f, static_cast<float>(joint), 2.0f));
+      restPose[joint] = rtm::vqv_set(rtm::quat_from_axis_angle(axis, 0.1f * static_cast<float>(joint + 1)), restPose[joint].translation, restPose[joint].scale);
+   }
+   const pk::Skeleton skeleton({unturned.GetJointNames().begin(), unturned.GetJointNames().end()}, {unturned.GetParents().begin(), unturned.GetParents().end()}, std::move(restPose));
+   const std::span<const rtm::vqvf> rest = skeleton.GetModelRestPose();
+
+   const auto checkSameRotation = [](const rtm::quatf actual, const rtm::quatf expected) {
+      CHECK_THAT(std::abs(rtm::quat_dot(actual, expected)), WithinAbs(1.0f, 1e-5f));
+   };
+   const auto setRelaxed = [](pk::RagdollBone& bone, const rtm::quatf rotation) {
+      bone.relaxedRotation = {rtm::quat_get_x(rotation), rtm::quat_get_y(rotation), rtm::quat_get_z(rotation), rtm::quat_get_w(rotation)};
+   };
+
+   pk::RagdollDefinition definition = MakeDefinition();
+   const pk::RagdollBinding binding = pk::BindRagdoll(definition, skeleton);
+
+   SECTION("With no relaxed rotations, it is the rest pose") {
+      const std::vector<rtm::vqvf> pose = pk::MakeRelaxedPose(definition, binding, skeleton);
+      REQUIRE(pose.size() == rest.size());
+      for (size_t joint = 0; joint < pose.size(); ++joint) {
+         checkSameRotation(pose[joint].rotation, rest[joint].rotation);
+         CHECK(rtm::vector_all_near_equal3(pose[joint].translation, rest[joint].translation, 1e-5f));
+      }
+   }
+
+   SECTION("A ball joint takes the whole rotation, relative to its parent bone") {
+      const rtm::quatf spine = rtm::quat_from_axis_angle(rtm::vector_set(1.0f, 0.0f, 0.0f), 0.3f);
+      const rtm::quatf arm = rtm::quat_from_axis_angle(rtm::vector_normalize3(rtm::vector_set(1.0f, 2.0f, 3.0f)), 0.7f);
+      setRelaxed(definition.bones[s_SpineBone], spine);
+      setRelaxed(definition.bones[s_ArmBone], arm);
+      const std::vector<rtm::vqvf> pose = pk::MakeRelaxedPose(definition, binding, skeleton);
+
+      const uint16_t armJoint = binding.joints[s_ArmBone];
+      const uint16_t spineJoint = binding.joints[s_SpineBone];
+      const rtm::quatf relative = rtm::quat_mul(pose[armJoint].rotation, rtm::quat_conjugate(pose[spineJoint].rotation));
+      checkSameRotation(rtm::quat_mul(relative, rtm::quat_conjugate(binding.bindRotations[s_ArmBone])), arm);
+      // The root bone stays, and bones stay joined at their rest lengths.
+      checkSameRotation(pose[binding.joints[s_HipsBone]].rotation, rest[binding.joints[s_HipsBone]].rotation);
+      const uint16_t foreArmJoint = binding.joints[s_ForeArmBone];
+      const float armLength = rtm::vector_distance3(pose[foreArmJoint].translation, pose[armJoint].translation);
+      CHECK_THAT(armLength, WithinAbs(0.28f, 1e-5f));
+   }
+
+   SECTION("A hinge takes only the turn about its axle") {
+      pk::RagdollBone& leg = definition.bones[s_LegBone];
+      REQUIRE(leg.constraint.type == pk::RagdollJointType::Hinge);
+      const rtm::vector4f axle = rtm::vector_load3(leg.constraint.axis.data());
+      const rtm::quatf turn = rtm::quat_from_axis_angle(axle, 0.8f);
+      const rtm::vector4f across = rtm::vector_normalize3(rtm::vector_cross3(axle, rtm::vector_set(0.3f, 0.5f, 0.7f)));
+      setRelaxed(leg, rtm::quat_mul(turn, rtm::quat_from_axis_angle(across, 0.4f)));
+      const std::vector<rtm::vqvf> pose = pk::MakeRelaxedPose(definition, binding, skeleton);
+
+      const rtm::quatf relative = rtm::quat_mul(pose[binding.joints[s_LegBone]].rotation, rtm::quat_conjugate(pose[binding.joints[s_UpLegBone]].rotation));
+      checkSameRotation(rtm::quat_mul(relative, rtm::quat_conjugate(binding.bindRotations[s_LegBone])), turn);
    }
 }
 

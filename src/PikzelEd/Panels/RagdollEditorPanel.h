@@ -63,6 +63,9 @@ class Toasts;
 // (with its physics view), so what is shown there is what a game would build; edits are seen here
 // until they are applied.
 //
+// The preview can show the relaxed pose instead of the rest pose (m_IsRelaxedPoseShown), following
+// edits to it as they are made. A shape is in its joint's frame, so it can be edited in either.
+//
 // The selected bone's shape has the viewport's transform gizmo on it (see
 // TransformGizmo::DrawRagdollShape), with the same operations and shortcuts (W, E, R), to move,
 // turn and resize it on the model.
@@ -123,6 +126,9 @@ private:
    void DrawProperties(const EditorContext& context, const Skeleton* skeleton);
    // Builds the preview's scene for the edited ragdoll's skeleton, if it is not built for it already.
    void UpdatePreviewScene();
+   // Poses the preview's skeleton in its rest pose, or the edited ragdoll's relaxed pose if that is
+   // to be shown. Returns the entity whose SkeletonPose it is, or null if there is none.
+   Entity PosePreview(const Skeleton& skeleton);
    // Draws the preview, size in display units, and the edited ragdoll over it.
    void DrawPreview(const Skeleton* skeleton, ImVec2 size);
    void DrawGizmoButtons();
@@ -170,6 +176,8 @@ private:
    AssetId m_PreviewSkeleton;
    std::string m_PreviewError;
    bool m_IsPreviewRebuildRequested = false;
+   // Whether the preview is in the relaxed pose rather than the rest pose.
+   bool m_IsRelaxedPoseShown = false;
    std::vector<DebugLine> m_PreviewLines;
    // Moves, turns and resizes the selected bone's shape in the preview.
    TransformGizmo m_Gizmo;

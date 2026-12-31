@@ -46,6 +46,8 @@ constexpr float DegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
 constexpr std::array<const char*, 3> s_ShapeTypes = {"Capsule", "Sphere", "Box"};
 constexpr std::array<const char*, 2> s_JointTypes = {"Ball", "Hinge"};
 
+constexpr const char* s_ShowRelaxedPoseTooltip = "Show the pose a limp body is pulled towards, in place of the rest pose. It follows edits to the relaxed rotations as they are made.\n\nThis is the target of the springs, not where the body comes to rest: gravity, friction and the joint limits decide that.";
+
 
 rtm::quatf
 ToQuat(const std::array<float, 4>& value) {
@@ -381,9 +383,37 @@ RagdollEditorPanel::UpdatePreviewScene() {
 }
 
 
-// The ragdoll is placed on the preview's skeleton, in its rest pose, as the RagdollSystem would
-// place it on a character standing in that pose (see PlaceRagdoll), so the shapes sit on the model
-// as they will on a character.
+Entity
+RagdollEditorPanel::PosePreview(const Skeleton& skeleton) {
+   Scene& scene = m_Preview.GetScene();
+   Entity skeletonEntity;
+   scene.Each<const SkeletonPose>([&](const Entity entity, const SkeletonPose& pose) {
+      if (skeletonEntity.IsNull() && pose.Skeleton == m_Edited.skeleton) {
+         skeletonEntity = entity;
+      }
+   });
+   if (skeletonEntity.IsNull()) {
+      return skeletonEntity;
+   }
+   std::vector<rtm::vqvf>& modelPose = scene.Get<SkeletonPose>(skeletonEntity).ModelPose;
+   const std::span<const rtm::vqvf> restPose = skeleton.GetModelRestPose();
+   modelPose.assign(restPose.begin(), restPose.end());
+   // A ragdoll that cannot be bound to the skeleton has no relaxed pose on it. The header says why.
+   if (m_IsRelaxedPoseShown && m_Problem.empty() && m_SkeletonProblem.empty() && !m_Edited.ragdoll.bones.empty()) {
+      try {
+         modelPose = MakeRelaxedPose(m_Edited.ragdoll, BindRagdoll(m_Edited.ragdoll, skeleton), skeleton);
+      } catch (const std::exception&) {
+         // Edited into something that cannot be bound since it was checked this frame. The next
+         // frame's check reports it.
+      }
+   }
+   return skeletonEntity;
+}
+
+
+// The ragdoll is placed on the preview's skeleton, as posed, as the RagdollSystem would place it on
+// a character standing in that pose (see PlaceRagdoll), so the shapes sit on the model as they will
+// on a character.
 void
 RagdollEditorPanel::DrawPreview(const Skeleton* skeleton, const ImVec2 size) {
    const std::optional<ScenePreview::View> view = m_Preview.BeginDraw(size);
@@ -394,15 +424,9 @@ RagdollEditorPanel::DrawPreview(const Skeleton* skeleton, const ImVec2 size) {
    // The skeleton in the preview: the entity posing the ragdoll's skeleton in its model.
    std::optional<PlacedRagdoll> placed;
    if (skeleton != nullptr) {
-      const Scene& scene = m_Preview.GetScene();
-      Entity skeletonEntity;
-      scene.Each<const SkeletonPose>([&](const Entity entity, const SkeletonPose& pose) {
-         if (skeletonEntity.IsNull() && pose.Skeleton == m_Edited.skeleton) {
-            skeletonEntity = entity;
-         }
-      });
-      if (!skeletonEntity.IsNull()) {
-         placed = PlaceRagdoll(m_Edited.ragdoll, *skeleton, skeleton->GetModelRestPose(), scene.ComputeWorldTransform(skeletonEntity));
+      if (const Entity skeletonEntity = PosePreview(*skeleton); !skeletonEntity.IsNull()) {
+         const Scene& scene = m_Preview.GetScene();
+         placed = PlaceRagdoll(m_Edited.ragdoll, *skeleton, scene.Get<const SkeletonPose>(skeletonEntity).ModelPose, scene.ComputeWorldTransform(skeletonEntity));
       }
    }
 
@@ -468,6 +492,10 @@ RagdollEditorPanel::DrawPreview(const Skeleton* skeleton, const ImVec2 size) {
    }
    m_Preview.EndDraw(hoveredBone.has_value() || isGizmoUnderMouse, [this] {
       DrawGizmoButtons();
+   }, [this] {
+      if (Widgets::IconButton("##RelaxedPose", DuotoneIcons::PersonSimpleTaiChi, std::format("Relaxed Pose: {}", s_ShowRelaxedPoseTooltip).c_str(), m_IsRelaxedPoseShown)) {
+         m_IsRelaxedPoseShown = !m_IsRelaxedPoseShown;
+      }
    });
 }
 
@@ -680,6 +708,8 @@ RagdollEditorPanel::DrawRelaxedPose(const EditorContext& context) {
       return;
    }
    if (const PropertyTable table("RelaxedPose"); table) {
+      Widgets::SetNextRowTooltip(s_ShowRelaxedPoseTooltip);
+      Widgets::Checkbox("Show in Preview", m_IsRelaxedPoseShown);
       Widgets::SetNextRowTooltip("A clip with the pose to relax into: one whose skeleton has joints of the ragdoll's names. Drag a clip here, or choose one.");
       Widgets::Row("Clip");
       {

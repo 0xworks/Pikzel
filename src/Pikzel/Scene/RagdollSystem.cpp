@@ -217,6 +217,20 @@ FindAnimatedTarget(const RagdollBinding& binding, const std::span<const RagdollB
 }
 
 
+// The part of rotation that turns about axis (a unit vector), leaving out any swing of the axis
+// itself: the rotation's vector part projected onto the axis. A half turn that only swings the axis
+// has no such part.
+rtm::quatf
+FindTwist(const rtm::quatf rotation, const rtm::vector4f axis) {
+   const float along = rtm::vector_dot3(rtm::quat_to_vector(rotation), axis);
+   const float w = rtm::quat_get_w(rotation);
+   if (along * along + w * w < 1e-12f) {
+      return rtm::quat_identity();
+   }
+   return rtm::quat_normalize(rtm::vector_to_quat(rtm::vector_set_w(rtm::vector_mul(axis, along), w)));
+}
+
+
 // Moves a blend weight towards 1 (or 0) by deltaTime over duration, at once if duration is zero.
 float
 AdvanceWeight(const float weight, const float deltaTime, const float duration, const bool isRising) {
@@ -285,6 +299,33 @@ BindRagdoll(const RagdollDefinition& definition, const Skeleton& skeleton) {
       binding.bindRotations.push_back(rtm::quat_normalize(rtm::quat_mul(restPose[*joint].rotation, rtm::quat_conjugate(restPose[parentJoint].rotation))));
    }
    return binding;
+}
+
+
+std::vector<rtm::vqvf>
+MakeRelaxedPose(const RagdollDefinition& definition, const RagdollBinding& binding, const Skeleton& skeleton) {
+   const std::span<const uint16_t> parents = skeleton.GetParents();
+   const std::span<const rtm::vqvf> restPose = skeleton.GetRestPose();
+   std::vector<rtm::vqvf> model(skeleton.GetJointCount());
+   // Parents come before their children, so each joint is placed on a parent already posed.
+   for (size_t joint = 0; joint < model.size(); ++joint) {
+      model[joint] = parents[joint] == NoParent ? restPose[joint] : rtm::vqv_mul(restPose[joint], model[parents[joint]]);
+      const uint32_t bone = binding.jointBones[joint];
+      if (bone == RagdollBinding::NoBone || binding.parents[bone] == RagdollBinding::NoBone) {
+         continue;
+      }
+      const RagdollBone& definitionBone = definition.bones[bone];
+      rtm::quatf relaxed = rtm::quat_normalize(rtm::quat_load(definitionBone.relaxedRotation.data()));
+      if (definitionBone.constraint.type == RagdollJointType::Hinge) {
+         relaxed = FindTwist(relaxed, rtm::vector_load3(definitionBone.constraint.axis.data()));
+      }
+      // The inverse of FindAnimatedTarget: parent * bind * relaxed. It is relative to the parent
+      // bone, which may be several joints up. rtm::quat_mul applies its first argument first.
+      const rtm::quatf parentRotation = model[binding.joints[binding.parents[bone]]].rotation;
+      const rtm::quatf rotation = rtm::quat_normalize(rtm::quat_mul(rtm::quat_mul(relaxed, binding.bindRotations[bone]), parentRotation));
+      model[joint] = rtm::vqv_set(rotation, model[joint].translation, model[joint].scale);
+   }
+   return model;
 }
 
 

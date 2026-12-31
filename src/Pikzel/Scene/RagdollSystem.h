@@ -56,6 +56,13 @@ struct RagdollBinding {
 // is nothing to build from it.
 RagdollBinding BindRagdoll(const RagdollDefinition& definition, const Skeleton& skeleton);
 
+// The pose a limp ragdoll's springs pull it towards, in model space, one entry per joint of the
+// skeleton that binding was made for: each bone turned from its parent bone by its relaxedRotation,
+// a hinge by only the turn about its axle, and everything else (the root bone, joints without a
+// body) as in the rest pose. It is the springs' target, not where a body comes to rest, and joint
+// limits are not applied to it. For tools to show.
+std::vector<rtm::vqvf> MakeRelaxedPose(const RagdollDefinition& definition, const RagdollBinding& binding, const Skeleton& skeleton);
+
 // Which of a ragdoll's bones physics moves in the Powered mode (see "Powered" in RagdollSystem),
 // by bone: those whose joint has a weight above 0 in jointWeights, a bone mask resolved to the
 // skeleton's joints (see ResolveBoneMask), or every bone if jointWeights is empty; and every bone
