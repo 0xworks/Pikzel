@@ -78,6 +78,7 @@ RegisterSceneComponents(ComponentRegistry& registry) {
       .Field<&Camera::ExposureCompensation>("exposureCompensation", {.min = -8.0f, .max = 8.0f, .speed = 0.05f, .unit = "EV"})
       .Field<&Camera::MinEv100>("minEv100", {.label = "Min EV100", .min = -6.0f, .max = 24.0f, .speed = 0.05f})
       .Field<&Camera::MaxEv100>("maxEv100", {.label = "Max EV100", .min = -6.0f, .max = 24.0f, .speed = 0.05f})
+      .Field<&Camera::BloomStrength>("bloomStrength", {.min = 0.0f, .max = 1.0f, .speed = 0.002f})
       .Field<&Camera::IsPrimary>("isPrimary", {.label = "Primary"});
 
    // The mesh is not editable yet: choosing a different mesh needs an asset picker in the editor.

@@ -71,7 +71,7 @@ Within `src/PikzelEd`, the code that changes a document but draws nothing is a s
 | `EditorCamera` | `PikzelEd/EditorCamera.h` | The viewport camera, which orbits or flies; independent of ImGui. |
 | `ComputeFramingBounds` | `PikzelEd/EntityFraming.h` | What to point the camera at to see a set of entities. |
 | `FindEntityIcons`, `FindIconAt` | `PikzelEd/EntityIcons.h` | The viewport's icons for entities without meshes: which there are, where, and which is under the mouse. |
-| `EditorSettingsFile` | `PikzelEd/EditorSettingsFile.h` | What the editor saves in `PikzelEd.ini` beside ImGui's layout: which panels are open, the viewport's exposure and the code editor. |
+| `EditorSettingsFile` | `PikzelEd/EditorSettingsFile.h` | What the editor saves in `PikzelEd.ini` beside ImGui's layout: which panels are open, the viewport's exposure, bloom, ambient occlusion, multisampling, grid, icons and gizmo mode, and the code editor. |
 | `FileDialogs`, `FileFilter` | `PikzelEd/FileDialogs.h` | The operating system's open, save and folder dialogs. |
 | `GamePackaging` | `PikzelEd/GamePackaging.h` | File > Package Game: asking where, waiting for the assets and scripts to catch up, and showing the progress and outcome (see [Packaging](Player.md#packaging)). |
 | `ProjectLauncher` | `PikzelEd/ProjectLauncher.h` | The window for choosing a project when none is given: recent, new, or browsed for. |

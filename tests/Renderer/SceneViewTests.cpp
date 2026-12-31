@@ -79,6 +79,16 @@ TEST_CASE("A camera's automatic exposure settings reach its view", "[renderer][c
 }
 
 
+TEST_CASE("A camera's bloom strength reaches its view", "[renderer][camera]") {
+   const pk::SceneView view = pk::CreateSceneView({.BloomStrength = 0.2f}, rtm::matrix_identity());
+   CHECK(view.bloomStrength == 0.2f);
+
+   // A camera left alone looks as a view does without one.
+   const pk::SceneView defaultView = pk::CreateSceneView({}, rtm::matrix_identity());
+   CHECK(defaultView.bloomStrength == pk::SceneView{}.bloomStrength);
+}
+
+
 TEST_CASE("A camera follows its parent", "[renderer][camera]") {
    pk::Scene scene;
    const pk::Entity character = scene.CreateEntity("Character");

@@ -30,6 +30,20 @@ class Panel;
 //    Automatic=1
 //    Compensation=0
 //
+//    [ViewportImage][Settings]      the viewport's bloom, ambient occlusion and multisampling
+//    Bloom=1
+//    BloomStrength=0.04
+//    AmbientOcclusion=1
+//    AmbientOcclusionRadius=0.75
+//    AmbientOcclusionStrength=1
+//    SampleCount=4
+//
+//    [ViewportTools][Settings]      what the viewport draws over the scene, and its gizmo's mode
+//    Grid=1
+//    Icons=1
+//    GizmoOperation=Translate       or Rotate, or Scale
+//    GizmoSpace=World               or Local
+//
 // ImGui reads and writes the file (see ImGuiLayer), and calls back for each section. It writes it for
 // the last time as the ImGuiLayer is destroyed, when the panels have gone, so everything it writes is
 // kept here, never read from the panels then. For the same reason this must outlive the ImGuiLayer:
@@ -63,15 +77,19 @@ public:
 private:
    void AddPanelHandler();
    void AddCodeEditorHandler();
-   void AddViewportHandler();
+   void AddViewportExposureHandler();
+   void AddViewportImageHandler();
+   void AddViewportToolsHandler();
    void UpdatePanels();
-   void UpdateViewportExposure();
+   void UpdateViewport();
 
    const std::vector<std::unique_ptr<Panel>>* m_Panels = nullptr;
    ViewportPanel* m_Viewport = nullptr;
    // Whether each panel is open, by name.
    std::map<std::string, bool, std::less<>> m_PanelStates;
    ViewportExposure m_ViewportExposure;
+   ViewportImageSettings m_ViewportImage;
+   ViewportToolSettings m_ViewportTools;
    CodeEditorSettings m_CodeEditor;
 };
 

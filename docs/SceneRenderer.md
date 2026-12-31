@@ -197,7 +197,9 @@ Real lenses, and eyes, scatter a little of every point's light over the image ar
 
 **Not shared with refraction.** The downsampled levels are progressively blurred copies of the scene, which is also what rough refraction needs, but bloom's cannot serve it: bloom runs after the blended surfaces, which refraction must come before; its first level is half size and Karis-weighted; and the upsampling adds into the down levels in place. Refraction has a chain of its own (see [Scene colour](#scene-colour)), which reuses bloom's downsampling shader.
 
-The editor's viewport has a **Bloom** checkbox, which sets the strength to 0 when cleared, through either camera.
+**Strength or emission.** Making an emissive surface brighter makes its glow brighter, but also the surface itself, which the tone mapper turns white well before the default strength gives it a wide glow. For a strong glow around a surface that keeps its color, raise the strength instead: about 0.15 to 0.3 looks stylised. Strength applies to the whole image, so it also softens it slightly.
+
+**Settings.** A camera has its own strength (`Camera::BloomStrength`). The editor's viewport has a **Bloom** toggle, which turns bloom off through either camera, and beside it a drop-down with the strength for the editor's camera. The editor remembers both from one run to the next.
 
 ### Main pass order
 

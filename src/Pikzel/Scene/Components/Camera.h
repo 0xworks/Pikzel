@@ -47,6 +47,11 @@ struct Camera {
    float ExposureCompensation = 0.0f;
    float MinEv100 = -2.0f;
    float MaxEv100 = 18.0f;
+   // How much of the image is spread into a glow around bright light, as a lens scatters it, from
+   // 0 (no bloom) to 1 (see SceneView::bloomStrength). The default is subtle, as a clean lens is;
+   // about 0.15 to 0.3 gives a stylised glow, without the emissive surfaces having to be made so
+   // bright that the tone mapper turns them white.
+   float BloomStrength = 0.04f;
    // Whether this is the camera the scene is seen from when nothing else has been asked for
    // (see CameraSystem).
    bool IsPrimary = false;

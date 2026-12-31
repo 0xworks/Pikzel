@@ -4,8 +4,10 @@
 // ImGuiSettingsHandler is part of ImGui's internal API.
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <string_view>
 #include <system_error>
@@ -13,20 +15,48 @@
 
 namespace Pikzel {
 
+namespace {
+
+// The gizmo's settings are saved by name, so that the file can be read, and does not depend on the
+// order of the enumerators.
+const char*
+GetGizmoOperationName(const TransformGizmo::Operation operation) {
+   switch (operation) {
+      case TransformGizmo::Operation::Translate:
+         return "Translate";
+      case TransformGizmo::Operation::Rotate:
+         return "Rotate";
+      case TransformGizmo::Operation::Scale:
+         return "Scale";
+   }
+   return "Translate";
+}
+
+
+const char*
+GetGizmoSpaceName(const TransformGizmo::Space space) {
+   return space == TransformGizmo::Space::Local ? "Local" : "World";
+}
+
+}
+
+
 void
 EditorSettingsFile::AddHandlers(const std::vector<std::unique_ptr<Panel>>& panels, ViewportPanel& viewport) {
    m_Panels = &panels;
    m_Viewport = &viewport;
    AddPanelHandler();
    AddCodeEditorHandler();
-   AddViewportHandler();
+   AddViewportExposureHandler();
+   AddViewportImageHandler();
+   AddViewportToolsHandler();
 }
 
 
 void
 EditorSettingsFile::Update() {
    UpdatePanels();
-   UpdateViewportExposure();
+   UpdateViewport();
 }
 
 
@@ -132,7 +162,7 @@ EditorSettingsFile::AddCodeEditorHandler() {
 
 // The editor camera's exposure is a choice about how to look at scenes, not part of any scene.
 void
-EditorSettingsFile::AddViewportHandler() {
+EditorSettingsFile::AddViewportExposureHandler() {
    ImGuiSettingsHandler handler;
    handler.TypeName = "ViewportExposure";
    handler.TypeHash = ImHashStr(handler.TypeName);
@@ -174,6 +204,101 @@ EditorSettingsFile::AddViewportHandler() {
 }
 
 
+// Like the exposure, choices about how to look at scenes. Which debug views are shown is not saved: one
+// left on, such as the light clusters', would hide the scene the next time the editor starts.
+void
+EditorSettingsFile::AddViewportImageHandler() {
+   ImGuiSettingsHandler handler;
+   handler.TypeName = "ViewportImage";
+   handler.TypeHash = ImHashStr(handler.TypeName);
+   handler.UserData = this;
+   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, const char*) -> void* {
+      return &static_cast<EditorSettingsFile*>(registered->UserData)->m_ViewportImage;
+   };
+   // Values are kept within the limits of the toolbar's controls, as the file may have been edited.
+   handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+      ViewportImageSettings& image = *static_cast<ViewportImageSettings*>(entry);
+      const std::string_view setting = line;
+      const size_t equals = setting.find('=');
+      if (equals == std::string_view::npos) {
+         return;
+      }
+      const std::string_view key = setting.substr(0, equals);
+      const std::string_view text = setting.substr(equals + 1);
+      float value = 0.0f;
+      if (std::from_chars(text.data(), text.data() + text.size(), value).ec != std::errc() || !std::isfinite(value)) {
+         return;
+      }
+      if (key == "Bloom") {
+         image.isBloomEnabled = value != 0.0f;
+      } else if (key == "BloomStrength") {
+         image.bloomStrength = std::clamp(value, 0.0f, 1.0f);
+      } else if (key == "AmbientOcclusion") {
+         image.isAmbientOcclusionEnabled = value != 0.0f;
+      } else if (key == "AmbientOcclusionRadius") {
+         image.ambientOcclusionRadius = std::clamp(value, 0.05f, 5.0f);
+      } else if (key == "AmbientOcclusionStrength") {
+         image.ambientOcclusionStrength = std::clamp(value, 0.0f, 1.0f);
+      } else if (key == "SampleCount" && (value == 1.0f || value == 2.0f || value == 4.0f || value == 8.0f)) {
+         image.sampleCount = static_cast<uint32_t>(value);
+      }
+   };
+   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* registered) {
+      const EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(registered->UserData);
+      file.m_Viewport->SetImageSettings(file.m_ViewportImage);
+   };
+   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, ImGuiTextBuffer* out) {
+      const ViewportImageSettings& image = static_cast<const EditorSettingsFile*>(registered->UserData)->m_ViewportImage;
+      out->append(std::format("[{}][Settings]\nBloom={}\nBloomStrength={}\n", registered->TypeName, image.isBloomEnabled ? 1 : 0, image.bloomStrength).c_str());
+      out->append(std::format("AmbientOcclusion={}\nAmbientOcclusionRadius={}\nAmbientOcclusionStrength={}\n", image.isAmbientOcclusionEnabled ? 1 : 0, image.ambientOcclusionRadius, image.ambientOcclusionStrength).c_str());
+      out->append(std::format("SampleCount={}\n\n", image.sampleCount).c_str());
+   };
+   ImGui::AddSettingsHandler(&handler);
+}
+
+
+void
+EditorSettingsFile::AddViewportToolsHandler() {
+   ImGuiSettingsHandler handler;
+   handler.TypeName = "ViewportTools";
+   handler.TypeHash = ImHashStr(handler.TypeName);
+   handler.UserData = this;
+   handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, const char*) -> void* {
+      return &static_cast<EditorSettingsFile*>(registered->UserData)->m_ViewportTools;
+   };
+   // A value that is not one of these leaves the setting as it was.
+   handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+      ViewportToolSettings& tools = *static_cast<ViewportToolSettings*>(entry);
+      const std::string_view setting = line;
+      if (setting == "Grid=0" || setting == "Grid=1") {
+         tools.isGridVisible = setting.back() == '1';
+      } else if (setting == "Icons=0" || setting == "Icons=1") {
+         tools.areIconsVisible = setting.back() == '1';
+      } else if (setting == "GizmoOperation=Translate") {
+         tools.gizmoOperation = TransformGizmo::Operation::Translate;
+      } else if (setting == "GizmoOperation=Rotate") {
+         tools.gizmoOperation = TransformGizmo::Operation::Rotate;
+      } else if (setting == "GizmoOperation=Scale") {
+         tools.gizmoOperation = TransformGizmo::Operation::Scale;
+      } else if (setting == "GizmoSpace=World") {
+         tools.gizmoSpace = TransformGizmo::Space::World;
+      } else if (setting == "GizmoSpace=Local") {
+         tools.gizmoSpace = TransformGizmo::Space::Local;
+      }
+   };
+   handler.ApplyAllFn = [](ImGuiContext*, ImGuiSettingsHandler* registered) {
+      const EditorSettingsFile& file = *static_cast<EditorSettingsFile*>(registered->UserData);
+      file.m_Viewport->SetToolSettings(file.m_ViewportTools);
+   };
+   handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* registered, ImGuiTextBuffer* out) {
+      const ViewportToolSettings& tools = static_cast<const EditorSettingsFile*>(registered->UserData)->m_ViewportTools;
+      out->appendf("[%s][Settings]\nGrid=%d\nIcons=%d\n", registered->TypeName, tools.isGridVisible ? 1 : 0, tools.areIconsVisible ? 1 : 0);
+      out->appendf("GizmoOperation=%s\nGizmoSpace=%s\n\n", GetGizmoOperationName(tools.gizmoOperation), GetGizmoSpaceName(tools.gizmoSpace));
+   };
+   ImGui::AddSettingsHandler(&handler);
+}
+
+
 // Records which panels are open, after they have drawn: closing one from its tab or the View
 // menu, or a panel opening itself to show something, all change it. A change marks ImGui's
 // settings as needing saving, as moving a panel does.
@@ -190,12 +315,20 @@ EditorSettingsFile::UpdatePanels() {
 }
 
 
-// Records the viewport's exposure when its toolbar has changed it, as UpdatePanels does for
-// the panels.
+// Records the viewport's settings when its toolbar or shortcuts have changed them, as UpdatePanels
+// does for the panels.
 void
-EditorSettingsFile::UpdateViewportExposure() {
+EditorSettingsFile::UpdateViewport() {
    if (m_Viewport->GetExposure() != m_ViewportExposure) {
       m_ViewportExposure = m_Viewport->GetExposure();
+      ImGui::MarkIniSettingsDirty();
+   }
+   if (m_Viewport->GetImageSettings() != m_ViewportImage) {
+      m_ViewportImage = m_Viewport->GetImageSettings();
+      ImGui::MarkIniSettingsDirty();
+   }
+   if (const ViewportToolSettings tools = m_Viewport->GetToolSettings(); tools != m_ViewportTools) {
+      m_ViewportTools = tools;
       ImGui::MarkIniSettingsDirty();
    }
 }

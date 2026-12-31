@@ -445,8 +445,8 @@ private:
    CustomTitleBar m_TitleBar;
    GraphicsDevice m_Device;
    SwapChain m_SwapChain;
-   // Which panels are open, the viewport's exposure, and the code editor, as saved in the editor's
-   // settings file. Before m_ImGui, which saves the file once more when it is destroyed.
+   // Which panels are open, the viewport's settings, and the code editor, as saved
+   // in the editor's settings file. Before m_ImGui, which saves the file once more when it is destroyed.
    EditorSettingsFile m_SettingsFile;
    ImGuiLayer m_ImGui;
    // The worker threads for the frame's work, such as stepping physics, and for background

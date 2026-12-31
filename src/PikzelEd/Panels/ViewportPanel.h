@@ -50,6 +50,37 @@ struct ViewportExposure {
    bool operator==(const ViewportExposure&) const = default;
 };
 
+// The rest of how the viewport's image is made, as set in its toolbar, with SceneView's defaults (see
+// Renderer/SceneView.h). These apply through either camera, except bloomStrength: a game camera has
+// its own. The editor remembers them from one run to the next.
+struct ViewportImageSettings {
+   // Off shows the image without bloom.
+   bool isBloomEnabled = true;
+   // From 0 to 1.
+   float bloomStrength = 0.04f;
+   bool isAmbientOcclusionEnabled = true;
+   // In metres.
+   float ambientOcclusionRadius = 0.75f;
+   // From 0 to 1.
+   float ambientOcclusionStrength = 1.0f;
+   // Samples per pixel: 1, 2, 4 or 8.
+   uint32_t sampleCount = 4;
+
+   bool operator==(const ViewportImageSettings&) const = default;
+};
+
+// What the viewport draws over the scene to work on it with, as set in its toolbar. The editor
+// remembers these too.
+struct ViewportToolSettings {
+   bool isGridVisible = true;
+   // The icons of entities without meshes.
+   bool areIconsVisible = true;
+   TransformGizmo::Operation gizmoOperation = TransformGizmo::Operation::Translate;
+   TransformGizmo::Space gizmoSpace = TransformGizmo::Space::World;
+
+   bool operator==(const ViewportToolSettings&) const = default;
+};
+
 // Shows the scene, seen through the editor camera, in a panel of its own.
 //
 // While the scene plays, it is seen through the game's camera instead: the scene's active
@@ -182,6 +213,13 @@ public:
 
    const ViewportExposure& GetExposure() const;
    void SetExposure(const ViewportExposure& exposure);
+
+   const ViewportImageSettings& GetImageSettings() const;
+   void SetImageSettings(const ViewportImageSettings& settings);
+
+   // By value: the gizmo keeps its own part of them.
+   ViewportToolSettings GetToolSettings() const;
+   void SetToolSettings(const ViewportToolSettings& settings);
 
    // Whether a playing scene is seen through its game camera (when it has one) rather than the
    // editor camera. The toolbar's Game Camera toggle, and the editor's Alt+C, change it.
@@ -367,15 +405,7 @@ private:
    float m_NearDistance = 0.01f;
    // The editor camera's. A game camera has its own.
    ViewportExposure m_Exposure;
-   // Off shows the image without bloom, through either camera.
-   bool m_IsBloomEnabled = true;
-   // Samples per pixel (see SceneView::sampleCount), through either camera.
-   uint32_t m_SampleCount = 4;
-   // Off shows the image without ambient occlusion, through either camera.
-   bool m_IsAmbientOcclusionEnabled = true;
-   // SceneView's defaults (see SceneView::ambientOcclusionRadius and ambientOcclusionStrength).
-   float m_AmbientOcclusionRadius = 0.75f;
-   float m_AmbientOcclusionStrength = 1.0f;
+   ViewportImageSettings m_ImageSettings;
    bool m_IsAmbientOcclusionViewEnabled = false;
    bool m_IsCascadeViewEnabled = false;
    bool m_IsLightClusterViewEnabled = false;

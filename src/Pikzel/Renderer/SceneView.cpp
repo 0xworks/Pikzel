@@ -34,6 +34,7 @@ CreateSceneView(const Camera& camera, const rtm::matrix3x4f& world) {
          .minEv100 = camera.MinEv100,
          .maxEv100 = camera.MaxEv100,
       },
+      .bloomStrength = camera.BloomStrength,
    };
 }
 

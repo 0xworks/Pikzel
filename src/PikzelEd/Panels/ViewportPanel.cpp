@@ -309,13 +309,13 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
    if (IsViewingGameCamera(scene)) {
       const Entity camera = m_Cameras.GetActiveCamera(scene);
       SceneView view = CreateSceneView(scene.Get<Camera>(camera), scene.Get<WorldTransform>(camera).Matrix);
-      if (!m_IsBloomEnabled) {
+      if (!m_ImageSettings.isBloomEnabled) {
          view.bloomStrength = 0.0f;
       }
-      view.sampleCount = m_SampleCount;
-      view.isAmbientOcclusionEnabled = m_IsAmbientOcclusionEnabled;
-      view.ambientOcclusionRadius = m_AmbientOcclusionRadius;
-      view.ambientOcclusionStrength = m_AmbientOcclusionStrength;
+      view.sampleCount = m_ImageSettings.sampleCount;
+      view.isAmbientOcclusionEnabled = m_ImageSettings.isAmbientOcclusionEnabled;
+      view.ambientOcclusionRadius = m_ImageSettings.ambientOcclusionRadius;
+      view.ambientOcclusionStrength = m_ImageSettings.ambientOcclusionStrength;
       view.isAmbientOcclusionViewEnabled = m_IsAmbientOcclusionViewEnabled;
       view.isCascadeViewEnabled = m_IsCascadeViewEnabled;
       view.isLightClusterViewEnabled = m_IsLightClusterViewEnabled;
@@ -331,11 +331,11 @@ ViewportPanel::GetSceneView(const Scene& scene) const {
       .ev100 = m_Exposure.ev100,
       .isAutoExposureEnabled = m_Exposure.isAutomatic,
       .autoExposureSettings = {.compensation = m_Exposure.compensation},
-      .bloomStrength = m_IsBloomEnabled ? SceneView{}.bloomStrength : 0.0f,
-      .sampleCount = m_SampleCount,
-      .isAmbientOcclusionEnabled = m_IsAmbientOcclusionEnabled,
-      .ambientOcclusionRadius = m_AmbientOcclusionRadius,
-      .ambientOcclusionStrength = m_AmbientOcclusionStrength,
+      .bloomStrength = m_ImageSettings.isBloomEnabled ? m_ImageSettings.bloomStrength : 0.0f,
+      .sampleCount = m_ImageSettings.sampleCount,
+      .isAmbientOcclusionEnabled = m_ImageSettings.isAmbientOcclusionEnabled,
+      .ambientOcclusionRadius = m_ImageSettings.ambientOcclusionRadius,
+      .ambientOcclusionStrength = m_ImageSettings.ambientOcclusionStrength,
       .isCascadeViewEnabled = m_IsCascadeViewEnabled,
       .isLightClusterViewEnabled = m_IsLightClusterViewEnabled,
       .isSkeletonViewEnabled = m_IsSkeletonViewEnabled,
@@ -608,6 +608,38 @@ ViewportPanel::GetExposure() const {
 void
 ViewportPanel::SetExposure(const ViewportExposure& exposure) {
    m_Exposure = exposure;
+}
+
+
+const ViewportImageSettings&
+ViewportPanel::GetImageSettings() const {
+   return m_ImageSettings;
+}
+
+
+void
+ViewportPanel::SetImageSettings(const ViewportImageSettings& settings) {
+   m_ImageSettings = settings;
+}
+
+
+ViewportToolSettings
+ViewportPanel::GetToolSettings() const {
+   return {
+      .isGridVisible = m_IsGridVisible,
+      .areIconsVisible = m_AreIconsVisible,
+      .gizmoOperation = m_Gizmo.GetOperation(),
+      .gizmoSpace = m_Gizmo.GetSpace(),
+   };
+}
+
+
+void
+ViewportPanel::SetToolSettings(const ViewportToolSettings& settings) {
+   m_IsGridVisible = settings.isGridVisible;
+   m_AreIconsVisible = settings.areIconsVisible;
+   m_Gizmo.SetOperation(settings.gizmoOperation);
+   m_Gizmo.SetSpace(settings.gizmoSpace);
 }
 
 
@@ -1117,18 +1149,33 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
          }
       };
       ImGui::SameLine(0.0f, groupSpacing);
-      toggleButton("##Bloom", DuotoneIcons::Sparkle, m_IsBloomEnabled, "Bloom: spread a faint glow around bright light, such as highlights, the sun and emissive surfaces, as a camera's lens does.");
+      toggleButton("##Bloom", DuotoneIcons::Sparkle, m_ImageSettings.isBloomEnabled, "Bloom: spread a faint glow around bright light, such as highlights, the sun and emissive surfaces, as a camera's lens does.");
+      // Its settings, in a drop-down with no preview: just the arrow, beside the toggle. Through the
+      // game camera, the strength is the camera's own.
+      ImGui::SameLine(0.0f, 0.0f);
+      {
+         const ScopedDisabled disabled(IsViewingGameCamera(scene));
+         ImGui::SetNextWindowSizeConstraints(ImVec2(220_lp, 0.0f), ImVec2(std::numeric_limits<float>::max(), std::numeric_limits<float>::max()));
+         if (ImGui::BeginCombo("##BloomSettings", nullptr, ImGuiComboFlags_NoPreview)) {
+            if (const PropertyTable table("Bloom"); table) {
+               Widgets::SetNextRowTooltip("How much of the image's light is spread into the glow. 0.04 is subtle, like a clean lens; 0.15 to 0.3 is a stylised glow, which also softens the image a little.");
+               Widgets::Float("Strength", m_ImageSettings.bloomStrength, {.speed = 0.002f, .min = 0.0f, .max = 1.0f, .format = "%.3f"});
+            }
+            ImGui::EndCombo();
+         }
+      }
+      ImGui::SetItemTooltip("Bloom settings: its strength. Through the game camera, the camera's own is used.");
       ImGui::SameLine(0.0f, buttonSpacing);
-      toggleButton("##AmbientOcclusion", DuotoneIcons::CircleHalf, m_IsAmbientOcclusionEnabled, "Ambient occlusion: darken the light from the surroundings where nearby geometry hides part of them, such as under feet and in corners.");
+      toggleButton("##AmbientOcclusion", DuotoneIcons::CircleHalf, m_ImageSettings.isAmbientOcclusionEnabled, "Ambient occlusion: darken the light from the surroundings where nearby geometry hides part of them, such as under feet and in corners.");
       // Its settings, in a drop-down with no preview: just the arrow, beside the toggle.
       ImGui::SameLine(0.0f, 0.0f);
       ImGui::SetNextWindowSizeConstraints(ImVec2(220_lp, 0.0f), ImVec2(std::numeric_limits<float>::max(), std::numeric_limits<float>::max()));
       if (ImGui::BeginCombo("##AmbientOcclusionSettings", nullptr, ImGuiComboFlags_NoPreview)) {
          if (const PropertyTable table("AmbientOcclusion"); table) {
             Widgets::SetNextRowTooltip("The distance within which geometry occludes. Larger darkens wider areas, such as between objects; smaller keeps it to contact and creases.");
-            Widgets::Float("Radius", m_AmbientOcclusionRadius, {.speed = 0.01f, .min = 0.05f, .max = 5.0f, .format = "%.2f m"});
+            Widgets::Float("Radius", m_ImageSettings.ambientOcclusionRadius, {.speed = 0.01f, .min = 0.05f, .max = 5.0f, .format = "%.2f m"});
             Widgets::SetNextRowTooltip("How strongly it darkens: 1 as computed, which is physically right; 0 not at all.");
-            Widgets::Float("Strength", m_AmbientOcclusionStrength, {.speed = 0.005f, .min = 0.0f, .max = 1.0f, .format = "%.2f"});
+            Widgets::Float("Strength", m_ImageSettings.ambientOcclusionStrength, {.speed = 0.005f, .min = 0.0f, .max = 1.0f, .format = "%.2f"});
          }
          ImGui::EndCombo();
       }
@@ -1140,10 +1187,10 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
             return count == 1 ? std::string("No MSAA") : std::format("MSAA {}x", count);
          };
          ImGui::SetNextItemWidth(84_lp);
-         if (ImGui::BeginCombo("##Msaa", label(m_SampleCount).c_str())) {
+         if (ImGui::BeginCombo("##Msaa", label(m_ImageSettings.sampleCount).c_str())) {
             for (const uint32_t count : sampleCounts) {
-               if (ImGui::Selectable(label(count).c_str(), count == m_SampleCount)) {
-                  m_SampleCount = count;
+               if (ImGui::Selectable(label(count).c_str(), count == m_ImageSettings.sampleCount)) {
+                  m_ImageSettings.sampleCount = count;
                }
             }
             ImGui::EndCombo();

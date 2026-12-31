@@ -152,9 +152,15 @@ public readonly partial struct Camera : IComponent<Camera> {
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 6, value);
    }
 
+   // Edited from 0 to 1.
+   public float BloomStrength {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 7, value);
+   }
+
    public bool IsPrimary {
-      get => ComponentAccess.GetBool(Entity, ComponentIndex, 7);
-      set => ComponentAccess.SetBool(Entity, ComponentIndex, 7, value);
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 8);
+      set => ComponentAccess.SetBool(Entity, ComponentIndex, 8, value);
    }
 }
 
@@ -2013,6 +2019,7 @@ internal static class ComponentTable {
             {"name":"exposureCompensation","type":"Float","isEditable":true},
             {"name":"minEv100","type":"Float","isEditable":true},
             {"name":"maxEv100","type":"Float","isEditable":true},
+            {"name":"bloomStrength","type":"Float","isEditable":true},
             {"name":"isPrimary","type":"Bool","isEditable":true}
          ]},
          {"name": "MeshInstance", "fields": [
