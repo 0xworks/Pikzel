@@ -24,6 +24,9 @@ struct ContentFixture {
       player.fields.push_back({.name = "Target", .type = Pikzel::ScriptFieldType::Entity, .defaultValue = Pikzel::MakeDefaultScriptFieldValue(Pikzel::ScriptFieldType::Entity)});
       player.fields.push_back({.name = "Offset", .type = Pikzel::ScriptFieldType::Vector3, .defaultValue = Pikzel::MakeDefaultScriptFieldValue(Pikzel::ScriptFieldType::Vector3)});
       player.fields.push_back({.name = "Mode", .type = Pikzel::ScriptFieldType::Enum, .defaultValue = Pikzel::MakeDefaultScriptFieldValue(Pikzel::ScriptFieldType::Enum), .enumValues = {"Walk", "Run"}});
+      player.fields.push_back({.name = "Skins", .type = Pikzel::ScriptFieldType::Material, .isList = true, .defaultValue = {.type = Pikzel::ScriptFieldType::Material, .isList = true, .items = {}}});
+      player.fields.push_back({.name = "Friends", .type = Pikzel::ScriptFieldType::Entity, .isList = true, .defaultValue = {.type = Pikzel::ScriptFieldType::Entity, .isList = true, .items = {}}});
+      player.fields.push_back({.name = "Words", .type = Pikzel::ScriptFieldType::String, .isList = true, .defaultValue = {.type = Pikzel::ScriptFieldType::String, .isList = true, .items = {}}});
       scriptClasses.emplace();
       scriptClasses->push_back(std::move(player));
    }
@@ -37,6 +40,7 @@ struct ContentFixture {
    static constexpr Pikzel::Guid Box{3, 1};
    static constexpr Pikzel::Guid Prefab{4, 1};
    static constexpr Pikzel::Guid Walk{5, 1};
+   static constexpr Pikzel::Guid Bricks{6, 1};
 
    Pikzel::ComponentRegistry components;
    std::vector<Pikzel::ContentAsset> assets = {
@@ -49,6 +53,7 @@ struct ContentFixture {
       {.id = Box, .type = Pikzel::AssetType::Mesh, .name = "Box", .isMain = true},
       {.id = Prefab, .type = Pikzel::AssetType::Prefab, .source = "Lamp.pkprefab", .name = "Lamp", .isMain = true},
       {.id = Walk, .type = Pikzel::AssetType::Clip, .source = "Walk.glb", .name = "Walk"},
+      {.id = Bricks, .type = Pikzel::AssetType::Texture, .source = "Bricks.png", .name = "Bricks", .isMain = true},
    };
    // Nothing for scripts that are not built.
    std::optional<std::vector<Pikzel::ScriptClassDescription>> scriptClasses;

@@ -56,22 +56,25 @@ VisitGraph(const Graph& graph, const NodeRegistry& registry, std::vector<NodeId>
 
 // Renames the graph input in the fields of object, which is null for properties that do not hold
 // the struct described, such as those of a node this program could not read.
-void
+std::size_t
 RenameInputFields(const std::span<const FieldDescription> fields, void* object, const std::string_view from, const std::string& to) {
    if (object == nullptr) {
-      return;
+      return 0;
    }
+   std::size_t count = 0;
    for (const FieldDescription& field : fields) {
       if (field.type == FieldType::String && field.settings.hint == FieldHint::GraphInput) {
          if (std::string& name = field.Get<std::string>(object); name == from) {
             name = to;
+            ++count;
          }
       } else if (field.type == FieldType::List) {
          for (std::size_t i = 0; i < field.GetListSize(object); ++i) {
-            RenameInputFields(field.elementFields, field.GetListElement(object, i), from, to);
+            count += RenameInputFields(field.elementFields, field.GetListElement(object, i), from, to);
          }
       }
    }
+   return count;
 }
 
 }
@@ -224,26 +227,28 @@ ForEachGraph(const Graph& root, const NodeRegistry& registry, const std::functio
 }
 
 
-void
+std::size_t
 RenameInputReferences(Graph& root, const NodeRegistry& registry, const std::string_view from, const std::string& to) {
+   std::size_t count = 0;
    const GraphKindDescription* kind = registry.FindGraphKind(root.GetKind());
    if (kind != nullptr) {
-      RenameInputFields(kind->graphFields, kind->GetGraphProperties(root.GetProperties()), from, to);
+      count += RenameInputFields(kind->graphFields, kind->GetGraphProperties(root.GetProperties()), from, to);
       // The graph gives out its links and nodes as const, and one at a time to change.
       for (const Link& constLink : root.GetLinks()) {
          Link& link = *root.FindLink(constLink.from, constLink.to);
-         RenameInputFields(kind->linkFields, kind->GetLinkProperties(link.properties), from, to);
+         count += RenameInputFields(kind->linkFields, kind->GetLinkProperties(link.properties), from, to);
       }
    }
    for (const Node& constNode : root.GetNodes()) {
       Node& node = *root.FindNode(constNode.id);
       if (const NodeDescription* description = registry.FindNode(node.type)) {
-         RenameInputFields(description->fields, description->GetProperties(node.properties), from, to);
+         count += RenameInputFields(description->fields, description->GetProperties(node.properties), from, to);
       }
       for (ChildGraph& child : node.children) {
-         RenameInputReferences(child.graph, registry, from, to);
+         count += RenameInputReferences(child.graph, registry, from, to);
       }
    }
+   return count;
 }
 
 }

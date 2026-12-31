@@ -190,7 +190,7 @@ The engine hosts the .NET runtime for C# scripting, through Microsoft's hosting 
 build/windows-x64-debug/bin/PikzelRun path/to/MyGame Level.pkscene --frames 600 --hold W:0-600
 ```
 
-`PikzelContent` changes and checks a project's scenes, prefabs and graphs from the command line, for scripts, build machines and AI agents (see [ContentTool.md](ContentTool.md)).
+`PikzelContent` changes and checks a project's scenes, prefabs, graphs and materials from the command line, for scripts, build machines and AI agents (see [ContentTool.md](ContentTool.md)).
 
 Still to come: components defined by a game's own scripts.
 

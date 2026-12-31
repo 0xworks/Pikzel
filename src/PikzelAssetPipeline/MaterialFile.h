@@ -3,8 +3,10 @@
 #include "Pikzel/Asset/AssetTypes.h"
 
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Material files (.pkmat): the source of a material asset authored in the editor, kept in the
 // project's Assets folder like any other source:
@@ -133,5 +135,31 @@ void SaveMaterialSource(const std::filesystem::path& path, const MaterialAsset& 
 // with a roughness of 0.5 rather than OpenPBR's 0.3, which gives a softer highlight that shows
 // the shape of the preview without looking polished.
 MaterialAsset CreateNewMaterial();
+
+enum class MaterialFieldType {
+   Bool,
+   Uint,
+   Float,
+   Color,
+   Texture,
+   Choice,
+};
+
+// A field of a material file, for tools that work on the files rather than on a MaterialAsset.
+struct MaterialFieldDescription {
+   std::string name;
+   MaterialFieldType type = MaterialFieldType::Float;
+   // The range of a Uint, a Float, or each channel of a Color.
+   float min = -std::numeric_limits<float>::infinity();
+   float max = std::numeric_limits<float>::infinity();
+   // Whether the value must be above min, rather than at least it.
+   bool isAboveMin = false;
+   // The values a Choice can have.
+   std::vector<std::string> choices;
+};
+
+// Every field ParseMaterialSource reads, in the order they are written. They come from the reading
+// itself, so there is no list of them to keep up to date.
+std::vector<MaterialFieldDescription> DescribeMaterialFields();
 
 }

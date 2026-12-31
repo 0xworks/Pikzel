@@ -29,7 +29,7 @@ The engine's command-line tools are in its `bin` folder, the parent of the `Pikz
 
 | Tool | For |
 |---|---|
-| `PikzelContent` | Looking at, changing and checking scenes, prefabs and graphs |
+| `PikzelContent` | Looking at, changing and checking scenes, prefabs, graphs and materials |
 | `PikzelRun` | Playing a scene without a window, with scripted input, and recording what happened |
 | `PikzelAssetCompiler` | Compiling the assets |
 
@@ -37,8 +37,8 @@ Run `PikzelContent` or `PikzelRun` without arguments for its options. The engine
 
 ## Making a change
 
-1. **Look.** `PikzelContent query Assets/Level.pkscene` outlines a scene, and `PikzelContent query Assets/Level.pkscene Player:Light` shows a part of it. `PikzelContent describe . Light` says what a component, graph node or script class can hold, and `PikzelContent assets . Crate` finds assets.
-2. **Change.** Use `PikzelContent` for scenes and prefabs, rather than editing their JSON: a misspelt field in the JSON is skipped as the scene loads, with only a warning. `PikzelContent edit` makes many changes at once, from a file with a change on each line, such as `set "Main Camera:Transform.translation" 0, 2, 6`. Quotes go round the whole target, not only the name. Edit scripts as text.
+1. **Look.** `PikzelContent query Assets/Level.pkscene` outlines a scene, and `PikzelContent query Assets/Level.pkscene Player:Light` shows a part of it. `PikzelContent describe . Light` says what a component, graph node or script class can hold (`material` for a material), and `PikzelContent assets . Crate` finds assets.
+2. **Change.** Use `PikzelContent` for scenes, prefabs, graphs and materials, rather than editing their JSON: a misspelt field in the JSON is skipped as the scene loads, with only a warning. `PikzelContent edit` makes many changes at once, from a file with a change on each line, such as `set "Main Camera:Transform.translation" 0, 2, 6`. Quotes go round the whole target, not only the name. Edit scripts as text.
 3. **Check.** `PikzelContent validate . --build` compiles the assets, builds the scripts, and looks for mistakes in the whole project.
 4. **Play.** For example:
 
@@ -68,15 +68,11 @@ If the game is open in the editor, save there first: a file with unsaved changes
 - The assets inside a model get their ids from their names, so renaming a mesh, material or clip in the modelling program breaks what uses it.
 - Entities have ids of 16 hex digits. Names need not be unique, and a name that several entities share has to be replaced by an id.
 
-## New scenes
+## New files
 
-A new scene can start as this file, and be filled in with `PikzelContent add` and `set`:
+`PikzelContent create Assets/Level2.pkscene` makes an empty scene, to be filled in with `add` and `set`. It makes prefabs (`.pkprefab`), animation graphs (`.pkgraph`) and materials (`.pkmat`) too. `--build` compiles a new file, which it needs before others can use it.
 
-```json
-{"format": "Pikzel Scene", "version": 3, "entities": []}
-```
-
-To be seen, it needs an entity with a `Camera` and one with a `Light` or `SkyLight`.
+To be seen, a scene needs an entity with a `Camera` and one with a `Light` or `SkyLight`.
 
 ## Scripts
 

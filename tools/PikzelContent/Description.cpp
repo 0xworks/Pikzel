@@ -6,6 +6,7 @@
 #include "Pikzel/Scene/Scene.h"
 #include "Pikzel/Scripting/ScriptFields.h"
 #include "PikzelContent/ContentLookup.h"
+#include "PikzelContent/MaterialContent.h"
 
 #include <any>
 #include <format>
@@ -15,6 +16,9 @@
 namespace Pikzel {
 
 namespace {
+
+constexpr std::string_view s_MaterialName = "material";
+
 
 std::string_view
 GetHintName(const FieldHint hint) {
@@ -191,7 +195,7 @@ DescribeScriptClass(const ScriptClassDescription& scriptClass) {
 
 std::string
 ListDescribed(const ComponentRegistry& components, const NodeRegistry& nodes, const ContentLookup* lookup) {
-   std::string list = "components\n";
+   std::string list = std::format("files\n   {}\ncomponents\n", s_MaterialName);
    for (const ComponentDescription& component : components.GetComponents()) {
       list += std::format("   {}\n", component.name);
    }
@@ -215,6 +219,9 @@ ListDescribed(const ComponentRegistry& components, const NodeRegistry& nodes, co
 
 std::optional<std::string>
 Describe(const std::string_view name, const ComponentRegistry& components, const NodeRegistry& nodes, const ContentLookup* lookup) {
+   if (name == s_MaterialName) {
+      return DescribeMaterial().dump() + "\n";
+   }
    if (const ComponentDescription* const component = components.Find(name)) {
       return DescribeComponent(*component).dump() + "\n";
    }

@@ -174,6 +174,8 @@ target_sources(
 target_sources(
    PikzelTests
    PRIVATE
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/ContentEdit.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/ContentEdit.h"
       "${PROJECT_SOURCE_DIR}/tools/PikzelContent/ContentLookup.cpp"
       "${PROJECT_SOURCE_DIR}/tools/PikzelContent/ContentLookup.h"
       "${PROJECT_SOURCE_DIR}/tools/PikzelContent/Description.cpp"
@@ -182,6 +184,10 @@ target_sources(
       "${PROJECT_SOURCE_DIR}/tools/PikzelContent/FieldPath.h"
       "${PROJECT_SOURCE_DIR}/tools/PikzelContent/GraphContent.cpp"
       "${PROJECT_SOURCE_DIR}/tools/PikzelContent/GraphContent.h"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/GraphPlacement.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/GraphPlacement.h"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/MaterialContent.cpp"
+      "${PROJECT_SOURCE_DIR}/tools/PikzelContent/MaterialContent.h"
       "${PROJECT_SOURCE_DIR}/tools/PikzelContent/SceneContent.cpp"
       "${PROJECT_SOURCE_DIR}/tools/PikzelContent/SceneContent.h"
       "${PROJECT_SOURCE_DIR}/tools/PikzelContent/Validation.cpp"

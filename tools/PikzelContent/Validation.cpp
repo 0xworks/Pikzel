@@ -16,8 +16,10 @@
 #include "Pikzel/Scene/SceneMigration.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "Pikzel/Scripting/ScriptFields.h"
+#include "PikzelAssetPipeline/MaterialFile.h"
 #include "PikzelContent/ContentLookup.h"
 #include "PikzelContent/FieldPath.h"
+#include "PikzelContent/MaterialContent.h"
 
 #include <algorithm>
 #include <exception>
@@ -363,6 +365,47 @@ ValidateGraphText(const std::string_view text, const NodeRegistry& nodes, const 
       CheckGraphAssets(graph, {}, nodes, lookup, problems);
    } catch (const std::exception& e) {
       problems.push_back({.message = e.what()});
+   }
+   return problems;
+}
+
+
+std::vector<ContentProblem>
+ValidateMaterialText(const std::string_view text, const ContentLookup& lookup) {
+   std::vector<ContentProblem> problems;
+   const Json file = Json::parse(text, nullptr, false);
+   // The loader stops at the first thing wrong, so it is given the fields one at a time.
+   Json single = Json::object();
+   for (const std::string_view key : {"format", "version"}) {
+      if (const Json* const value = FindMember(file, key)) {
+         single[std::string(key)] = *value;
+      }
+   }
+   try {
+      ParseMaterialSource(file.is_discarded() ? std::string(text) : single.dump());
+   } catch (const std::exception& e) {
+      problems.push_back({.message = e.what()});
+      return problems;
+   }
+   for (const std::string& unknown : FindUnknownMaterialFields(file)) {
+      problems.push_back({.message = std::format("there is no field '{}'", unknown)});
+   }
+   for (const MaterialFieldDescription& field : DescribeMaterialFields()) {
+      const Json* const value = FindMember(file, field.name);
+      if (value == nullptr) {
+         continue;
+      }
+      Json document = single;
+      document[field.name] = *value;
+      try {
+         ParseMaterialSource(document.dump());
+      } catch (const std::exception& e) {
+         problems.push_back({.message = e.what()});
+         continue;
+      }
+      if (field.type == MaterialFieldType::Texture) {
+         CheckAsset(ParseGuid(value->get<std::string>()).value_or(AssetId{}), GetAssetTypeName(AssetType::Texture), field.name, {}, lookup, problems);
+      }
    }
    return problems;
 }

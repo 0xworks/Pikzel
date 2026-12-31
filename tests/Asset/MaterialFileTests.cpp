@@ -3,10 +3,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include <array>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace pk = Pikzel;
 
@@ -247,4 +250,19 @@ TEST_CASE("A material holding numbers JSON cannot hold still saves a file that l
    expected.emissionColor = {max, 0.5f, 0.0f};
    expected.baseMetalness = 0.0f;
    CHECK(pk::ParseMaterialSource(pk::WriteMaterialSource(material)) == expected);
+}
+
+
+TEST_CASE("Every field written to a material file is described", "[asset][material]") {
+   // The writer has its own list of the fields, which the reader's has to match.
+   const auto written = nlohmann::ordered_json::parse(pk::WriteMaterialSource(pk::CreateNewMaterial()));
+   std::vector<std::string> names = {"format", "version"};
+   for (const pk::MaterialFieldDescription& field : pk::DescribeMaterialFields()) {
+      names.push_back(field.name);
+   }
+   std::vector<std::string> keys;
+   for (const auto& [key, value] : written.items()) {
+      keys.push_back(key);
+   }
+   CHECK(names == keys);
 }
