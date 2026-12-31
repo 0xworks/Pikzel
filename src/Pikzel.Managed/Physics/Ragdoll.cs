@@ -15,39 +15,53 @@ public enum RagdollFacing {
 
 // A character's ragdoll: an entity with a Ragdoll component (see "Ragdolls" in docs/Physics.md).
 //
-// Switching it on is setting IsSimulated, from the generated half; this half pushes its bones
-// about. A hit from a ray or sphere cast says which bone it struck (PhysicsHit.Bone), so a shot
-// can switch a character to its ragdoll and push the bone it hit, in the same frame:
+// Mode says what drives the character, and a script changes it at any time:
+//
+//  - Animated: animation has the whole body.
+//  - Powered: animation still drives the character, but physics moves the bones in PoweredMask,
+//    and their muscles pull them towards the animation. A hit makes the character flinch.
+//  - Falling: physics has the whole body.
+//
+// Strength is how hard the muscles pull, in Powered and Falling alike, from 0 (limp) to 1 (full).
+// It is 1 by default, so a script that makes a character fall says how: 0 drops it limp, and about
+// 0.3 has it brace, for FadeTime seconds. This half of the component pushes the bones about. A hit
+// from a ray or sphere cast says which bone it struck (PhysicsHit.Bone), so a shot can drop a
+// character and push the bone it hit, in the same frame:
 //
 //    if (Physics.CastRay(origin, direction, 100.0f, out PhysicsHit hit) && hit.Bone >= 0) {
 //       Ragdoll ragdoll = hit.Entity.Get<Ragdoll>();
-//       ragdoll.IsSimulated = true;
+//       ragdoll.Strength = 0.0f;
+//       ragdoll.Mode = RagdollMode.Falling;
 //       ragdoll.ApplyImpulse(hit.Bone, direction * 50.0f, hit.Point);
+//    }
+//
+// To get it up again, set Mode back to Animated or Powered (and Strength to 1): the pose blends from
+// where the body lay to the animation over BlendOutTime. A character set to Powered starts to
+// flinch at hits once that blend is over.
+//
+// While Powered, an impulse is given to the simulated bones at once, and drops the strength to
+// HitStrength of itself for RecoveryTime, while the character pulls back into the animation
+// (Recovery says how far it has got). A hit that throws a bone further than KnockdownDistance from
+// the animation knocks the character down: the engine sets Mode to Falling. It falls with
+// KnockdownStrength, which is 0 by default, and Strength is left alone. So one line gets it up as
+// it was:
+//
+//    ragdoll.Mode = RagdollMode.Powered;
+//    ragdoll.KnockdownDistance = 0.5f;
+//    ...
+//    ragdoll.ApplyImpulse(hit.Bone, direction * 30.0f, hit.Point);
+//    ...
+//    if (ragdoll.IsKnockedDown && _downTime > 2.0f) {
+//       ragdoll.Mode = RagdollMode.Powered;
 //    }
 //
 // Bones are numbered as the ragdoll asset lists them; FindBone finds one by its joint's name.
 // They come from the asset, which is loaded the first time the ragdoll is updated, so a ragdoll
 // has no bones in the frame it is added. Impulses are kept until the frame's physics step and
-// given to the bones then, once they are simulating: one to a ragdoll that is not simulating by
-// then is dropped. For many characters at once, Physics.Blast.
+// given to the bones then: one to a character that is Animated by then is dropped. For many
+// characters at once, Physics.Blast.
 //
-// A powered ragdoll (IsPowered) keeps animating, with the bones its PoweredMask chooses simulated
-// and driven towards the animated pose, so a hit makes the character flinch rather than fall:
-// an impulse to it is given to its simulated bones at once, and drops its strength to HitStrength
-// for RecoveryTime while it pulls back into the animation (Recovery says how far it has got). A
-// hit that knocks a bone further than FallDeviation from the animation switches IsSimulated on,
-// and the character falls as a limp ragdoll would:
-//
-//    ragdoll.IsPowered = true;
-//    ragdoll.FallDeviation = 0.5f;
-//    ...
-//    ragdoll.ApplyImpulse(hit.Bone, direction * 30.0f, hit.Point);
-//    if (ragdoll.IsSimulated) { /* it fell: get up later */ }
-//
-// Strength blends the whole body's muscle tone from 0 (hanging limp from the animated pelvis) to
-// 1, to tire a character, say. See "Powered ragdolls" in docs/Physics.md.
-//
-// This is the hand-written half of the Ragdoll component. Its settings (Asset, IsSimulated,
+// This is the hand-written half of the Ragdoll component. Its settings (Asset, Mode,
 // BlendInTime and the rest) are in the generated half (Generated/Components.g.cs).
 public readonly partial struct Ragdoll {
    // Whether the entity has a Ragdoll component. Unlike using a missing one, asking does not log.
@@ -83,7 +97,8 @@ public readonly partial struct Ragdoll {
    }
 
    // Where a bone's body is, in world space (its joint's position and rotation), while the
-   // ragdoll has bodies: from when it is first simulated until it is switched off and blended out.
+   // ragdoll has bodies: while Powered or Falling, and while Animated too if
+   // IsKinematicWhenAnimated is on.
    public unsafe bool TryGetBonePose(int bone, out Vector3 position, out Quaternion rotation) {
       Vector3 p = default;
       Quaternion r = Quaternion.Identity;
@@ -109,7 +124,7 @@ public readonly partial struct Ragdoll {
       Bootstrap.Native.ApplyRagdollAngularImpulse(ScriptRuntime.RequireContext(), Entity.Handle, bone, &impulse);
    }
 
-   // Switches the ragdoll on in this frame's pose, at the speed that would take the skeleton from
+   // Makes the character fall (Mode becomes Falling, with Strength) from this frame's pose, at the speed that would take the skeleton from
    // earlierPose to that pose in elapsed seconds. Use it when a script poses a fall itself and
    // knows how fast the character is moving. Set the joints to where they are now, then pass where
    // they were a moment ago:
@@ -117,13 +132,13 @@ public readonly partial struct Ragdoll {
    //    skeleton.SetJointTransforms(now);
    //    ragdoll.StartMoving(justBefore, 0.01f);
    //
-   // Setting IsSimulated instead keeps the speed the bodies had from following the animation, which
+   // Setting Mode instead keeps the speed the bodies had from following the animation, which
    // can be wrong when frames are uneven. StartMoving gives the right speed in a frame of any
    // length, and the first frame is drawn exactly in the pose.
    //
    // earlierPose has every joint, in model space as SkeletonPose.GetJointTransforms gives them,
    // relative to where the character stands now. Impulses given in the same frame are added. A
-   // ragdoll that is already simulating is not changed. Returns false, and changes nothing, if
+   // character that is already falling is not changed. Returns false, and changes nothing, if
    // earlierPose does not have the skeleton's joints or elapsed is not above zero.
    public unsafe bool StartMoving(ReadOnlySpan<JointTransform> earlierPose, float elapsed) {
       fixed (JointTransform* data = earlierPose) {

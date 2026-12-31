@@ -13,6 +13,7 @@
 #include "Pikzel/Scene/EntityReferences.h"
 #include "Pikzel/Scene/Prefab.h"
 #include "Pikzel/Scene/Scene.h"
+#include "Pikzel/Scene/SceneMigration.h"
 #include "Pikzel/Scene/SceneSerializer.h"
 #include "Pikzel/Scripting/ScriptFields.h"
 #include "PikzelContent/ContentLookup.h"
@@ -56,6 +57,16 @@ DescribeEntity(const Json& entity, const std::size_t index) {
    const std::string* const name = nameComponent != nullptr ? FindText(*nameComponent, "value") : nullptr;
    const std::string idText = id != nullptr ? *id : std::format("entity {}", index);
    return name != nullptr && !name->empty() ? std::format("'{}' ({})", *name, idText) : idText;
+}
+
+
+// The file as the loader reads it: one of an older version is upgraded, so that it is not reported for
+// fields that loading it renames. Discarded if it is not JSON.
+Json
+ParseScene(const std::string_view text) {
+   Json document = Json::parse(text, nullptr, false);
+   MigrateScene(document);
+   return document;
 }
 
 
@@ -247,7 +258,7 @@ CheckGraphAssets(const Graph& graph, const std::string& path, const NodeRegistry
 std::vector<ContentProblem>
 FindSceneLosses(const std::string_view text, const ComponentRegistry& components, const std::filesystem::path& baseDirectory) {
    std::vector<ContentProblem> problems;
-   const Json document = Json::parse(text, nullptr, false);
+   const Json document = ParseScene(text);
    Scene scratch(1);
    ForEachEntity(document, [&](const Json& entity, const std::string& where) {
       if (!entity.is_object()) {
@@ -289,7 +300,7 @@ std::vector<ContentProblem>
 ValidateScene(const std::string_view text, const bool isPrefab, const ComponentRegistry& components, const ContentLookup& lookup, const std::filesystem::path& baseDirectory) {
    std::vector<ContentProblem> problems = FindSceneLosses(text, components, baseDirectory);
 
-   const Json document = Json::parse(text, nullptr, false);
+   const Json document = ParseScene(text);
    ForEachEntity(document, [&](const Json& entity, const std::string& where) {
       ForEachComponent(entity, components, [&](const ComponentDescription& component, const Json& json) {
          for (const FieldDescription& field : component.fields) {

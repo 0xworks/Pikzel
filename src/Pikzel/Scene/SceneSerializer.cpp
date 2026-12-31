@@ -6,6 +6,7 @@
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Scene/ComponentRegistry.h"
 #include "Pikzel/Scene/EntityReferences.h"
+#include "Pikzel/Scene/SceneMigration.h"
 
 #include <charconv>
 #include <cstddef>
@@ -30,7 +31,9 @@ constexpr std::string_view s_FormatName = "Pikzel Scene";
 // read files correctly. A loader accepts files of its own version and older.
 //  2: MeshInstance refers to its mesh by asset id ("mesh"), rather than by a model file and
 //     mesh index ("model", "meshIndex"). Version 1 MeshInstances are skipped on loading.
-constexpr int64_t s_FormatVersion = 2;
+//  3: a Ragdoll has a "mode", rather than "isSimulated" and "isPowered", and one "strength". Older
+//     ones are upgraded on loading (see SceneMigration.h).
+constexpr int64_t s_FormatVersion = 3;
 
 
 // --- Ids ---
@@ -251,6 +254,9 @@ DeserializeScene(const std::string_view text, const ComponentRegistry& registry,
    }
    if (version->get<int64_t>() > s_FormatVersion) {
       throw std::runtime_error(std::format("the file is version {}, but this version of the engine reads scene files up to version {}", version->get<int64_t>(), s_FormatVersion));
+   }
+   for (const std::string& note : MigrateScene(document)) {
+      PKZL_CORE_LOG_WARN("Scene file: {}", note);
    }
    const auto entitiesJson = document.find("entities");
    if (entitiesJson == document.end() || !entitiesJson->is_array()) {

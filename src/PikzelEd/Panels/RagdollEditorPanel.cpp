@@ -600,19 +600,19 @@ RagdollEditorPanel::DrawSettings(const Skeleton* skeleton) {
       }
       ImGui::SetItemTooltip("The skeleton the ragdoll is made for, which Fit and New Bone use. The ragdoll names joints, so it suits any skeleton with joints of those names. Drag a skeleton here to change it.");
       Widgets::Float("Joint Friction", ragdoll.jointFriction, {.speed = 0.05f, .min = 0.0f, .max = 1000.0f, .format = "%.2f N m"});
-      ImGui::SetItemTooltip("The torque every joint resists turning with, so that a limp ragdoll folds rather than flopping.");
+      Widgets::ItemTooltip("Falling, once the muscles have faded: the torque every joint resists turning with, so that a limp body folds rather than flopping.");
       Widgets::Float("Relaxed Stiffness", ragdoll.relaxedHertz, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f Hz"});
-      ImGui::SetItemTooltip("How strongly each bone is pulled towards its relaxed rotation while the ragdoll is limp, as a spring's frequency. Keep it well under 1 Hz: it should decide the pose the ragdoll comes to rest in, not hold it up. 0 turns it off.");
+      Widgets::ItemTooltip("Falling, once the muscles have faded: how strongly each bone is pulled towards its relaxed rotation, as a spring's frequency in hertz. 0 turns it off.\n\nKeep it well under 1 Hz, or the body is held up. Expect little of it: gravity and friction decide how the body lies, and at 0.5 Hz no difference can be seen.");
       Widgets::Float("Relaxed Damping", ragdoll.relaxedDampingRatio, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
-      ImGui::SetItemTooltip("The relaxed spring's damping ratio: 1 settles without overshooting.");
+      Widgets::ItemTooltip("Falling, once the muscles have faded: the damping ratio of the relaxed spring. 1 settles without overshooting.");
       Widgets::Float("Limit Friction", ragdoll.limitFriction, {.speed = 0.05f, .min = 0.0f, .max = 1000.0f, .format = "%.2f N m"});
-      ImGui::SetItemTooltip("The friction a joint reaches at its limit, rising from Joint Friction over the Soft Limit Angle, so joints slow as they near their limits rather than stopping dead.");
+      Widgets::ItemTooltip("Falling, once the muscles have faded: the friction a joint reaches at its limit, rising from Joint Friction over the Soft Limit Angle, so joints slow as they near their limits rather than stopping dead.");
       Widgets::Angle("Soft Limit Angle", ragdoll.softLimitAngle, 0.0f, 90.0f);
-      ImGui::SetItemTooltip("How far from a limit the friction starts to rise. 0 leaves only the hard limits.");
-      Widgets::Float("Powered Stiffness", ragdoll.poweredHertz, {.speed = 0.1f, .min = 0.0f, .max = 120.0f, .format = "%.1f Hz"});
-      ImGui::SetItemTooltip("How strongly each simulated bone is driven towards the animated pose while the ragdoll is powered, as the frequency at full strength of each bone and the bones hanging from it, swinging about its joint. Around 30 Hz follows the animation within a couple of degrees, and the character's Strength and hit reactions lower it from there.");
-      Widgets::Float("Powered Damping", ragdoll.poweredDampingRatio, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
-      ImGui::SetItemTooltip("The powered spring's damping ratio: 1 returns to the animation without overshooting, lower lets limbs wobble after a hit.");
+      Widgets::ItemTooltip("Falling, once the muscles have faded: how far from a limit the friction starts to rise. 0 leaves only the hard limits.");
+      Widgets::Float("Muscle Stiffness", ragdoll.muscleHertz, {.speed = 0.1f, .min = 0.0f, .max = 120.0f, .format = "%.1f Hz"});
+      Widgets::ItemTooltip("Powered, and Falling until the muscles have faded: how strongly the muscles pull each bone towards the animation at full strength, as a spring's frequency in hertz.\n\nAround 30 Hz follows the animation within a couple of degrees. The strengths on the character's Ragdoll component, and each bone's Muscle Strength, multiply it.");
+      Widgets::Float("Muscle Damping", ragdoll.muscleDampingRatio, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
+      Widgets::ItemTooltip("Powered, and Falling until the muscles have faded: the damping ratio of the muscles. 1 returns to the animation without overshooting. Lower lets limbs wobble after a hit.");
    }
 }
 
@@ -967,8 +967,8 @@ RagdollEditorPanel::DrawBone(const Skeleton* skeleton, const uint32_t index) {
          }
       }
       ImGui::SetItemTooltip("The rotation the bone relaxes towards while the ragdoll is limp, as a change from the bind pose, in the joint's frame. A hinge takes only the turn about its axle.");
-      Widgets::Float("Powered Strength", bone.poweredStrength, {.speed = 0.01f, .min = 0.0f, .max = 4.0f, .format = "%.2f"});
-      ImGui::SetItemTooltip("How strongly the joint drives the bone towards the animated pose while the ragdoll is powered, as a fraction of the ragdoll's Powered Stiffness: lower for a loose neck or arms that swing more under a hit, higher for a stiff spine.");
+      Widgets::Float("Muscle Strength", bone.muscleStrength, {.speed = 0.01f, .min = 0.0f, .max = 4.0f, .format = "%.2f"});
+      Widgets::ItemTooltip("Powered, and Falling until the muscles have faded: how strong this bone's muscles are, as a multiple of the ragdoll's Muscle Stiffness. 1 is the same.\n\nLower it for a loose neck, or arms that swing more under a hit. Raise it for a stiff spine.");
    }
 }
 

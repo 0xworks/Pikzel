@@ -6,6 +6,7 @@
 #include "Pikzel/Graph/Graph.h"
 #include "Pikzel/Graph/GraphSerializer.h"
 #include "Pikzel/Graph/NodeRegistry.h"
+#include "Pikzel/Physics/PhysicsComponents.h"
 #include "PikzelContent/Description.h"
 #include "PikzelContent/GraphContent.h"
 
@@ -80,6 +81,18 @@ TEST_CASE_METHOD(ValidationFixture, "Validation finds what loading a scene lets 
    // Nothing can be said of scripts that are not built.
    scriptClasses.reset();
    CHECK(Validate(R"("Script": {"className": "Game.Plyer"})").empty());
+}
+
+
+TEST_CASE_METHOD(ValidationFixture, "Validation accepts settings under the names of the file's version", "[tools][content]") {
+   pk::RegisterPhysicsComponents(components);
+   // MakeSceneText's files are version 2, in which a Ragdoll still had switches.
+   CHECK(Validate(R"("Ragdoll": {"isPowered": true, "fallDeviation": 0.3})").empty());
+   CheckProblem(R"("Ragdoll": {"isPowered": true, "falDeviation": 0.3})", "no field 'Ragdoll.falDeviation'");
+   const std::string current = R"({"format": "Pikzel Scene", "version": 3, "entities": [{"id": "1", "components": {"Name": {"value": "A"}, "Ragdoll": {"isPowered": true}}}]})";
+   const std::vector<pk::ContentProblem> problems = pk::ValidateScene(current, false, components, lookup, {});
+   REQUIRE(problems.size() == 1);
+   CHECK_THAT(problems[0].message, ContainsSubstring("no field 'Ragdoll.isPowered'"));
 }
 
 

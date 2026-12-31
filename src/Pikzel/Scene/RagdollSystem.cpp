@@ -35,7 +35,7 @@ namespace {
 // constraints are stable one at a time, but a sub-step solves the joints of a chain one after
 // another, and with springs much above this, each overcorrects for its neighbours and the whole
 // upper body shakes (see "Powered ragdolls" in docs/Physics.md).
-constexpr float s_MaxPoweredHertz = 0.375f * static_cast<float>(PhysicsWorld::SubStepCount) / PhysicsWorld::FixedDeltaTime;
+constexpr float s_MaxMuscleHertz = 0.375f * static_cast<float>(PhysicsWorld::SubStepCount) / PhysicsWorld::FixedDeltaTime;
 
 
 template<typename T>
@@ -227,6 +227,21 @@ AdvanceWeight(const float weight, const float deltaTime, const float duration, c
    return std::clamp(isRising ? weight + step : weight - step, 0.0f, 1.0f);
 }
 
+
+// How strongly the muscles pull as a fall begins, as a share of muscleHertz.
+float
+GetFallStrength(const Ragdoll& ragdoll) {
+   return ragdoll.IsKnockedDown ? ragdoll.KnockdownStrength : ragdoll.Strength;
+}
+
+
+// The engine makes the character fall, which gameplay had not asked for.
+void
+KnockDown(Ragdoll& ragdoll) {
+   ragdoll.Mode = RagdollMode::Falling;
+   ragdoll.IsKnockedDown = true;
+}
+
 }
 
 
@@ -287,13 +302,13 @@ FindPoweredBones(const RagdollBinding& binding, const std::span<const float> joi
 
 
 float
-GetPoweredHertz(const RagdollDefinition& definition, const uint32_t bone, const float strength) {
-   return definition.poweredHertz * std::max(definition.bones[bone].poweredStrength * strength, 0.0f);
+GetMuscleHertz(const RagdollDefinition& definition, const uint32_t bone, const float strength) {
+   return definition.muscleHertz * std::max(definition.bones[bone].muscleStrength * strength, 0.0f);
 }
 
 
 std::vector<float>
-FindPoweredLoadFactors(const RagdollDefinition& definition, const RagdollBinding& binding, const std::span<const RagdollBonePose> bones, const float scale) {
+FindMuscleLoadFactors(const RagdollDefinition& definition, const RagdollBinding& binding, const std::span<const RagdollBonePose> bones, const float scale) {
    const size_t count = definition.bones.size();
    std::vector<float> factors(count, 1.0f);
    if (bones.size() != count || binding.parents.size() != count) {
@@ -472,7 +487,7 @@ RagdollSystem::FindMaskWeights(const AssetId maskId, const AssetId skeletonId, c
 void
 RagdollSystem::Release(PhysicsWorld& physics, Character& character) {
    physics.DestroyRagdoll(character.entity);
-   if (character.isSimulated) {
+   if (character.isFalling) {
       physics.SetCharacterSuspended(character.entity, false);
    }
    const Entity entity = character.entity;
@@ -507,7 +522,7 @@ RagdollSystem::Build(const Scene& scene, PhysicsWorld& physics, Character& chara
 
 
 void
-RagdollSystem::SwitchOn(Scene& scene, PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, const std::span<const rtm::vqvf> modelPose, const float scale, const float poseLeadTime) {
+RagdollSystem::StartFalling(Scene& scene, PhysicsWorld& physics, Character& character, const Ragdoll& ragdoll, const std::span<const rtm::vqvf> modelPose, const float scale, const float poseLeadTime) {
    ModelToLocal(*character.skeleton, modelPose, character.takeoverPose);
    const Transform characterWorld = scene.ComputeWorldTransform(character.entity);
    character.pelvisHeight = std::max<float>(rtm::vector_get_y(character.bones[0].position) - rtm::vector_get_y(characterWorld.Translation), 0.0f);
@@ -521,10 +536,10 @@ RagdollSystem::SwitchOn(Scene& scene, PhysicsWorld& physics, Character& characte
       Build(scene, physics, character, ragdoll, false, scale, poseLeadTime);
    }
    physics.SetCharacterSuspended(character.entity, true);
-   character.isSimulated = true;
+   character.isFalling = true;
    character.isPowered = false;
    character.isWholeBody = true;
-   character.tone = ragdoll.FallStrength > 0.0f && ragdoll.FallToneTime > 0.0f ? 1.0f : 0.0f;
+   character.tone = GetFallStrength(ragdoll) > 0.0f && ragdoll.FadeTime > 0.0f ? 1.0f : 0.0f;
 }
 
 
@@ -539,7 +554,7 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          character = Character{.entity = entity};
       }
       character.lastUpdate = m_UpdateCount;
-      // Taken now, so that whatever stops this update early (the ragdoll released, not simulated)
+      // Taken now, so that whatever stops this update early (the ragdoll released, or animated)
       // drops them, as ApplyImpulse promises.
       const std::vector<PendingImpulse> impulses = std::exchange(character.impulses, {});
       const std::vector<RagdollBlast> blasts = std::exchange(character.blasts, {});
@@ -552,6 +567,7 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          ragdoll.Recovery = 1.0f;
          ragdoll.Deviation = 0.0f;
          ragdoll.Tone = 0.0f;
+         ragdoll.IsKnockedDown = false;
       };
 
       const Entity skeletonEntity = FindAnimatedSkeleton(scene, entity);
@@ -615,20 +631,24 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          character.bones[i] = ToBonePose(pose.ModelPose[binding.joints[i]], skeletonWorld);
       }
 
-      // A simulated ragdoll whose bodies are gone (destroyed by gameplay, say) is built again.
-      if (character.isSimulated && !physics.HasRagdoll(entity)) {
+      // A falling ragdoll whose bodies are gone (destroyed by gameplay, say) is built again.
+      if (character.isFalling && !physics.HasRagdoll(entity)) {
          Build(scene, physics, character, ragdoll, false, scale);
       }
 
-      // Losing balance: a powered ragdoll knocked too far from the animation falls (see "Powered").
-      if (character.isPowered && !ragdoll.IsSimulated && ragdoll.FallDeviation > 0.0f && character.deviation > ragdoll.FallDeviation) {
-         ragdoll.IsSimulated = true;
+      // Gameplay has got the character up, or never let it fall.
+      if (ragdoll.Mode != RagdollMode::Falling) {
+         ragdoll.IsKnockedDown = false;
+      }
+      // Losing balance: a powered character knocked too far from the animation falls (see "Powered").
+      if (character.isPowered && ragdoll.Mode != RagdollMode::Falling && ragdoll.KnockdownDistance > 0.0f && character.deviation > ragdoll.KnockdownDistance) {
+         KnockDown(ragdoll);
       }
 
-      if (ragdoll.IsSimulated && !character.isSimulated) {
+      if (ragdoll.Mode == RagdollMode::Falling && !character.isFalling) {
          const bool isStartingMoving = earlierPose.size() == pose.ModelPose.size();
          if (isStartingMoving) {
-            // Build new bodies. SwitchOn finds their velocities from previousBones, so put the
+            // Build new bodies. StartFalling finds their velocities from previousBones, so put the
             // earlier pose there.
             physics.DestroyRagdoll(entity);
             character.previousBones.resize(binding.joints.size());
@@ -637,8 +657,8 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
             }
             character.bonesDeltaTime = earlierTime;
          }
-         SwitchOn(scene, physics, character, ragdoll, pose.ModelPose, scale, isStartingMoving ? deltaTime : 0.0f);
-      } else if (!ragdoll.IsSimulated && character.isSimulated) {
+         StartFalling(scene, physics, character, ragdoll, pose.ModelPose, scale, isStartingMoving ? deltaTime : 0.0f);
+      } else if (ragdoll.Mode != RagdollMode::Falling && character.isFalling) {
          physics.SetCharacterSuspended(entity, false);
          if (CharacterController* controller = scene.TryGet<CharacterController>(entity)) {
             controller->VerticalSpeed = 0.0f;
@@ -649,18 +669,18 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
             physics.DestroyRagdoll(entity);
             character.previousBones.clear();
          }
-         character.isSimulated = false;
+         character.isFalling = false;
          character.blendOutTime = ragdoll.BlendOutTime;
-         // Never written, as when switched on and off before a step: there is nothing to blend from.
+         // Never written, as when it fell and got up before a step: there is nothing to blend from.
          if (character.ragdollPose.size() != pose.ModelPose.size()) {
             character.weight = 0.0f;
          }
       }
 
-      if (!character.isSimulated) {
-         // Powered only once fully animated, not while blending out of being simulated (see
-         // "Powered"), and powered until switched off.
-         const bool isPowered = ragdoll.IsPowered && (character.isPowered || character.weight <= 0.0f);
+      if (!character.isFalling) {
+         // Powered only once fully animated, not while blending out of a fall (see "Powered"), and
+         // then until the mode changes.
+         const bool isPowered = ragdoll.Mode == RagdollMode::Powered && (character.isPowered || character.weight <= 0.0f);
          if (character.isPowered && !isPowered) {
             physics.SetRagdollKinematic(entity, true);
             character.isPowered = false;
@@ -669,8 +689,8 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
                character.weight = 0.0f;
             }
          }
-         // Settings that change how the bodies are built take a rebuild, while animated. While
-         // simulated, the bodies are kept as they are.
+         // Settings that change how the bodies are built take a rebuild, while animated. In a
+         // fall, the bodies are kept as they are.
          const bool needsBodies = ragdoll.IsKinematicWhenAnimated || isPowered;
          if (physics.HasRagdoll(entity) && (!needsBodies || character.builtLayer != ragdoll.Layer || character.builtScale != scale)) {
             physics.DestroyRagdoll(entity);
@@ -709,9 +729,9 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          return;
       }
 
-      // Simulated: for the coming steps, each joint's spring towards the animated pose while it
-      // falls with tone, or else the relaxed spring and soft limits (see "Falling with tone").
-      const float fallStrength = std::clamp(ragdoll.FallStrength, 0.0f, 1.0f) * character.tone;
+      // Falling: for the coming steps, each joint's muscles while they last, or else the relaxed
+      // spring and soft limits (see "Falling").
+      const float fallStrength = std::clamp(GetFallStrength(ragdoll), 0.0f, 1.0f) * character.tone;
       std::vector<float> loadFactors;
       if (fallStrength > 0.0f) {
          // The load each joint carries as the body lies now, not as the animation has it: the two
@@ -720,15 +740,16 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          for (uint32_t bone = 0; bone < binding.joints.size(); ++bone) {
             m_Simulated[bone] = physics.GetRagdollBonePose(entity, bone).value_or(character.bones[bone]);
          }
-         loadFactors = FindPoweredLoadFactors(definition, binding, m_Simulated, character.builtScale);
+         loadFactors = FindMuscleLoadFactors(definition, binding, m_Simulated, character.builtScale);
       }
       for (uint32_t bone = 1; bone < definition.bones.size(); ++bone) {
          const RagdollBone& definitionBone = definition.bones[bone];
-         // Toned while the fading spring is stiffer than the relaxed one, so that the hand-over
-         // from one to the other comes where the two are alike, rather than when tone reaches 0.
-         const float tonedHertz = fallStrength > 0.0f ? GetPoweredHertz(definition, bone, fallStrength) * loadFactors[bone] : 0.0f;
-         if (tonedHertz > definition.relaxedHertz) {
-            physics.SetRagdollJointSpring(entity, bone, tonedHertz, definition.poweredDampingRatio * loadFactors[bone]);
+         // The muscles have the joint while their fading spring is stiffer than the relaxed one, so
+         // that the hand-over from one to the other comes where the two are alike, rather than when
+         // tone reaches 0.
+         const float muscleHertz = fallStrength > 0.0f ? GetMuscleHertz(definition, bone, fallStrength) * loadFactors[bone] : 0.0f;
+         if (muscleHertz > definition.relaxedHertz) {
+            physics.SetRagdollJointSpring(entity, bone, muscleHertz, definition.muscleDampingRatio * loadFactors[bone]);
             physics.SetRagdollJointTarget(entity, bone, FindAnimatedTarget(binding, character.bones, bone));
             // No friction, as for a powered joint: it would hold the joint against its spring.
             physics.SetRagdollJointFriction(entity, bone, 0.0f);
@@ -741,7 +762,7 @@ RagdollSystem::UpdateBeforePhysics(Scene& scene, PhysicsWorld& physics, const fl
          }
       }
       ragdoll.Tone = character.tone;
-      character.tone = AdvanceWeight(character.tone, deltaTime, ragdoll.FallToneTime, false);
+      character.tone = AdvanceWeight(character.tone, deltaTime, ragdoll.FadeTime, false);
       ApplyPending(physics, character, id, impulses, blasts);
    });
 
@@ -772,7 +793,7 @@ RagdollSystem::UpdatePowered(PhysicsWorld& physics, Character& character, const 
       character.recovery = std::min(character.recovery, std::clamp(ragdoll.HitStrength, 0.0f, 1.0f));
    }
    const float strength = std::clamp(ragdoll.Strength, 0.0f, 1.0f) * character.recovery;
-   const std::vector<float> loadFactors = FindPoweredLoadFactors(definition, binding, character.bones, character.builtScale);
+   const std::vector<float> loadFactors = FindMuscleLoadFactors(definition, binding, character.bones, character.builtScale);
 
    physics.SetRagdollBoneKinematic(character.entity, 0, true);
    std::vector<bool> isNewlyDynamic(definition.bones.size(), false);
@@ -789,8 +810,8 @@ RagdollSystem::UpdatePowered(PhysicsWorld& physics, Character& character, const 
       // by the bone's own inertia too, so a frequency raised by the factor alone would leave the
       // load damped by only 1 / factor of the ratio asked for, and it would bob.
       const float loadFactor = loadFactors[bone];
-      const float hertz = std::min(GetPoweredHertz(definition, bone, strength) * loadFactor, s_MaxPoweredHertz);
-      physics.SetRagdollJointSpring(character.entity, bone, hertz, definition.poweredDampingRatio * loadFactor);
+      const float hertz = std::min(GetMuscleHertz(definition, bone, strength) * loadFactor, s_MaxMuscleHertz);
+      physics.SetRagdollJointSpring(character.entity, bone, hertz, definition.muscleDampingRatio * loadFactor);
       physics.SetRagdollJointTarget(character.entity, bone, target);
       // No friction, and so no soft limits: friction resists all motion, the animation's too, and
       // a joint the animation holds near its limit would be all but locked. The spring's damping
@@ -843,7 +864,6 @@ RagdollSystem::CarryWithAnimation(PhysicsWorld& physics, Character& character, c
       }
    }
 }
-
 
 
 void
@@ -916,21 +936,21 @@ RagdollSystem::UpdateAfterPhysics(Scene& scene, const PhysicsWorld& physics, con
       }
       const RagdollBinding& binding = *character.binding;
 
-      if (character.isSimulated && physics.HasRagdoll(character.entity)) {
+      if (character.isFalling && physics.HasRagdoll(character.entity)) {
          m_Simulated.resize(binding.joints.size());
          for (uint32_t bone = 0; bone < binding.joints.size(); ++bone) {
             m_Simulated[bone] = *physics.GetRagdollBonePose(character.entity, bone);
          }
          FollowPelvis(scene, physics, character, *ragdoll, m_Simulated[0].position);
 
-         // A character falling with tone still moves the joints that have no body, such as the
-         // fingers, as the animation does. Once the tone is gone they stay as they are.
+         // While its muscles last, a falling character still moves the joints that have no body,
+         // such as the fingers, as the animation does. Once they are spent, those stay as they are.
          if (ragdoll->Tone > 0.0f) {
             ModelToLocal(skeleton, pose->ModelPose, character.takeoverPose);
          }
 
          // The ragdoll's pose: joints with bodies where their bodies are, and the others as they
-         // were, relative to their parents, when the ragdoll took over or its tone ran out.
+         // were, relative to their parents, when the fall started or the muscles were spent.
          const Transform skeletonWorld = scene.ComputeWorldTransform(character.skeletonEntity);
          const std::span<const uint16_t> parents = skeleton.GetParents();
          m_Model.resize(pose->ModelPose.size());
@@ -956,7 +976,7 @@ RagdollSystem::UpdateAfterPhysics(Scene& scene, const PhysicsWorld& physics, con
          WritePoweredPose(scene, physics, character, *ragdoll, *pose, deltaTime);
          ragdoll->Deviation = character.deviation;
          isPoseChanged = true;
-      } else if (!character.isSimulated && character.weight > 0.0f) {
+      } else if (!character.isFalling && character.weight > 0.0f) {
          character.weight = AdvanceWeight(character.weight, deltaTime, character.blendOutTime, false);
          // At zero the pose is animation's, untouched.
          if (character.weight > 0.0f) {
@@ -1102,7 +1122,12 @@ RagdollSystem::StartMoving(Scene& scene, const Entity entity, const std::span<co
    Character& character = GetCharacter(scene, entity);
    character.earlierPose.assign(earlierPose.begin(), earlierPose.end());
    character.earlierTime = elapsed;
-   scene.Get<Ragdoll>(entity).IsSimulated = true;
+   Ragdoll& ragdoll = scene.Get<Ragdoll>(entity);
+   ragdoll.Mode = RagdollMode::Falling;
+   // A blast earlier in the frame may have knocked it down, but this fall is gameplay's own.
+   if (!character.isFalling) {
+      ragdoll.IsKnockedDown = false;
+   }
    return true;
 }
 
@@ -1154,8 +1179,8 @@ RagdollSystem::ApplyBlast(Scene& scene, PhysicsWorld& physics, const RagdollBlas
       if (!isReached) {
          return;
       }
-      if (blast.isSwitchingOn) {
-         ragdoll.IsSimulated = true;
+      if (blast.isSwitchingOn && ragdoll.Mode != RagdollMode::Falling) {
+         KnockDown(ragdoll);
       }
       character.blasts.push_back(blast);
    });

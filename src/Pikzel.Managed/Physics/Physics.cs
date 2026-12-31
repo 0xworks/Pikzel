@@ -122,14 +122,14 @@ public static class Physics {
    }
 
 
-   // A blast from center: throws every dynamic body within radius outwards, and switches on and
-   // throws every ragdoll that has a bone within it, with its limbs tumbling (see
-   // RagdollSystem::ApplyBlast). speed is the speed given at the centre, in metres per second,
+   // A blast from center: throws every dynamic body within radius outwards, and knocks down and
+   // throws every character whose ragdoll has a bone within it, with its limbs tumbling (see
+   // RagdollSystem::ApplyBlast). They fall with their Ragdoll's KnockdownStrength. speed is the speed given at the centre, in metres per second,
    // falling to nothing at radius, the same for light bodies and heavy ones; spin, in radians per
    // second, tips ragdoll bones away from the centre; lift adds upwards to the outward direction,
    // so that a blast on the ground throws things up. Bodies are pushed at once; ragdolls at the
-   // frame's physics step, once their bodies are dynamic. With isSwitchingOn false, only
-   // ragdolls already simulating are thrown.
+   // frame's physics step, once their bodies are dynamic. With isSwitchingOn false, it knocks
+   // nobody down, and pushes only characters that are already Falling, or Powered.
    public static unsafe void Blast(Vector3 center, float radius, float speed, float spin = 4.0f, float lift = 0.5f, uint layerMask = AllLayers, bool isSwitchingOn = true) {
       BlastData data = new() {
          Center = center,

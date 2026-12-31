@@ -292,7 +292,7 @@ public class RagdollScript : Script {
          Vector3 origin = Entity.WorldTranslation + new Vector3(0.0f, 3.0f, 0.0f);
          if (Physics.CastRay(origin, -Vector3.UnitY, 10.0f, out PhysicsHit hit)) {
             Log.Info($"Ragdoll hit={hit.Entity.Name} bone={hit.Bone} name={ragdoll.GetBoneName(hit.Bone)}");
-            ragdoll.IsSimulated = true;
+            ragdoll.Mode = RagdollMode.Falling;
             ragdoll.ApplyImpulse(hit.Bone, new Vector3(0.0f, 0.0f, 10.0f), hit.Point);
          } else {
             Log.Info("Ragdoll miss");
@@ -322,7 +322,7 @@ public class MovingRagdollScript : Script {
       Ragdoll ragdoll = Entity.Get<Ragdoll>();
       bool isShort = ragdoll.StartMoving(earlier.AsSpan(1), 0.01f);
       bool isTimeless = ragdoll.StartMoving(earlier, 0.0f);
-      Log.Info($"Moving short={isShort} timeless={isTimeless} started={ragdoll.StartMoving(earlier, 0.01f)} simulated={ragdoll.IsSimulated}");
+      Log.Info($"Moving short={isShort} timeless={isTimeless} started={ragdoll.StartMoving(earlier, 0.01f)} falling={ragdoll.Mode == RagdollMode.Falling}");
    }
 }
 

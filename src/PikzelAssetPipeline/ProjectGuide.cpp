@@ -73,7 +73,7 @@ If the game is open in the editor, save there first: a file with unsaved changes
 A new scene can start as this file, and be filled in with `PikzelContent add` and `set`:
 
 ```json
-{"format": "Pikzel Scene", "version": 2, "entities": []}
+{"format": "Pikzel Scene", "version": 3, "entities": []}
 ```
 
 To be seen, it needs an entity with a `Camera` and one with a `Light` or `SkyLight`.

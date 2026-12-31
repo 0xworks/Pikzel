@@ -497,8 +497,8 @@ TEST_CASE("Scripts find a ragdoll's bones, push the bone a ray hit, and set off 
                                                   "Ragdoll hit=Character bone=1 name=Spine",
                                                   "Ragdoll posed=True high=True facing=True",
                                                }));
-   // Pushed in the frame it was switched on, before its bodies were dynamic.
-   CHECK(fixture.GetScene().Get<Ragdoll>(character).IsSimulated);
+   // Pushed in the frame it was made to fall, before its bodies were dynamic.
+   CHECK(fixture.GetScene().Get<Ragdoll>(character).Mode == RagdollMode::Falling);
    CHECK(rtm::vector_get_z(fixture.GetPhysics().GetRagdollLinearVelocity(character, 1)) > 0.1f);
 
    // Another, started at a speed of its script's choosing.
@@ -511,7 +511,7 @@ TEST_CASE("Scripts find a ragdoll's bones, push the bone a ray hit, and set off 
    for (int frame = 0; frame < 3; ++frame) {
       fixture.Frame();
    }
-   CHECK_THAT(capture.GetMessages("Moving short"), Equals(std::vector<std::string>{"Moving short=False timeless=False started=True simulated=True"}));
+   CHECK_THAT(capture.GetMessages("Moving short"), Equals(std::vector<std::string>{"Moving short=False timeless=False started=True falling=True"}));
    CHECK_THAT(rtm::vector_get_z(fixture.GetPhysics().GetRagdollLinearVelocity(moving, 0)), WithinAbs(5.0f, 0.1f));
 
    // A blast from a box's -X side throws it along +X, out of reach of the character.

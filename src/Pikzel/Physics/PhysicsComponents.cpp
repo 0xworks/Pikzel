@@ -28,6 +28,12 @@ constexpr std::array s_CharacterMovementValues = {
    EnumValue{"Dynamic", static_cast<int64_t>(CharacterMovement::Dynamic)},
 };
 
+constexpr std::array s_RagdollModeValues = {
+   EnumValue{"Animated", static_cast<int64_t>(RagdollMode::Animated)},
+   EnumValue{"Powered", static_cast<int64_t>(RagdollMode::Powered)},
+   EnumValue{"Falling", static_cast<int64_t>(RagdollMode::Falling)},
+};
+
 constexpr std::array s_ColliderShapeValues = {
    EnumValue{"Box", static_cast<int64_t>(ColliderShape::Box)},
    EnumValue{"Sphere", static_cast<int64_t>(ColliderShape::Sphere)},
@@ -300,24 +306,24 @@ RegisterPhysicsComponents(ComponentRegistry& registry) {
    // components, as a program without physics has no use for it.
    registry.Register<Ragdoll>("Ragdoll")
       .Field<&Ragdoll::Asset>("asset", {.hint = FieldHint::Asset, .assetType = "ragdoll"})
-      .Field<&Ragdoll::IsSimulated>("isSimulated", {.label = "Simulated"})
-      .Field<&Ragdoll::IsKinematicWhenAnimated>("isKinematicWhenAnimated", {.label = "Kinematic When Animated"})
-      .Field<&Ragdoll::BlendInTime>("blendInTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
-      .Field<&Ragdoll::BlendOutTime>("blendOutTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
-      .Field<&Ragdoll::Layer>("layer", {.hint = FieldHint::CollisionLayer})
-      .Field<&Ragdoll::IsPowered>("isPowered", {.label = "Powered"})
-      .Field<&Ragdoll::PoweredMask>("poweredMask", {.hint = FieldHint::Asset, .assetType = "bone mask"})
-      .Field<&Ragdoll::Strength>("strength", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
-      .Field<&Ragdoll::HitStrength>("hitStrength", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
-      .Field<&Ragdoll::RecoveryTime>("recoveryTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
-      .Field<&Ragdoll::FallDeviation>("fallDeviation", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "m"})
-      .Field<&Ragdoll::FallStrength>("fallStrength", {.min = 0.0f, .max = 1.0f, .speed = 0.01f})
-      .Field<&Ragdoll::FallToneTime>("fallToneTime", {.min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
-      .Vector3Field<&Ragdoll::FollowOffset>("followOffset", {.speed = 0.01f, .unit = "m"})
-      .Field<&Ragdoll::Weight>("weight", {.isSaved = false, .isEditable = false})
-      .Field<&Ragdoll::Recovery>("recovery", {.isSaved = false, .isEditable = false})
-      .Field<&Ragdoll::Deviation>("deviation", {.unit = "m", .isSaved = false, .isEditable = false})
-      .Field<&Ragdoll::Tone>("tone", {.isSaved = false, .isEditable = false});
+      .Field<&Ragdoll::Mode>("mode", {.tooltip = "What drives the character.\n\nAnimated: animation has the whole body. The ragdoll only follows along, so that rays can hit its limbs.\n\nPowered: animation still drives the character, but physics moves the bones in Powered Mask, and their muscles pull them towards the animation. A hit makes the character flinch.\n\nFalling: physics has the whole body, which falls limp, or bracing if Strength is above 0.\n\nScripts change this to make the character fall and get up. The engine changes it only to Falling, when the character is knocked down.", .enumValues = s_RagdollModeValues})
+      .Field<&Ragdoll::IsKinematicWhenAnimated>("isKinematicWhenAnimated", {.label = "Kinematic When Animated", .tooltip = "Animated mode: keeps physics bodies on the limbs, following the animation. Then rays hit the limbs, and say which bone they hit.\n\nOff saves the cost of the bodies until the character is powered or falls."})
+      .Field<&Ragdoll::BlendInTime>("blendInTime", {.tooltip = "How long, in seconds, the drawn pose takes to change when the character starts to fall, or goes in or out of Powered.\n\nKeep it short: physics has the body from the first moment, and this only hides the join.", .min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&Ragdoll::BlendOutTime>("blendOutTime", {.tooltip = "How long, in seconds, the drawn pose takes to go from where the body lay back to the animation, when Mode changes from Falling to Animated or Powered.\n\nMake it as long as the start of the get-up clip needs.", .min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&Ragdoll::Layer>("layer", {.tooltip = "The collision layer of the ragdoll's bodies, in every mode.\n\nIt must not collide with the layer of the character's own Character Controller, or the controller would push against the character's limbs. Debris does not.", .hint = FieldHint::CollisionLayer})
+      .Field<&Ragdoll::PoweredMask>("poweredMask", {.tooltip = "Powered mode: the bones that physics moves. They are the mask's joints and every bone below them. The other bones follow the animation exactly.\n\nEmpty is every bone but the pelvis, which always follows the animation, as nothing else would keep the character on its feet.", .hint = FieldHint::Asset, .assetType = "bone mask"})
+      .Field<&Ragdoll::Strength>("strength", {.tooltip = "Powered and Falling modes: how hard the muscles pull towards the animation, from 0 (limp) to 1 (full).\n\nIt multiplies the Muscle Stiffness in the ragdoll file. While falling, the pull also fades to nothing over Fade Time.\n\nA script that makes the character fall sets this first, or in the same frame: 0 to drop limp, about 0.3 to brace. If a hit knocks the character down, Knockdown Strength is used instead.", .min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&Ragdoll::HitStrength>("hitStrength", {.tooltip = "Powered mode: the share of Strength left just after a hit, from 0 to 1. It comes back over Recovery Time.\n\nLower lets a hit throw the limbs further, for a bigger flinch.", .min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&Ragdoll::RecoveryTime>("recoveryTime", {.tooltip = "Powered mode: how long, in seconds, the strength takes to come back after a hit.", .min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Field<&Ragdoll::KnockdownDistance>("knockdownDistance", {.tooltip = "Powered mode: how far, in metres, a hit may throw a bone from its place in the animation before the character is knocked down. The engine then changes Mode to Falling.\n\nA script gets the character up again, by changing Mode back.\n\n0 is never knocked down.", .min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "m"})
+      .Field<&Ragdoll::KnockdownStrength>("knockdownStrength", {.tooltip = "Used in place of Strength when the engine makes the character fall: a hit past Knockdown Distance, or a blast. From 0 (limp) to 1 (full).\n\nIt is separate because a powered character's Strength is usually 1, and one knocked down at full strength would fall stiff as a board. Strength is left as it is, for when the character is up again.", .min = 0.0f, .max = 1.0f, .speed = 0.01f})
+      .Field<&Ragdoll::FadeTime>("fadeTime", {.tooltip = "Falling mode: how long, in seconds, the muscles take to fade from their full pull to nothing. After that the character is limp.\n\nIt does nothing if the strength is 0. At 0 seconds the character is limp at once.", .min = 0.0f, .max = 10.0f, .speed = 0.01f, .unit = "s"})
+      .Vector3Field<&Ragdoll::FollowOffset>("followOffset", {.tooltip = "Falling mode: where the pelvis lies relative to the character's origin, in metres, in the character's own space. Y is ignored.\n\nThe character's Transform follows the pelvis across the ground, keeping this offset. A script sets it to where the get-up clip starts with the pelvis, a frame before it gets the character up, so that the body does not slide.", .speed = 0.01f, .unit = "m"})
+      .Field<&Ragdoll::Weight>("weight", {.tooltip = "How much of the drawn pose is the ragdoll's: 0 is all animation, 1 is all ragdoll.", .isSaved = false, .isEditable = false})
+      .Field<&Ragdoll::Recovery>("recovery", {.tooltip = "Powered mode: the share of Strength in use. It drops to Hit Strength at a hit, and comes back to 1.", .isSaved = false, .isEditable = false})
+      .Field<&Ragdoll::Deviation>("deviation", {.tooltip = "Powered mode: how far, in metres, the bone furthest from its place in the animation is from it. Past Knockdown Distance, the character is knocked down.", .unit = "m", .isSaved = false, .isEditable = false})
+      .Field<&Ragdoll::Tone>("tone", {.tooltip = "Falling mode: the share of the strength left. It goes from 1 to 0 over Fade Time.", .isSaved = false, .isEditable = false})
+      .Field<&Ragdoll::IsKnockedDown>("isKnockedDown", {.label = "Knocked Down", .tooltip = "Falling mode: whether the engine started this fall, by a knockdown or a blast. If so, it has Knockdown Strength rather than Strength.", .isSaved = false, .isEditable = false});
 
    // Like the Ragdoll, FootPlacement is declared in Scene, beside the Animator, and registered
    // here, as it casts its rays through physics.

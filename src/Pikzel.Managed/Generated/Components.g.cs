@@ -721,6 +721,13 @@ public readonly partial struct CharacterController : IComponent<CharacterControl
    }
 }
 
+// The values of Ragdoll.mode.
+public enum RagdollMode {
+   Animated = 0,
+   Powered = 1,
+   Falling = 2,
+}
+
 // The Ragdoll component.
 public readonly partial struct Ragdoll : IComponent<Ragdoll> {
    private const int ComponentIndex = 13;
@@ -742,9 +749,9 @@ public readonly partial struct Ragdoll : IComponent<Ragdoll> {
       set => ComponentAccess.SetAsset(Entity, ComponentIndex, 0, value);
    }
 
-   public bool IsSimulated {
-      get => ComponentAccess.GetBool(Entity, ComponentIndex, 1);
-      set => ComponentAccess.SetBool(Entity, ComponentIndex, 1, value);
+   public RagdollMode Mode {
+      get => (RagdollMode)ComponentAccess.GetEnum(Entity, ComponentIndex, 1);
+      set => ComponentAccess.SetEnum(Entity, ComponentIndex, 1, (long)value);
    }
 
    public bool IsKinematicWhenAnimated {
@@ -770,77 +777,77 @@ public readonly partial struct Ragdoll : IComponent<Ragdoll> {
       set => ComponentAccess.SetUint32(Entity, ComponentIndex, 5, value);
    }
 
-   public bool IsPowered {
-      get => ComponentAccess.GetBool(Entity, ComponentIndex, 6);
-      set => ComponentAccess.SetBool(Entity, ComponentIndex, 6, value);
-   }
-
    // A bone mask asset.
    public AssetId PoweredMask {
-      get => ComponentAccess.GetAsset(Entity, ComponentIndex, 7);
-      set => ComponentAccess.SetAsset(Entity, ComponentIndex, 7, value);
+      get => ComponentAccess.GetAsset(Entity, ComponentIndex, 6);
+      set => ComponentAccess.SetAsset(Entity, ComponentIndex, 6, value);
    }
 
    // Edited from 0 to 1.
    public float Strength {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 8);
-      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 7);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 7, value);
    }
 
    // Edited from 0 to 1.
    public float HitStrength {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 9);
-      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 9, value);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 8);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 8, value);
    }
 
    // In s. Edited from 0 to 10.
    public float RecoveryTime {
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 9);
+      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 9, value);
+   }
+
+   // In m. Edited from 0 to 10.
+   public float KnockdownDistance {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 10);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 10, value);
    }
 
-   // In m. Edited from 0 to 10.
-   public float FallDeviation {
+   // Edited from 0 to 1.
+   public float KnockdownStrength {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 11);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 11, value);
    }
 
-   // Edited from 0 to 1.
-   public float FallStrength {
+   // In s. Edited from 0 to 10.
+   public float FadeTime {
       get => ComponentAccess.GetFloat(Entity, ComponentIndex, 12);
       set => ComponentAccess.SetFloat(Entity, ComponentIndex, 12, value);
    }
 
-   // In s. Edited from 0 to 10.
-   public float FallToneTime {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 13);
-      set => ComponentAccess.SetFloat(Entity, ComponentIndex, 13, value);
-   }
-
    // In m.
    public Vector3 FollowOffset {
-      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 14);
-      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 14, value);
+      get => ComponentAccess.GetVector3(Entity, ComponentIndex, 13);
+      set => ComponentAccess.SetVector3(Entity, ComponentIndex, 13, value);
    }
 
    // Read only: the engine writes it.
    public float Weight {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 15);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 14);
    }
 
    // Read only: the engine writes it.
    public float Recovery {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 16);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 15);
    }
 
    // In m. Read only: the engine writes it.
    public float Deviation {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 17);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 16);
    }
 
    // Read only: the engine writes it.
    public float Tone {
-      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 18);
+      get => ComponentAccess.GetFloat(Entity, ComponentIndex, 17);
+   }
+
+   // Read only: the engine writes it.
+   public bool IsKnockedDown {
+      get => ComponentAccess.GetBool(Entity, ComponentIndex, 18);
    }
 }
 
@@ -2093,24 +2100,24 @@ internal static class ComponentTable {
          ]},
          {"name": "Ragdoll", "fields": [
             {"name":"asset","type":"Guid(Asset)","isEditable":true},
-            {"name":"isSimulated","type":"Bool","isEditable":true},
+            {"name":"mode","type":"Enum(Animated=0,Powered=1,Falling=2)","isEditable":true},
             {"name":"isKinematicWhenAnimated","type":"Bool","isEditable":true},
             {"name":"blendInTime","type":"Float","isEditable":true},
             {"name":"blendOutTime","type":"Float","isEditable":true},
             {"name":"layer","type":"Uint32","isEditable":true},
-            {"name":"isPowered","type":"Bool","isEditable":true},
             {"name":"poweredMask","type":"Guid(Asset)","isEditable":true},
             {"name":"strength","type":"Float","isEditable":true},
             {"name":"hitStrength","type":"Float","isEditable":true},
             {"name":"recoveryTime","type":"Float","isEditable":true},
-            {"name":"fallDeviation","type":"Float","isEditable":true},
-            {"name":"fallStrength","type":"Float","isEditable":true},
-            {"name":"fallToneTime","type":"Float","isEditable":true},
+            {"name":"knockdownDistance","type":"Float","isEditable":true},
+            {"name":"knockdownStrength","type":"Float","isEditable":true},
+            {"name":"fadeTime","type":"Float","isEditable":true},
             {"name":"followOffset","type":"Vector3","isEditable":true},
             {"name":"weight","type":"Float","isEditable":false},
             {"name":"recovery","type":"Float","isEditable":false},
             {"name":"deviation","type":"Float","isEditable":false},
-            {"name":"tone","type":"Float","isEditable":false}
+            {"name":"tone","type":"Float","isEditable":false},
+            {"name":"isKnockedDown","type":"Bool","isEditable":false}
          ]},
          {"name": "FootPlacement", "fields": [
             {"name":"layer","type":"Uint32","isEditable":true},

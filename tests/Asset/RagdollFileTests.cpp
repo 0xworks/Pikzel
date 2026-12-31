@@ -31,8 +31,8 @@ MakeRagdoll() {
    ragdoll.relaxedDampingRatio = 0.9f;
    ragdoll.limitFriction = 20.0f;
    ragdoll.softLimitAngle = 0.25f;
-   ragdoll.poweredHertz = 12.0f;
-   ragdoll.poweredDampingRatio = 0.8f;
+   ragdoll.muscleHertz = 12.0f;
+   ragdoll.muscleDampingRatio = 0.8f;
    ragdoll.bones.push_back({.joint = "Hips", .shape = {.center = {0.0f, 0.05f, 0.0f}, .axis = {1.0f, 0.0f, 0.0f}, .radius = 0.12f, .halfLength = 0.08f, .density = 1050.0f}});
    ragdoll.bones.push_back({
       .joint = "Spine2",
@@ -46,7 +46,7 @@ MakeRagdoll() {
       .shape = {.type = pk::RagdollShapeType::Sphere, .center = {0.0f, 0.1f, 0.02f}, .radius = 0.11f},
       .constraint = {.type = pk::RagdollJointType::Ball, .coneAngle = pk::MaxRagdollConeAngle, .lowerTwistAngle = -pk::MaxRagdollJointAngle, .upperTwistAngle = pk::MaxRagdollJointAngle},
       // A loose neck.
-      .poweredStrength = 0.25f,
+      .muscleStrength = 0.25f,
    });
    ragdoll.bones.push_back({
       .joint = "LeftUpLeg",
@@ -100,10 +100,10 @@ TEST_CASE("Ragdoll files round-trip, keeping their bones' order and only each sh
    CHECK(text.find(R"("lowerTwist")") != std::string::npos);
    CHECK(text.find(R"("relaxedHertz": 0.5)") != std::string::npos);
    CHECK(text.find(R"("softLimitAngle": 0.25)") != std::string::npos);
-   CHECK(text.find(R"("poweredHertz": 12.0)") != std::string::npos);
+   CHECK(text.find(R"("muscleHertz": 12.0)") != std::string::npos);
    // Only the head is driven at other than full strength.
-   CHECK(text.find(R"("poweredStrength": 0.25)") != std::string::npos);
-   CHECK(text.find(R"("poweredStrength")") == text.rfind(R"("poweredStrength")"));
+   CHECK(text.find(R"("muscleStrength": 0.25)") != std::string::npos);
+   CHECK(text.find(R"("muscleStrength")") == text.rfind(R"("muscleStrength")"));
    // Only the shin collides with the other bones.
    CHECK(text.find(R"("selfColliding": true)") != std::string::npos);
    CHECK(text.find(R"("selfColliding")") == text.rfind(R"("selfColliding")"));
@@ -148,7 +148,7 @@ TEST_CASE("Ragdoll files round-trip, keeping their bones' order and only each sh
 
 TEST_CASE("Ragdoll files written by hand take defaults and have their axes normalised", "[asset][ragdoll]") {
    const pk::RagdollSource source = pk::ParseRagdollSource(R"({
-      "format": "Pikzel Ragdoll", "version": 1,
+      "format": "Pikzel Ragdoll", "version": 2,
       "bones": [
          {"name": "Hips", "radius": 0.2},
          {"name": "Spine", "parent": "Hips", "shape": "capsule", "axis": [0, 3, 4],
@@ -177,16 +177,35 @@ TEST_CASE("Ragdoll files written by hand take defaults and have their axes norma
 }
 
 
+TEST_CASE("A version 1 ragdoll file keeps its muscles' settings, which had other names", "[asset][ragdoll]") {
+   const std::string bones = R"([
+      {"name": "Hips", "shape": "sphere", "radius": 0.1},
+      {"name": "Spine", "parent": "Hips", "shape": "sphere", "radius": 0.1, "constraint": {"kind": "ball"}, "poweredStrength": 0.25}
+   ])";
+   const pk::RagdollSource source = pk::ParseRagdollSource(R"({"format": "Pikzel Ragdoll", "version": 1, "poweredHertz": 12.0, "poweredDampingRatio": 0.8, "bones": )" + bones + "}");
+   CHECK(source.ragdoll.muscleHertz == 12.0f);
+   CHECK(source.ragdoll.muscleDampingRatio == 0.8f);
+   REQUIRE(source.ragdoll.bones.size() == 2);
+   CHECK(source.ragdoll.bones[1].muscleStrength == 0.25f);
+
+   // Saved, it is a version 2 file, with today's names.
+   const std::string text = pk::WriteRagdollSource(source);
+   CHECK(text.find(R"("version": 2)") != std::string::npos);
+   CHECK(text.find("powered") == std::string::npos);
+   CHECK(pk::ParseRagdollSource(text) == source);
+}
+
+
 TEST_CASE("Ragdoll files that are not, or are of fields of the wrong type, are rejected", "[asset][ragdoll]") {
    const auto parse = [](const std::string& bones) {
-      return pk::ParseRagdollSource(std::format(R"({{"format": "Pikzel Ragdoll", "version": 1, "bones": {}}})", bones));
+      return pk::ParseRagdollSource(std::format(R"({{"format": "Pikzel Ragdoll", "version": 2, "bones": {}}})", bones));
    };
    CHECK_THROWS_AS(pk::ParseRagdollSource("not json"), std::runtime_error);
    CHECK_THROWS_AS(pk::ParseRagdollSource(R"({"format": "Pikzel Bone Mask", "version": 1})"), std::runtime_error);
-   CHECK_THROWS_AS(pk::ParseRagdollSource(R"({"format": "Pikzel Ragdoll", "version": 2})"), std::runtime_error);
+   CHECK_THROWS_AS(pk::ParseRagdollSource(R"({"format": "Pikzel Ragdoll", "version": 3})"), std::runtime_error);
    CHECK_THROWS_AS(pk::ParseRagdollSource(R"({"format": "Pikzel Ragdoll"})"), std::runtime_error);
-   CHECK_THROWS_AS(pk::ParseRagdollSource(R"({"format": "Pikzel Ragdoll", "version": 1, "skeleton": "nonsense"})"), std::runtime_error);
-   CHECK_THROWS_AS(pk::ParseRagdollSource(R"({"format": "Pikzel Ragdoll", "version": 1, "jointFriction": "lots"})"), std::runtime_error);
+   CHECK_THROWS_AS(pk::ParseRagdollSource(R"({"format": "Pikzel Ragdoll", "version": 2, "skeleton": "nonsense"})"), std::runtime_error);
+   CHECK_THROWS_AS(pk::ParseRagdollSource(R"({"format": "Pikzel Ragdoll", "version": 2, "jointFriction": "lots"})"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"({"name": "Hips"})"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"([{"shape": "capsule"}])"), std::runtime_error);
    CHECK_THROWS_AS(parse(R"([{"name": "Hips", "shape": "cylinder"}])"), std::runtime_error);
@@ -289,13 +308,13 @@ TEST_CASE("Ragdolls with bad bones, parents, sizes or limits are rejected", "[as
          ragdoll.softLimitAngle = -0.1f;
       });
       CheckRejected([](pk::RagdollDefinition& ragdoll) {
-         ragdoll.poweredHertz = -1.0f;
+         ragdoll.muscleHertz = -1.0f;
       });
       CheckRejected([](pk::RagdollDefinition& ragdoll) {
-         ragdoll.poweredDampingRatio = s_NaN;
+         ragdoll.muscleDampingRatio = s_NaN;
       });
       CheckRejected([](pk::RagdollDefinition& ragdoll) {
-         ragdoll.bones[2].poweredStrength = -0.5f;
+         ragdoll.bones[2].muscleStrength = -0.5f;
       });
    }
    SECTION("Bad cone axes and relaxed rotations") {
@@ -379,7 +398,7 @@ TEST_CASE("Ragdoll assets round-trip through compiled asset files, and damaged o
 
 TEST_CASE("Errors in a ragdoll bone's constraint name the bone and the field", "[asset][ragdoll]") {
    const auto parse = [](const std::string& constraint) {
-      return pk::ParseRagdollSource(std::format(R"({{"format": "Pikzel Ragdoll", "version": 1, "bones": [{{"name": "Hips"}}, {{"name": "Spine", "parent": "Hips", "constraint": {}}}]}})", constraint));
+      return pk::ParseRagdollSource(std::format(R"({{"format": "Pikzel Ragdoll", "version": 2, "bones": [{{"name": "Hips"}}, {{"name": "Spine", "parent": "Hips", "constraint": {}}}]}})", constraint));
    };
    CHECK_THROWS_WITH(parse(R"({"coneAngle": "wide"})"), "'coneAngle' of the constraint of bone 'Spine' must be a number");
    CHECK_THROWS_WITH(parse(R"({"axis": [0, 1]})"), "'axis' of the constraint of bone 'Spine' must be an array of 3 numbers");

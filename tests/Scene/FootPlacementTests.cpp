@@ -473,11 +473,11 @@ TEST_CASE("Feet stay placed while a ragdoll has only the upper body, and are lef
 
    // Reeling, and as the reel blends back to the animation.
    scene.Get<pk::Ragdoll>(fixture.character).PoweredMask = upperBodyId;
-   scene.Get<pk::Ragdoll>(fixture.character).IsPowered = true;
+   scene.Get<pk::Ragdoll>(fixture.character).Mode = pk::RagdollMode::Powered;
    fixture.Run(30);
    REQUIRE(scene.Get<pk::Ragdoll>(fixture.character).Weight == 1.0f);
    checkPlaced();
-   scene.Get<pk::Ragdoll>(fixture.character).IsPowered = false;
+   scene.Get<pk::Ragdoll>(fixture.character).Mode = pk::RagdollMode::Animated;
    fixture.Run(2);
    REQUIRE(scene.Get<pk::Ragdoll>(fixture.character).Weight > 0.0f);
    checkPlaced();
@@ -485,14 +485,14 @@ TEST_CASE("Feet stay placed while a ragdoll has only the upper body, and are lef
    // With a leg simulated, placement gives way.
    fixture.Run(30);
    scene.Get<pk::Ragdoll>(fixture.character).PoweredMask = leftLegId;
-   scene.Get<pk::Ragdoll>(fixture.character).IsPowered = true;
+   scene.Get<pk::Ragdoll>(fixture.character).Mode = pk::RagdollMode::Powered;
    fixture.Run(30);
    REQUIRE(scene.Get<pk::Ragdoll>(fixture.character).Weight == 1.0f);
    CHECK(fixture.GetPlacement().GroundedLegCount == 0);
    CHECK_THAT(fixture.GetHeight(s_Hips), WithinAbs(0.95f, 1e-3f));
 
    // So it does for a limp one, and comes back only as that blends out.
-   scene.Get<pk::Ragdoll>(fixture.character).IsSimulated = true;
+   scene.Get<pk::Ragdoll>(fixture.character).Mode = pk::RagdollMode::Falling;
    fixture.Run(30);
    CHECK(fixture.GetPlacement().GroundedLegCount == 0);
 }

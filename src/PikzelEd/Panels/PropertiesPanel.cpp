@@ -1,6 +1,7 @@
 #include "PikzelEd/Panels/PropertiesPanel.h"
 #include "Pikzel/Animation/AnimationGraphInstance.h"
 #include "Pikzel/Asset/PrimitiveMeshes.h"
+#include "Pikzel/Core/Assert.h"
 #include "Pikzel/Core/Filesystem.h"
 #include "Pikzel/Core/Reflection.h"
 #include "Pikzel/Physics/CollisionLayers.h"
@@ -14,6 +15,7 @@
 #include "Pikzel/Scene/Components/SkyLight.h"
 #include "Pikzel/Scene/Components/Light.h"
 #include "Pikzel/Scene/Components/MeshInstance.h"
+#include "Pikzel/Scene/Components/Ragdoll.h"
 #include "Pikzel/Scene/Components/SkeletonPose.h"
 #include "Pikzel/Scene/Components/Socket.h"
 #include "Pikzel/Scene/MeshBounds.h"
@@ -44,6 +46,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
@@ -714,6 +717,9 @@ PropertiesPanel::DrawComponent(const ComponentDescription& description, void* co
    if (description.type == typeid(CharacterController)) {
       return DrawCharacterController(description, *static_cast<CharacterController*>(component), context);
    }
+   if (description.type == typeid(Ragdoll)) {
+      return DrawRagdoll(description, *static_cast<Ragdoll*>(component), context);
+   }
    if (description.type == typeid(Script)) {
       return DrawScript(*static_cast<Script*>(component), context);
    }
@@ -905,46 +911,118 @@ PropertiesPanel::DrawFields(const ComponentDescription& description, void* compo
       return result;
    }
    for (const FieldDescription& field : description.fields) {
-      if (IsHiddenReading(field, context)) {
-         continue;
-      }
-      // For the rows drawn here rather than by DrawField, which sets it itself. Not a list's: its
-      // first row is its first element's.
-      Widgets::SetNextRowTooltip(field.type == FieldType::List ? std::string_view() : field.settings.tooltip);
-      if (field.type != FieldType::List) {
-         MarkRow(field.name);
-      }
-      if (field.type == FieldType::Id && field.settings.hint == FieldHint::Entity && field.settings.isEditable) {
-         const ScopedId id(field.label.c_str());
-         Widgets::Row(field.label.c_str());
-         const bool isChanged = ChooseEntity(field.Get<Id>(component), context.scene);
-         result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
-         continue;
-      }
-      if (field.type == FieldType::Uint32 && field.settings.hint == FieldHint::CollisionLayer && field.settings.isEditable) {
-         result |= DrawCollisionLayer(field.label.c_str(), field.Get<uint32_t>(component), context.collisionLayers);
-         continue;
-      }
-      if (field.type == FieldType::String && field.settings.hint == FieldHint::ScriptClass && field.settings.isEditable) {
-         result |= DrawScriptClassRow(field.label.c_str(), field.Get<std::string>(component), context);
-         continue;
-      }
-      if (field.type == FieldType::List && field.settings.isEditable) {
-         result |= DrawListField(field, component, context);
-      } else {
-         result |= DrawFieldOrJoint(field, component, context);
-      }
-      // A field the prefab instance overrides is tinted with the accent (its last row, for a list).
-      if (std::ranges::contains(m_OverriddenFields, field.name)) {
-         ImVec4 tint = Theme::Accent;
-         tint.w = 0.25f;
-         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(tint));
-      }
-      if (const FieldComparison* comparison = m_DrawnComparison != nullptr ? m_DrawnComparison->FindField(field.name) : nullptr; comparison != nullptr && comparison->unsharedCount > 0) {
-         Widgets::Row("");
-         DrawUnsharedNote(field.name);
+      if (!IsHiddenReading(field, context)) {
+         result |= DrawFieldRow(field, component, context);
       }
    }
+   return result;
+}
+
+
+EditResult
+PropertiesPanel::DrawFieldRow(const FieldDescription& field, void* component, const EditorContext& context) {
+   EditResult result;
+   // For the rows drawn here rather than by DrawField, which sets it itself. Not a list's: its
+   // first row is its first element's.
+   Widgets::SetNextRowTooltip(field.type == FieldType::List ? std::string_view() : field.settings.tooltip);
+   if (field.type != FieldType::List) {
+      MarkRow(field.name);
+   }
+   if (field.type == FieldType::Id && field.settings.hint == FieldHint::Entity && field.settings.isEditable) {
+      const ScopedId id(field.label.c_str());
+      Widgets::Row(field.label.c_str());
+      const bool isChanged = ChooseEntity(field.Get<Id>(component), context.scene);
+      return EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
+   }
+   if (field.type == FieldType::Uint32 && field.settings.hint == FieldHint::CollisionLayer && field.settings.isEditable) {
+      return DrawCollisionLayer(field.label.c_str(), field.Get<uint32_t>(component), context.collisionLayers);
+   }
+   if (field.type == FieldType::String && field.settings.hint == FieldHint::ScriptClass && field.settings.isEditable) {
+      return DrawScriptClassRow(field.label.c_str(), field.Get<std::string>(component), context);
+   }
+   if (field.type == FieldType::List && field.settings.isEditable) {
+      result |= DrawListField(field, component, context);
+   } else {
+      result |= DrawFieldOrJoint(field, component, context);
+   }
+   // A field the prefab instance overrides is tinted with the accent (its last row, for a list).
+   if (std::ranges::contains(m_OverriddenFields, field.name)) {
+      ImVec4 tint = Theme::Accent;
+      tint.w = 0.25f;
+      ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(tint));
+   }
+   if (const FieldComparison* comparison = m_DrawnComparison != nullptr ? m_DrawnComparison->FindField(field.name) : nullptr; comparison != nullptr && comparison->unsharedCount > 0) {
+      Widgets::Row("");
+      DrawUnsharedNote(field.name);
+   }
+   return result;
+}
+
+
+// A Ragdoll's fields, in groups, without those that do nothing in its mode. With several entities
+// selected, the mode is the active one's.
+EditResult
+PropertiesPanel::DrawRagdoll(const ComponentDescription& description, Ragdoll& ragdoll, const EditorContext& context) {
+   EditResult result;
+   const auto drawGroup = [&](const char* heading, const std::initializer_list<std::string_view> fields) {
+      ImGui::SeparatorText(heading);
+      if (const PropertyTable table(heading); table) {
+         for (const std::string_view name : fields) {
+            // Tools and scripts find the fields by the same names (see RegisterPhysicsComponents).
+            const FieldDescription* const field = description.FindField(name);
+            PKZL_CORE_ASSERT(field != nullptr, "The Ragdoll has no field '{}'", name);
+            result |= DrawFieldRow(*field, &ragdoll, context);
+         }
+      }
+   };
+   // The fields of a fall the engine starts, from either of the modes it can start one in. Muscles
+   // that start with no strength have nothing to fade.
+   const auto drawKnockdown = [&](const std::initializer_list<std::string_view> fields) {
+      drawGroup("When Knocked Down", fields);
+      if (ragdoll.KnockdownStrength > 0.0f) {
+         if (const PropertyTable table("KnockdownFade"); table) {
+            result |= DrawFieldRow(*description.FindField("fadeTime"), &ragdoll, context);
+         }
+      }
+   };
+
+   if (const PropertyTable table("Ragdoll"); table) {
+      result |= DrawFieldRow(*description.FindField("asset"), &ragdoll, context);
+      result |= DrawFieldRow(*description.FindField("mode"), &ragdoll, context);
+   }
+   switch (ragdoll.Mode) {
+      case RagdollMode::Animated:
+         drawGroup("Animated", {"isKinematicWhenAnimated"});
+         drawKnockdown({"knockdownStrength"});
+         break;
+      case RagdollMode::Powered:
+         drawGroup("Powered", {"poweredMask", "strength", "hitStrength", "recoveryTime"});
+         drawKnockdown({"knockdownDistance", "knockdownStrength"});
+         break;
+      case RagdollMode::Falling:
+         if (ragdoll.IsKnockedDown) {
+            drawGroup("Falling", {"knockdownStrength", "fadeTime", "followOffset"});
+         } else {
+            drawGroup("Falling", {"strength", "fadeTime", "followOffset"});
+         }
+         break;
+   }
+   drawGroup("All Modes", {"blendInTime", "blendOutTime", "layer"});
+   if (context.isPlaying) {
+      switch (ragdoll.Mode) {
+         case RagdollMode::Animated:
+            drawGroup("Now", {"weight"});
+            break;
+         case RagdollMode::Powered:
+            drawGroup("Now", {"weight", "recovery", "deviation"});
+            break;
+         case RagdollMode::Falling:
+            drawGroup("Now", {"weight", "tone", "isKnockedDown"});
+            break;
+      }
+   }
+   const ScopedColor color(ImGuiCol_Text, Theme::TextMuted);
+   ImGui::TextWrapped("Settings that only other modes use are hidden.");
    return result;
 }
 

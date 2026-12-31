@@ -329,6 +329,8 @@ target_sources(
       Scene/Scene.cpp
       Scene/SceneComponents.h
       Scene/SceneComponents.cpp
+      Scene/SceneMigration.h
+      Scene/SceneMigration.cpp
       Scene/SceneSerializer.h
       Scene/SceneSerializer.cpp
       Scene/World.h

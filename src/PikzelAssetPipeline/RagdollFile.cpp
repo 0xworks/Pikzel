@@ -26,7 +26,10 @@ namespace {
 using Json = nlohmann::ordered_json;
 
 constexpr std::string_view s_Format = "Pikzel Ragdoll";
-constexpr int64_t s_Version = 1;
+//  2: what a ragdoll's muscles are made of is named so: "muscleHertz", "muscleDampingRatio" and
+//     "muscleStrength", rather than "poweredHertz" and so on. Version 1 files are read by the old
+//     names.
+constexpr int64_t s_Version = 2;
 
 // Indexed by RagdollShapeType and RagdollJointType.
 constexpr std::array<std::string_view, 3> s_ShapeNames = {"capsule", "sphere", "box"};
@@ -201,7 +204,7 @@ private:
 
 
 RagdollBone
-ReadBone(const Json& json, const std::size_t index) {
+ReadBone(const Json& json, const std::size_t index, const int64_t version) {
    RagdollBone bone;
    const std::string where = std::format("bone {}", index);
    const FieldReader reader(json, where);
@@ -231,6 +234,7 @@ ReadBone(const Json& json, const std::size_t index) {
    if (!bone.parent.empty() && constraint == nullptr) {
       throw std::runtime_error(std::format("{} has a parent, but no constraint holding it there", boneWhere));
    }
+   const std::string_view strengthKey = version < 2 ? "poweredStrength" : "muscleStrength";
    if (constraint != nullptr) {
       const FieldReader joint(*constraint, std::format("the constraint of bone '{}'", bone.joint));
       RagdollJoint& limits = bone.constraint;
@@ -247,11 +251,11 @@ ReadBone(const Json& json, const std::size_t index) {
       joint.ReadFloat("lowerAngle", limits.lowerAngle);
       joint.ReadFloat("upperAngle", limits.upperAngle);
       fields.ReadUnit("relaxedRotation", bone.relaxedRotation);
-      fields.ReadFloat("poweredStrength", bone.poweredStrength);
+      fields.ReadFloat(strengthKey, bone.muscleStrength);
    } else if (fields.Find("relaxedRotation") != nullptr) {
       throw std::runtime_error(std::format("{} has a relaxed rotation, but no parent to relax towards", boneWhere));
-   } else if (fields.Find("poweredStrength") != nullptr) {
-      throw std::runtime_error(std::format("{} has a powered strength, but no joint to drive", boneWhere));
+   } else if (fields.Find(strengthKey) != nullptr) {
+      throw std::runtime_error(std::format("{} has a muscle strength, but no joint for the muscles to move", boneWhere));
    }
    return bone;
 }
@@ -277,8 +281,8 @@ WriteRagdollSource(const RagdollSource& source) {
          if (bone.relaxedRotation != RagdollBone{}.relaxedRotation) {
             json["relaxedRotation"] = ToJsonNumbers(bone.relaxedRotation);
          }
-         if (bone.poweredStrength != RagdollBone{}.poweredStrength) {
-            json["poweredStrength"] = ToJsonNumber(bone.poweredStrength);
+         if (bone.muscleStrength != RagdollBone{}.muscleStrength) {
+            json["muscleStrength"] = ToJsonNumber(bone.muscleStrength);
          }
       }
       bones.push_back(std::move(json));
@@ -292,8 +296,8 @@ WriteRagdollSource(const RagdollSource& source) {
       {"relaxedDampingRatio", ToJsonNumber(source.ragdoll.relaxedDampingRatio)},
       {"limitFriction", ToJsonNumber(source.ragdoll.limitFriction)},
       {"softLimitAngle", ToJsonNumber(source.ragdoll.softLimitAngle)},
-      {"poweredHertz", ToJsonNumber(source.ragdoll.poweredHertz)},
-      {"poweredDampingRatio", ToJsonNumber(source.ragdoll.poweredDampingRatio)},
+      {"muscleHertz", ToJsonNumber(source.ragdoll.muscleHertz)},
+      {"muscleDampingRatio", ToJsonNumber(source.ragdoll.muscleDampingRatio)},
       {"bones", std::move(bones)},
    };
    return WriteJsonText(json);
@@ -318,7 +322,8 @@ ParseRagdollSource(const std::string_view text) {
       throw std::runtime_error("it is not a ragdoll file");
    }
    const auto versionField = json.find("version");
-   if (const int64_t version = versionField != json.end() && versionField->is_number_integer() ? versionField->get<int64_t>() : 0; version < 1 || version > s_Version) {
+   const int64_t version = versionField != json.end() && versionField->is_number_integer() ? versionField->get<int64_t>() : 0;
+   if (version < 1 || version > s_Version) {
       throw std::runtime_error(std::format("version {} is not supported (this engine reads up to version {})", version, s_Version));
    }
 
@@ -336,14 +341,14 @@ ParseRagdollSource(const std::string_view text) {
    root.ReadFloat("relaxedDampingRatio", source.ragdoll.relaxedDampingRatio);
    root.ReadFloat("limitFriction", source.ragdoll.limitFriction);
    root.ReadFloat("softLimitAngle", source.ragdoll.softLimitAngle);
-   root.ReadFloat("poweredHertz", source.ragdoll.poweredHertz);
-   root.ReadFloat("poweredDampingRatio", source.ragdoll.poweredDampingRatio);
+   root.ReadFloat(version < 2 ? "poweredHertz" : "muscleHertz", source.ragdoll.muscleHertz);
+   root.ReadFloat(version < 2 ? "poweredDampingRatio" : "muscleDampingRatio", source.ragdoll.muscleDampingRatio);
    if (const Json* bones = root.Find("bones")) {
       if (!bones->is_array()) {
          throw std::runtime_error("'bones' must be an array of bones");
       }
       for (std::size_t i = 0; i < bones->size(); ++i) {
-         source.ragdoll.bones.push_back(ReadBone((*bones)[i], i));
+         source.ragdoll.bones.push_back(ReadBone((*bones)[i], i, version));
       }
    }
    try {

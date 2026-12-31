@@ -124,8 +124,8 @@ CheckRagdollDefinition(const RagdollDefinition& definition) {
    checkNotNegative(definition.relaxedDampingRatio, "relaxed spring's damping ratio");
    checkNotNegative(definition.limitFriction, "limit friction");
    checkNotNegative(definition.softLimitAngle, "soft limit angle");
-   checkNotNegative(definition.poweredHertz, "powered spring's frequency");
-   checkNotNegative(definition.poweredDampingRatio, "powered spring's damping ratio");
+   checkNotNegative(definition.muscleHertz, "muscles' spring's frequency");
+   checkNotNegative(definition.muscleDampingRatio, "muscles' spring's damping ratio");
    // The joints of the bones checked so far: a parent must be among them.
    std::unordered_set<std::string_view> declared;
    for (const RagdollBone& bone : definition.bones) {
@@ -149,8 +149,8 @@ CheckRagdollDefinition(const RagdollDefinition& definition) {
          if (!IsUnitLength(bone.relaxedRotation)) {
             throw std::invalid_argument(std::format("bone '{}' has a relaxed rotation that is not a unit quaternion", bone.joint));
          }
-         if (!(bone.poweredStrength >= 0.0f) || !std::isfinite(bone.poweredStrength)) {
-            throw std::invalid_argument(std::format("bone '{}' has a powered strength of {}, which must not be negative", bone.joint, bone.poweredStrength));
+         if (!(bone.muscleStrength >= 0.0f) || !std::isfinite(bone.muscleStrength)) {
+            throw std::invalid_argument(std::format("bone '{}' has a muscle strength of {}, which must not be negative", bone.joint, bone.muscleStrength));
          }
       }
       CheckShape(bone.shape, bone.joint);

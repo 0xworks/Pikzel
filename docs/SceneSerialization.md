@@ -168,11 +168,19 @@ registry.Register<SkyLight>("SkyLight")
 
 `ComponentRegistry::Find` accepts a former name as well as the current one, so the loader reads an `"Environment"` key into a `SkyLight` with no code of its own for the rename. Saving always writes the current name, so a scene moves to the new name the next time it is saved. Because the lookup is shared, anything else that finds components by a name read from outside the program, such as a script assembly's component table, follows the rename too. A former name stays reserved: registering another component under it would make old files mean something else, so `Register` refuses it.
 
-This needs no new `version`: older engines skip the new name as an unknown component, as they would any component added since. Renaming a *field* has no such mechanism yet; no field has needed it.
+This needs no new `version`: older engines skip the new name as an unknown component, as they would any component added since. A renamed *field* needs a new version instead (see below).
+
+### Renaming a field, or changing what it means
+
+`MigrateScene` (`Scene/SceneMigration.h`) changes the text of an older file into today's before any component is read. It works on the JSON, so the component's code knows only its current fields. Scene files, prefabs, the editor and the content tool all go through it, and a file is written in the new form the next time it is saved.
+
+Version 3 is the first to need it. A `Ragdoll` had two switches, `isSimulated` and `isPowered`, and now has one `mode`; `fallDeviation` became `knockdownDistance` and `fallToneTime` became `fadeTime`. `fallStrength` became `knockdownStrength`, for a character that is knocked down, and is also the `strength` of one that was saved falling. The fields a prefab instance overrides are listed by name, so those names are changed too. Two old settings have no exact equivalent, and loading logs a warning naming the entity: both switches on, and a `fallStrength` that a script used for its own falls, since such a script now sets `Strength` itself.
+
+The version goes up so that an older engine refuses the file with a clear message, rather than skipping fields it does not know and losing settings.
 
 ### Version 1 scenes
 
-Before the asset system, a `MeshInstance` recorded a model file path and a mesh index. Scene files are now at version 2. A version 1 file still loads, but its `MeshInstance`s are skipped, with one warning saying how many: turning a path and index into an id would need the project's asset database while loading, which the loader deliberately does not depend on, and few version 1 scenes exist. Entities, names, transforms and lights load as before.
+Before the asset system, a `MeshInstance` recorded a model file path and a mesh index. A version 1 file still loads, but its `MeshInstance`s are skipped, with one warning saying how many: turning a path and index into an id would need the project's asset database while loading, which the loader deliberately does not depend on, and few version 1 scenes exist. Entities, names, transforms and lights load as before.
 
 ## Not yet
 

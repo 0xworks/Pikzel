@@ -142,7 +142,7 @@ MakeDefinition() {
 
 // A heavier upper body, of a grown man's proportions: a waist and a chest, each with a bone of its
 // own, holding up the head and arm. Each joint carries several times what its own bone weighs, and
-// the waist's the most, so its spring is raised the furthest (see FindPoweredLoadFactors). The one arm
+// the waist's the most, so its spring is raised the furthest (see FindMuscleLoadFactors). The one arm
 // is as heavy as two.
 pk::RagdollDefinition
 MakeHeavyDefinition() {
@@ -262,6 +262,14 @@ struct RagdollFixture {
 };
 
 
+// Makes the character fall, with nothing holding its joints.
+void
+GoLimp(pk::Ragdoll& ragdoll) {
+   ragdoll.Strength = 0.0f;
+   ragdoll.Mode = pk::RagdollMode::Falling;
+}
+
+
 void
 CheckSamePose(const std::span<const rtm::vqvf> a, const std::span<const rtm::vqvf> b, const float tolerance) {
    REQUIRE(a.size() == b.size());
@@ -338,8 +346,8 @@ TEST_CASE("A ragdoll that cannot be bound to its skeleton is reported once, and 
    CHECK_FALSE(fixture.world.GetPhysics().HasRagdoll(fixture.character));
    CHECK(log.Count("cannot be used on skeleton") == 1);
 
-   // Switched on, it still has none, and the pose stays animation's.
-   fixture.GetRagdoll().IsSimulated = true;
+   // Falling, it still has none, and the pose stays animation's.
+   GoLimp(fixture.GetRagdoll());
    fixture.Run(5);
    CHECK_FALSE(fixture.world.GetPhysics().HasRagdoll(fixture.character));
    CHECK(fixture.GetRagdoll().Weight == 0.0f);
@@ -356,10 +364,9 @@ TEST_CASE("A ragdoll with no bones is reported once, and not built", "[scene][ra
    fixture.Run(5);
    CHECK_FALSE(fixture.world.GetPhysics().HasRagdoll(fixture.character));
 
-   // Switched on, or powered, it still has none, and the pose stays animation's.
+   // Falling, or powered, it still has none, and the pose stays animation's.
    const bool isPowered = GENERATE(true, false);
-   fixture.GetRagdoll().IsPowered = isPowered;
-   fixture.GetRagdoll().IsSimulated = !isPowered;
+   fixture.GetRagdoll().Mode = isPowered ? pk::RagdollMode::Powered : pk::RagdollMode::Falling;
    fixture.Run(5);
    CHECK_FALSE(fixture.world.GetPhysics().HasRagdoll(fixture.character));
    CHECK(fixture.GetRagdoll().Weight == 0.0f);
@@ -384,11 +391,11 @@ TEST_CASE("A kinematic ragdoll follows the animated pose, and writes back the po
    CHECK_THAT(rtm::vector_get_x(foreArm->position), WithinAbs(0.48f, 1e-4f));
    CHECK_THAT(rtm::vector_get_y(foreArm->position), WithinAbs(1.5f, 1e-4f));
 
-   // Switched on while paused, with no blend, the bodies have not moved, so the pose written from
+   // Made to fall while paused, with no blend, the bodies have not moved, so the pose written from
    // them is the pose they were following: joints with bodies from the bodies, the others (Root,
    // Chest, LeftHand) from where they were relative to their parents.
    fixture.world.SetPaused(true);
-   fixture.GetRagdoll().IsSimulated = true;
+   GoLimp(fixture.GetRagdoll());
    fixture.GetRagdoll().BlendInTime = 0.0f;
    fixture.Run(1);
    CHECK_FALSE(physics.IsRagdollKinematic(fixture.character));
@@ -415,8 +422,8 @@ TEST_CASE("Switching a ragdoll on mid-run keeps the momentum the limbs had", "[s
    run(20);
    CHECK(fixture.world.GetPhysics().HasRagdoll(fixture.character) == isKinematicWhenAnimated);
 
-   // Switched on in a frame in which it is still running.
-   fixture.GetRagdoll().IsSimulated = true;
+   // Made to fall in a frame in which it is still running.
+   GoLimp(fixture.GetRagdoll());
    run(1);
    const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
    REQUIRE(physics.HasRagdoll(fixture.character));
@@ -442,6 +449,7 @@ TEST_CASE("A ragdoll started moving has the speed it is given, and is drawn in i
    RagdollFixture fixture(MakeDefinition(), 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
    fixture.GetRagdoll().IsKinematicWhenAnimated = isKinematicWhenAnimated;
    fixture.GetRagdoll().BlendInTime = 0.0f;
+   fixture.GetRagdoll().Strength = 0.0f;
    fixture.Run(20);
    // Teleport the character in the frame it starts, which must not count as speed, and start part
    // way between two physics steps.
@@ -459,7 +467,7 @@ TEST_CASE("A ragdoll started moving has the speed it is given, and is drawn in i
    fixture.Run(1, startTime);
 
    const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
-   CHECK(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Mode == pk::RagdollMode::Falling);
    for (uint32_t bone = 0; bone < MakeDefinition().bones.size(); ++bone) {
       CAPTURE(bone);
       const rtm::vector4f velocity = physics.GetRagdollLinearVelocity(fixture.character, bone);
@@ -485,6 +493,7 @@ TEST_CASE("A ragdoll started turning keeps its turn, and its joints together", "
    CAPTURE(startTime);
    RagdollFixture fixture(MakeDefinition(), 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
    fixture.GetRagdoll().BlendInTime = 0.0f;
+   fixture.GetRagdoll().Strength = 0.0f;
    fixture.Run(5);
    const std::vector<rtm::vqvf> pose = fixture.GetPose();
    constexpr float turnSpeed = 4.0f;
@@ -522,10 +531,10 @@ TEST_CASE("A ragdoll is not started moving from a pose or time that makes no sen
    }
    CHECK_FALSE(ragdolls.StartMoving(fixture.GetScene(), fixture.character, std::span(earlier).first(1), 0.01f));
    CHECK_FALSE(ragdolls.StartMoving(fixture.GetScene(), pk::Entity{}, earlier, 0.01f));
-   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Mode != pk::RagdollMode::Falling);
 
    // Falling already, it goes on as it was.
-   fixture.GetRagdoll().IsSimulated = true;
+   GoLimp(fixture.GetRagdoll());
    fixture.Run(5);
    for (rtm::vqvf& joint : earlier) {
       joint.translation = rtm::vector_sub(joint.translation, rtm::vector_set(1.0f, 0.0f, 0.0f));
@@ -544,7 +553,7 @@ TEST_CASE("A simulated ragdoll suspends the character's controller, and blending
    CHECK_FALSE(physics.IsCharacterSuspended(fixture.character));
 
    // It falls in a heap: the character follows the pelvis, on the ground.
-   fixture.GetRagdoll().IsSimulated = true;
+   GoLimp(fixture.GetRagdoll());
    fixture.Run(1);
    CHECK(physics.IsCharacterSuspended(fixture.character));
    CHECK(fixture.GetRagdoll().Weight > 0.0f);
@@ -563,7 +572,7 @@ TEST_CASE("A simulated ragdoll suspends the character's controller, and blending
 
    // Switched off, animation blends back over a quarter of a second, and ends on its own pose,
    // to the bit; the bodies follow it again, and the controller is back.
-   fixture.GetRagdoll().IsSimulated = false;
+   fixture.GetRagdoll().Mode = pk::RagdollMode::Animated;
    fixture.GetRagdoll().BlendOutTime = 0.25f;
    fixture.Run(1);
    CHECK_FALSE(physics.IsCharacterSuspended(fixture.character));
@@ -578,7 +587,7 @@ TEST_CASE("A simulated ragdoll suspends the character's controller, and blending
 
 TEST_CASE("A simulated ragdoll's character follows the pelvis at FollowOffset, turned with the character", "[scene][ragdoll]") {
    RagdollFixture fixture;
-   fixture.GetRagdoll().IsSimulated = true;
+   GoLimp(fixture.GetRagdoll());
    fixture.Run(120);
    const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
    const auto offsetFromPelvis = [&] {
@@ -614,7 +623,7 @@ TEST_CASE("Soft limits slow a joint as it nears its limit", "[scene][ragdoll]") 
       RagdollFixture fixture(definition, 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
       pk::Ragdoll& ragdoll = fixture.GetRagdoll();
       ragdoll.IsKinematicWhenAnimated = false;
-      ragdoll.IsSimulated = true;
+      GoLimp(ragdoll);
       fixture.Run(1);
       pk::PhysicsWorld& physics = fixture.world.GetPhysics();
       physics.ApplyRagdollAngularImpulse(fixture.character, s_ForeArmBone, rtm::vector_set(0.0f, -0.06f, 0.0f));
@@ -650,9 +659,9 @@ TEST_CASE("Ragdolls give exactly the same results on any number of threads", "[s
    const auto play = [](const uint32_t threadCount) {
       RagdollFixture fixture(MakeDefinition(), threadCount);
       fixture.Run(10);
-      fixture.GetRagdoll().IsSimulated = true;
+      GoLimp(fixture.GetRagdoll());
       fixture.Run(60);
-      fixture.GetRagdoll().IsSimulated = false;
+      fixture.GetRagdoll().Mode = pk::RagdollMode::Animated;
       fixture.Run(10);
       return fixture.GetPose();
    };
@@ -684,7 +693,7 @@ TEST_CASE("A ragdoll's bones are found by their joints' names, from its asset", 
 }
 
 
-TEST_CASE("Impulses reach a ragdoll switched on in the same frame, and are dropped if it is not simulating", "[scene][ragdoll]") {
+TEST_CASE("Impulses reach a ragdoll made to fall in the same frame, and are dropped if it is animated", "[scene][ragdoll]") {
    const bool isKinematicWhenAnimated = GENERATE(true, false);
    CAPTURE(isKinematicWhenAnimated);
    // High in the air, so that only the impulse moves it sideways. Without kinematic bodies while
@@ -696,19 +705,19 @@ TEST_CASE("Impulses reach a ragdoll switched on in the same frame, and are dropp
    const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
    const rtm::vector4f push = rtm::vector_set(0.0f, 0.0f, 20.0f);
 
-   SECTION("Switched on and pushed in the same frame") {
-      fixture.GetRagdoll().IsSimulated = true;
+   SECTION("Made to fall and pushed in the same frame") {
+      GoLimp(fixture.GetRagdoll());
       ragdolls.ApplyImpulse(fixture.GetScene(), fixture.character, s_HipsBone, push);
       // A bone it does not have is passed over.
       ragdolls.ApplyImpulse(fixture.GetScene(), fixture.character, 99, push);
       fixture.Run(1);
       CHECK(rtm::vector_get_z(physics.GetRagdollLinearVelocity(fixture.character, s_HipsBone)) > 0.2f);
    }
-   SECTION("Pushed while animated, then switched on") {
+   SECTION("Pushed while animated, then made to fall") {
       ragdolls.ApplyImpulse(fixture.GetScene(), fixture.character, s_HipsBone, push);
       ragdolls.ApplyAngularImpulse(fixture.GetScene(), fixture.character, s_HipsBone, push);
       fixture.Run(1);
-      fixture.GetRagdoll().IsSimulated = true;
+      GoLimp(fixture.GetRagdoll());
       fixture.Run(1);
       CHECK_THAT(rtm::vector_get_z(physics.GetRagdollLinearVelocity(fixture.character, s_HipsBone)), WithinAbs(0.0f, 0.01f));
       CHECK(rtm::vector_length3(physics.GetRagdollAngularVelocity(fixture.character, s_HipsBone)) < 0.01f);
@@ -716,7 +725,7 @@ TEST_CASE("Impulses reach a ragdoll switched on in the same frame, and are dropp
 }
 
 
-TEST_CASE("A blast throws bodies at once, and switches on and throws the ragdolls it reaches", "[scene][ragdoll]") {
+TEST_CASE("A blast throws bodies at once, and knocks down and throws the ragdolls it reaches", "[scene][ragdoll]") {
    RagdollFixture fixture(MakeDefinition(), 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
    // A box beside the character, and one out of reach, both held in the air.
    const auto makeBox = [&](const rtm::vector4f position) {
@@ -739,7 +748,7 @@ TEST_CASE("A blast throws bodies at once, and switches on and throws the ragdoll
       CHECK(rtm::vector_get_x(boxVelocity) > 2.0f);
       CHECK(rtm::vector_get_y(boxVelocity) > 0.5f);
       CHECK(rtm::vector_length3(physics.GetLinearVelocity(farBox)) < 1e-4f);
-      CHECK(fixture.GetRagdoll().IsSimulated);
+      CHECK(fixture.GetRagdoll().Mode == pk::RagdollMode::Falling);
 
       fixture.Run(1);
       // The ragdoll is thrown away from the centre (+Z), and its limbs tumble.
@@ -751,7 +760,7 @@ TEST_CASE("A blast throws bodies at once, and switches on and throws the ragdoll
       gentle.isSwitchingOn = false;
       fixture.world.GetRagdolls().ApplyBlast(fixture.GetScene(), physics, gentle);
       fixture.Run(1);
-      CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+      CHECK(fixture.GetRagdoll().Mode != pk::RagdollMode::Falling);
    }
    SECTION("A blast out of reach, or on other layers, does nothing to the ragdoll") {
       pk::RagdollBlast far = blast;
@@ -760,7 +769,7 @@ TEST_CASE("A blast throws bodies at once, and switches on and throws the ragdoll
       pk::RagdollBlast otherLayers = blast;
       otherLayers.layerMask = ~(1u << fixture.GetRagdoll().Layer);
       fixture.world.GetRagdolls().ApplyBlast(fixture.GetScene(), physics, otherLayers);
-      CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+      CHECK(fixture.GetRagdoll().Mode != pk::RagdollMode::Falling);
    }
 }
 
@@ -793,14 +802,14 @@ TEST_CASE("A powered ragdoll simulates the bones its mask chooses, and those bel
 
 TEST_CASE("A powered bone's spring frequency is the ragdoll's, scaled by the bone's strength and the character's", "[scene][ragdoll][powered]") {
    pk::RagdollDefinition definition = MakeDefinition();
-   definition.poweredHertz = 10.0f;
-   definition.bones[s_ForeArmBone].poweredStrength = 0.5f;
-   CHECK_THAT(pk::GetPoweredHertz(definition, s_SpineBone, 1.0f), WithinAbs(10.0f, 1e-5f));
-   CHECK_THAT(pk::GetPoweredHertz(definition, s_SpineBone, 0.25f), WithinAbs(2.5f, 1e-5f));
-   CHECK_THAT(pk::GetPoweredHertz(definition, s_ForeArmBone, 1.0f), WithinAbs(5.0f, 1e-5f));
-   CHECK_THAT(pk::GetPoweredHertz(definition, s_ForeArmBone, 0.5f), WithinAbs(2.5f, 1e-5f));
-   CHECK(pk::GetPoweredHertz(definition, s_SpineBone, 0.0f) == 0.0f);
-   CHECK(pk::GetPoweredHertz(definition, s_SpineBone, -1.0f) == 0.0f);
+   definition.muscleHertz = 10.0f;
+   definition.bones[s_ForeArmBone].muscleStrength = 0.5f;
+   CHECK_THAT(pk::GetMuscleHertz(definition, s_SpineBone, 1.0f), WithinAbs(10.0f, 1e-5f));
+   CHECK_THAT(pk::GetMuscleHertz(definition, s_SpineBone, 0.25f), WithinAbs(2.5f, 1e-5f));
+   CHECK_THAT(pk::GetMuscleHertz(definition, s_ForeArmBone, 1.0f), WithinAbs(5.0f, 1e-5f));
+   CHECK_THAT(pk::GetMuscleHertz(definition, s_ForeArmBone, 0.5f), WithinAbs(2.5f, 1e-5f));
+   CHECK(pk::GetMuscleHertz(definition, s_SpineBone, 0.0f) == 0.0f);
+   CHECK(pk::GetMuscleHertz(definition, s_SpineBone, -1.0f) == 0.0f);
 }
 
 
@@ -813,7 +822,7 @@ TEST_CASE("A powered bone's spring is raised for the load it carries", "[scene][
    for (uint32_t bone = 0; bone < definition.bones.size(); ++bone) {
       bones.push_back(*fixture.world.GetPhysics().GetRagdollBonePose(fixture.character, bone));
    }
-   const std::vector<float> factors = pk::FindPoweredLoadFactors(definition, binding, bones, 1.0f);
+   const std::vector<float> factors = pk::FindMuscleLoadFactors(definition, binding, bones, 1.0f);
    REQUIRE(factors.size() == definition.bones.size());
    CHECK(factors[s_HipsBone] == 1.0f);
 
@@ -831,7 +840,7 @@ TEST_CASE("A powered bone's spring is raised for the load it carries", "[scene][
 
    // Poses that do not match the bones scale nothing.
    bones.pop_back();
-   CHECK(pk::FindPoweredLoadFactors(definition, binding, bones, 1.0f) == std::vector<float>(definition.bones.size(), 1.0f));
+   CHECK(pk::FindMuscleLoadFactors(definition, binding, bones, 1.0f) == std::vector<float>(definition.bones.size(), 1.0f));
 }
 
 
@@ -842,8 +851,8 @@ TEST_CASE("A powered ragdoll stays with a character that walks and turns", "[sce
    // about 0.17 m here, and fall; with them, about 0.11 m.
    RagdollFixture fixture;
    pk::Ragdoll& ragdoll = fixture.GetRagdoll();
-   ragdoll.IsPowered = true;
-   ragdoll.FallDeviation = 0.15f;
+   ragdoll.Mode = pk::RagdollMode::Powered;
+   ragdoll.KnockdownDistance = 0.15f;
    fixture.Run(30);
    constexpr float speed = 3.0f;
    constexpr float turnRate = 2.0f * std::numbers::pi_v<float>;
@@ -856,7 +865,7 @@ TEST_CASE("A powered ragdoll stays with a character that walks and turns", "[sce
       fixture.Run(1);
       furthest = std::max(furthest, fixture.GetRagdoll().Deviation);
    }
-   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Mode != pk::RagdollMode::Falling);
    CHECK(furthest < 0.13f);
 
    // Stopping dead, the upper body swings on past the animation and back, and must settle at once,
@@ -887,7 +896,7 @@ TEST_CASE("A powered ragdoll holds a still pose for as long as it is powered", "
    }
    fixture.Run(5);
    pk::Ragdoll& ragdoll = fixture.GetRagdoll();
-   ragdoll.IsPowered = true;
+   ragdoll.Mode = pk::RagdollMode::Powered;
    ragdoll.PoweredMask = s_UpperBodyMaskId;
    // Time to sag onto its springs.
    fixture.Run(60);
@@ -914,7 +923,7 @@ TEST_CASE("A small jump in the animation moves a powered ragdoll no more in shor
    RagdollFixture fixture;
    pk::Ragdoll& ragdoll = fixture.GetRagdoll();
    fixture.Run(5);
-   ragdoll.IsPowered = true;
+   ragdoll.Mode = pk::RagdollMode::Powered;
    ragdoll.PoweredMask = s_UpperBodyMaskId;
    fixture.Run(60);
    constexpr float frameTime = FrameTime / static_cast<float>(framesPerStep);
@@ -935,23 +944,26 @@ TEST_CASE("A character put somewhere else without its ragdoll's bodies is powere
    // next, before physics has taken a step.
    RagdollFixture fixture;
    pk::Ragdoll& ragdoll = fixture.GetRagdoll();
-   const bool wasSimulated = GENERATE(true, false);
-   CAPTURE(wasSimulated);
+   const bool wasFalling = GENERATE(true, false);
+   CAPTURE(wasFalling);
    ragdoll.PoweredMask = s_UpperBodyMaskId;
    ragdoll.BlendOutTime = 0.0f;
    fixture.Run(5);
-   ragdoll.IsSimulated = wasSimulated;
-   ragdoll.IsPowered = !wasSimulated;
+   if (wasFalling) {
+      GoLimp(ragdoll);
+   } else {
+      ragdoll.Mode = pk::RagdollMode::Powered;
+   }
    fixture.Run(60);
    constexpr float frameTime = FrameTime / 16.0f;
-   ragdoll.IsSimulated = false;
-   ragdoll.IsPowered = false;
+   ragdoll.Mode = pk::RagdollMode::Animated;
    ragdoll.IsKinematicWhenAnimated = false;
    fixture.GetScene().Get<pk::Transform>(fixture.character).Translation = rtm::vector_set(3.0f, 0.0f, 0.0f);
    fixture.Run(1, frameTime);
    ragdoll.IsKinematicWhenAnimated = true;
    ragdoll.BlendInTime = 0.0f;
-   ragdoll.IsPowered = true;
+   ragdoll.Strength = 1.0f;
+   ragdoll.Mode = pk::RagdollMode::Powered;
    float furthest = 0.0f;
    for (int frame = 0; frame < 480; ++frame) {
       fixture.Run(1, frameTime);
@@ -972,7 +984,7 @@ TEST_CASE("A powered ragdoll follows the animated pose with its simulated bones,
    const rtm::vector4f animatedHead = fixture.GetJointPosition("Head");
 
    pk::Ragdoll& ragdoll = fixture.GetRagdoll();
-   ragdoll.IsPowered = true;
+   ragdoll.Mode = pk::RagdollMode::Powered;
    ragdoll.PoweredMask = s_UpperBodyMaskId;
    fixture.Run(90);
    const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
@@ -981,7 +993,7 @@ TEST_CASE("A powered ragdoll follows the animated pose with its simulated bones,
    CHECK_FALSE(physics.IsRagdollBoneKinematic(fixture.character, s_ForeArmBone));
    CHECK(physics.IsRagdollBoneKinematic(fixture.character, s_UpLegBone));
    CHECK(physics.IsRagdollBoneKinematic(fixture.character, s_LegBone));
-   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Mode != pk::RagdollMode::Falling);
    CHECK(fixture.GetRagdoll().Weight == 1.0f);
    CHECK(fixture.GetRagdoll().Recovery == 1.0f);
    // Close to the animation: within a couple of centimetres, which a stiff spring sags under the
@@ -996,10 +1008,10 @@ TEST_CASE("A powered ragdoll follows the animated pose with its simulated bones,
    fixture.Run(90);
    CHECK(rtm::vector_get_y(fixture.GetJointPosition("LeftHand")) < rtm::vector_get_y(animatedHand) - 0.1f);
    CHECK(fixture.GetRagdoll().Deviation > 0.1f);
-   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Mode != pk::RagdollMode::Falling);
 
    // Switched off, the bones follow the animation again, and the pose blends back to it exactly.
-   ragdoll.IsPowered = false;
+   ragdoll.Mode = pk::RagdollMode::Animated;
    ragdoll.BlendInTime = 0.1f;
    fixture.Run(1);
    CHECK(physics.IsRagdollKinematic(fixture.character));
@@ -1014,7 +1026,7 @@ TEST_CASE("A hit gives way, then the powered ragdoll recovers its strength and r
    RagdollFixture fixture;
    fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = s_PoseClipId;
    pk::Ragdoll& ragdoll = fixture.GetRagdoll();
-   ragdoll.IsPowered = true;
+   ragdoll.Mode = pk::RagdollMode::Powered;
    ragdoll.HitStrength = 0.1f;
    ragdoll.RecoveryTime = 0.5f;
    fixture.Run(60);
@@ -1034,7 +1046,7 @@ TEST_CASE("A hit gives way, then the powered ragdoll recovers its strength and r
    CHECK(furthest > 0.03f);
    CHECK(fixture.GetRagdoll().Recovery > 0.1f);
    CHECK(fixture.GetRagdoll().Recovery < 1.0f);
-   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Mode != pk::RagdollMode::Falling);
 
    // Half a second to recover, and a little more to settle.
    fixture.Run(60);
@@ -1071,7 +1083,7 @@ TEST_CASE("A blast reaches a ragdoll powered in the same frame, as the character
    // Powered, blasted from in front and thrown back (-Z) in one frame. The upper body must not
    // carry on at the speed it ran at while it followed the animation: thrown back with the
    // character, and further by the blast, its strength given way.
-   ragdoll.IsPowered = true;
+   ragdoll.Mode = pk::RagdollMode::Powered;
    const rtm::vector4f head = fixture.GetJointPosition("Head");
    const pk::RagdollBlast blast{.center = rtm::vector_add(head, rtm::vector_set(0.0f, 0.0f, 1.0f)), .radius = 3.0f, .speed = 5.0f, .isSwitchingOn = false};
    const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
@@ -1086,7 +1098,7 @@ TEST_CASE("A blast reaches a ragdoll powered in the same frame, as the character
    // Behind the animated head, which recoils too.
    const rtm::vector4f animatedHead = rtm::vector_add(head, rtm::vector_set(0.0f, 0.0f, -2.0f * 5.0f * FrameTime));
    CHECK(rtm::vector_get_z(fixture.GetJointPosition("Head")) < rtm::vector_get_z(animatedHead) - 0.03f);
-   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Mode != pk::RagdollMode::Falling);
 }
 
 
@@ -1094,22 +1106,22 @@ TEST_CASE("A powered ragdoll knocked too far from the animation loses its balanc
    RagdollFixture fixture;
    fixture.GetScene().Add<pk::CharacterController>(fixture.character);
    pk::Ragdoll& ragdoll = fixture.GetRagdoll();
-   ragdoll.IsPowered = true;
-   ragdoll.FallDeviation = 0.3f;
+   ragdoll.Mode = pk::RagdollMode::Powered;
+   ragdoll.KnockdownDistance = 0.3f;
    fixture.Run(30);
    const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
    REQUIRE_FALSE(physics.IsRagdollKinematic(fixture.character));
-   CHECK_FALSE(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Mode != pk::RagdollMode::Falling);
 
-   // A hard shove to the head, enough to throw it past FallDeviation: the ragdoll goes limp, every
+   // A hard shove to the head, enough to throw it past KnockdownDistance: the ragdoll goes limp, every
    // bone dynamic, the controller suspended, with its head thrown well back.
    fixture.world.GetRagdolls().ApplyImpulse(fixture.GetScene(), fixture.character, s_HeadBone, rtm::vector_set(0.0f, 0.0f, -100.0f));
    int frames = 0;
-   while (!fixture.GetRagdoll().IsSimulated && frames < 30) {
+   while (fixture.GetRagdoll().Mode != pk::RagdollMode::Falling && frames < 30) {
       fixture.Run(1);
       ++frames;
    }
-   CHECK(fixture.GetRagdoll().IsSimulated);
+   CHECK(fixture.GetRagdoll().Mode == pk::RagdollMode::Falling);
    fixture.Run(1);
    CHECK(physics.IsCharacterSuspended(fixture.character));
    for (uint32_t bone = 0; bone < MakeDefinition().bones.size(); ++bone) {
@@ -1119,7 +1131,7 @@ TEST_CASE("A powered ragdoll knocked too far from the animation loses its balanc
    CHECK(rtm::vector_get_z(physics.GetRagdollBonePose(fixture.character, s_HeadBone)->position) < -0.15f);
 
    // Got up again, it is powered again only once animation has the whole pose back.
-   ragdoll.IsSimulated = false;
+   ragdoll.Mode = pk::RagdollMode::Powered;
    ragdoll.BlendOutTime = 0.25f;
    fixture.Run(1);
    CHECK(physics.IsRagdollKinematic(fixture.character));
@@ -1130,44 +1142,173 @@ TEST_CASE("A powered ragdoll knocked too far from the animation loses its balanc
 }
 
 
-TEST_CASE("A ragdoll falling with tone holds the animated pose at first, then goes limp", "[scene][ragdoll][powered]") {
+TEST_CASE("A powered ragdoll that is knocked down falls with its Knockdown Strength, and one that is made to fall with its Strength", "[scene][ragdoll][powered]") {
+   RagdollFixture fixture;
+   pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+   ragdoll.Mode = pk::RagdollMode::Powered;
+   ragdoll.KnockdownDistance = 0.3f;
+   const float knockdownStrength = GENERATE(0.0f, 0.5f);
+   CAPTURE(knockdownStrength);
+   ragdoll.KnockdownStrength = knockdownStrength;
+   fixture.Run(30);
+   REQUIRE(ragdoll.Mode == pk::RagdollMode::Powered);
+   // How stiff the falling character's elbow is: how far a flick turns it.
+   const auto flick = [&] {
+      pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+      const float before = physics.GetRagdollJointAngles(fixture.character, s_ForeArmBone)->hingeAngle;
+      physics.ApplyRagdollAngularImpulse(fixture.character, s_ForeArmBone, rtm::vector_set(0.0f, -0.08f, 0.0f));
+      fixture.Run(4);
+      return std::abs(physics.GetRagdollJointAngles(fixture.character, s_ForeArmBone)->hingeAngle - before);
+   };
+
+   SECTION("Knocked down, it uses Knockdown Strength, and keeps its Strength") {
+      fixture.world.GetRagdolls().ApplyImpulse(fixture.GetScene(), fixture.character, s_HeadBone, rtm::vector_set(0.0f, 0.0f, -100.0f));
+      for (int frame = 0; frame < 30 && ragdoll.Mode != pk::RagdollMode::Falling; ++frame) {
+         fixture.Run(1);
+      }
+      REQUIRE(ragdoll.Mode == pk::RagdollMode::Falling);
+      CHECK(ragdoll.IsKnockedDown);
+      CHECK_THAT(ragdoll.Tone, WithinAbs(knockdownStrength > 0.0f ? 1.0f : 0.0f, 1e-6f));
+      CHECK(ragdoll.Strength == 1.0f);
+
+      // Setting Falling again, as a script that takes the fall over might, changes nothing.
+      ragdoll.Mode = pk::RagdollMode::Falling;
+      fixture.Run(1);
+      CHECK(ragdoll.IsKnockedDown);
+
+      // One change of mode has it up and powered, as it was. The next fall is its own.
+      ragdoll.BlendOutTime = 0.1f;
+      ragdoll.Mode = pk::RagdollMode::Powered;
+      fixture.Run(30);
+      CHECK(ragdoll.Mode == pk::RagdollMode::Powered);
+      CHECK_FALSE(ragdoll.IsKnockedDown);
+      CHECK_FALSE(fixture.world.GetPhysics().IsRagdollBoneKinematic(fixture.character, s_SpineBone));
+      CHECK(ragdoll.Deviation < 0.05f);
+      ragdoll.Mode = pk::RagdollMode::Falling;
+      fixture.Run(1);
+      CHECK_FALSE(ragdoll.IsKnockedDown);
+      CHECK(ragdoll.Tone == 1.0f);
+   }
+   SECTION("Made to fall, it uses Strength") {
+      ragdoll.Mode = pk::RagdollMode::Falling;
+      fixture.Run(1);
+      CHECK_FALSE(ragdoll.IsKnockedDown);
+      CHECK(ragdoll.Tone == 1.0f);
+      const float stiff = flick();
+      fixture.Run(120);
+      // Its muscles spent, the same flick turns the elbow much further.
+      CHECK(ragdoll.Tone == 0.0f);
+      CAPTURE(stiff);
+      CHECK(flick() > 3.0f * stiff);
+   }
+}
+
+
+TEST_CASE("A blast makes a ragdoll fall with its Knockdown Strength, unless gameplay made it fall first", "[scene][ragdoll]") {
+   RagdollFixture fixture(MakeDefinition(), 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
+   pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+   ragdoll.Mode = GENERATE(pk::RagdollMode::Animated, pk::RagdollMode::Powered);
+   fixture.Run(5);
+   const pk::RagdollBlast blast{.center = rtm::vector_set(0.0f, 20.5f, -2.0f), .radius = 5.0f, .speed = 10.0f};
+   const auto applyBlast = [&] {
+      fixture.world.GetRagdolls().ApplyBlast(fixture.GetScene(), fixture.world.GetPhysics(), blast);
+   };
+
+   SECTION("Blasted, it is limp, though its Strength is full") {
+      applyBlast();
+      fixture.Run(1);
+      CHECK(ragdoll.Mode == pk::RagdollMode::Falling);
+      CHECK(ragdoll.IsKnockedDown);
+      CHECK(ragdoll.Tone == 0.0f);
+   }
+   SECTION("Already falling, it keeps its Strength") {
+      ragdoll.Mode = pk::RagdollMode::Falling;
+      applyBlast();
+      fixture.Run(1);
+      CHECK_FALSE(ragdoll.IsKnockedDown);
+      CHECK(ragdoll.Tone == 1.0f);
+   }
+   SECTION("StartMoving in the same frame takes the fall over") {
+      applyBlast();
+      const std::vector<rtm::vqvf> pose = fixture.GetPose();
+      REQUIRE(fixture.world.GetRagdolls().StartMoving(fixture.GetScene(), fixture.character, pose, 0.01f));
+      fixture.Run(1);
+      CHECK(ragdoll.Mode == pk::RagdollMode::Falling);
+      CHECK_FALSE(ragdoll.IsKnockedDown);
+      CHECK(ragdoll.Tone == 1.0f);
+   }
+}
+
+
+TEST_CASE("A ragdoll goes between any two of its modes, blending the pose", "[scene][ragdoll][powered]") {
+   RagdollFixture fixture;
+   fixture.GetScene().Add<pk::CharacterController>(fixture.character);
+   pk::Ragdoll& ragdoll = fixture.GetRagdoll();
+   ragdoll.BlendInTime = 0.1f;
+   ragdoll.BlendOutTime = 0.2f;
+   const pk::PhysicsWorld& physics = fixture.world.GetPhysics();
+   const pk::RagdollMode from = GENERATE(pk::RagdollMode::Animated, pk::RagdollMode::Powered, pk::RagdollMode::Falling);
+   const pk::RagdollMode to = GENERATE(pk::RagdollMode::Animated, pk::RagdollMode::Powered, pk::RagdollMode::Falling);
+   CAPTURE(static_cast<int>(from), static_cast<int>(to));
+   ragdoll.Mode = from;
+   fixture.Run(30);
+   CHECK(ragdoll.Weight == (from == pk::RagdollMode::Animated ? 0.0f : 1.0f));
+
+   ragdoll.Mode = to;
+   fixture.Run(1);
+   if (from == pk::RagdollMode::Falling && to == pk::RagdollMode::Powered) {
+      // Getting up: nothing is simulated until the animation has the whole pose.
+      CHECK(ragdoll.Weight > 0.0f);
+      CHECK(ragdoll.Weight < 1.0f);
+      CHECK(physics.IsRagdollKinematic(fixture.character));
+   }
+   fixture.Run(30);
+   CHECK(ragdoll.Mode == to);
+   CHECK(ragdoll.Weight == (to == pk::RagdollMode::Animated ? 0.0f : 1.0f));
+   CHECK(physics.IsCharacterSuspended(fixture.character) == (to == pk::RagdollMode::Falling));
+   CHECK(physics.IsRagdollBoneKinematic(fixture.character, s_HipsBone) == (to != pk::RagdollMode::Falling));
+   CHECK(physics.IsRagdollBoneKinematic(fixture.character, s_SpineBone) == (to == pk::RagdollMode::Animated));
+}
+
+
+TEST_CASE("A ragdoll that falls with strength holds the animated pose at first, then goes limp", "[scene][ragdoll][powered]") {
    // In the air, the animation bending the elbow 1 rad, the forearm is flung towards its limit as
-   // the ragdoll is switched on. Limp, it carries on to the limit; with tone, its spring pulls it
+   // the character starts to fall. Limp, it carries on to the limit; with strength, its muscles pull it
    // back to the animated bend. Little friction, so that only the spring holds it.
-   const auto fling = [](const float fallStrength) {
+   const auto fling = [](const float strength) {
       pk::RagdollDefinition definition = MakeDefinition();
       definition.jointFriction = 0.05f;
       RagdollFixture fixture(definition, 0, false, rtm::vector_set(0.0f, 20.0f, 0.0f));
       fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = s_PoseClipId;
       fixture.Run(5);
       pk::Ragdoll& ragdoll = fixture.GetRagdoll();
-      ragdoll.FallStrength = fallStrength;
-      ragdoll.FallToneTime = 1.0f;
-      ragdoll.IsSimulated = true;
+      ragdoll.Strength = strength;
+      ragdoll.FadeTime = 1.0f;
+      ragdoll.Mode = pk::RagdollMode::Falling;
       fixture.Run(1);
-      CHECK_THAT(fixture.GetRagdoll().Tone, WithinAbs(fallStrength > 0.0f ? 1.0f : 0.0f, 1e-6f));
+      CHECK_THAT(fixture.GetRagdoll().Tone, WithinAbs(strength > 0.0f ? 1.0f : 0.0f, 1e-6f));
       pk::PhysicsWorld& physics = fixture.world.GetPhysics();
       physics.ApplyRagdollAngularImpulse(fixture.character, s_ForeArmBone, rtm::vector_set(0.0f, -0.08f, 0.0f));
       fixture.Run(20);
       const float angle = physics.GetRagdollJointAngles(fixture.character, s_ForeArmBone)->hingeAngle;
-      // The tone fades over the second, and is gone after it.
-      CHECK(fixture.GetRagdoll().Tone < (fallStrength > 0.0f ? 1.0f : 1e-6f));
+      // The strength fades over the second, and is gone after it.
+      CHECK(fixture.GetRagdoll().Tone < (strength > 0.0f ? 1.0f : 1e-6f));
       fixture.Run(45);
       CHECK(fixture.GetRagdoll().Tone == 0.0f);
       return angle;
    };
    const float limp = fling(0.0f);
-   const float toned = fling(0.5f);
-   CAPTURE(limp, toned);
+   const float braced = fling(0.5f);
+   CAPTURE(limp, braced);
    CHECK(std::abs(limp - 1.0f) > 0.5f);
-   CHECK(std::abs(toned - 1.0f) < 0.2f);
+   CHECK(std::abs(braced - 1.0f) < 0.2f);
 }
 
 
-TEST_CASE("Joints without a body follow the animation while a ragdoll falls with tone, then stay", "[scene][ragdoll]") {
+TEST_CASE("Joints without a body follow the animation while a falling ragdoll has strength, then stay", "[scene][ragdoll]") {
    // LeftHand has no body. The clip that turns it starts only once the ragdoll has the pose.
-   const bool hasTone = GENERATE(false, true);
-   CAPTURE(hasTone);
+   const bool isBracing = GENERATE(false, true);
+   CAPTURE(isBracing);
    RagdollFixture fixture;
    constexpr pk::AssetId handClipId{.High = 7, .Low = 77};
    const rtm::quatf turn = rtm::quat_from_axis_angle(rtm::vector_set(0.0f, 0.0f, 1.0f), 0.8f);
@@ -1184,22 +1325,22 @@ TEST_CASE("Joints without a body follow the animation while a ragdoll falls with
    };
    fixture.Run(5);
    pk::Ragdoll& ragdoll = fixture.GetRagdoll();
-   ragdoll.FallStrength = hasTone ? 0.2f : 0.0f;
-   ragdoll.FallToneTime = 0.5f;
-   ragdoll.IsSimulated = true;
+   ragdoll.Strength = isBracing ? 0.2f : 0.0f;
+   ragdoll.FadeTime = 0.5f;
+   ragdoll.Mode = pk::RagdollMode::Falling;
    fixture.Run(1);
    CHECK_THAT(getHandAngle(), WithinAbs(0.0f, 1e-2f));
 
    fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = handClipId;
    fixture.Run(20);
-   CHECK_THAT(getHandAngle(), WithinAbs(hasTone ? 0.8f : 0.0f, 1e-2f));
+   CHECK_THAT(getHandAngle(), WithinAbs(isBracing ? 0.8f : 0.0f, 1e-2f));
 
-   // With the tone gone, it no longer follows.
+   // With the strength gone, it no longer follows.
    fixture.Run(20);
    REQUIRE(fixture.GetRagdoll().Tone == 0.0f);
    fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = {};
    fixture.Run(10);
-   CHECK_THAT(getHandAngle(), WithinAbs(hasTone ? 0.8f : 0.0f, 1e-2f));
+   CHECK_THAT(getHandAngle(), WithinAbs(isBracing ? 0.8f : 0.0f, 1e-2f));
 }
 
 
@@ -1213,7 +1354,7 @@ TEST_CASE("Only the joints a powered ragdoll simulates are its own, but every jo
    fixture.Run(5);
    CHECK(getWeight("Spine") == 0.0f);
 
-   ragdoll.IsPowered = true;
+   ragdoll.Mode = pk::RagdollMode::Powered;
    ragdoll.PoweredMask = s_UpperBodyMaskId;
    fixture.Run(30);
    CHECK(getWeight("Spine") == 1.0f);
@@ -1225,17 +1366,17 @@ TEST_CASE("Only the joints a powered ragdoll simulates are its own, but every jo
    CHECK(getWeight("NoSuchJoint") == 0.0f);
 
    // Blending back from the reel, the legs are still not the ragdoll's.
-   ragdoll.IsPowered = false;
+   ragdoll.Mode = pk::RagdollMode::Animated;
    fixture.Run(2);
    CHECK(getWeight("Spine") > 0.0f);
    CHECK(getWeight("Spine") < 1.0f);
    CHECK(getWeight("LeftLeg") == 0.0f);
 
    // Limp, and blending out of it, every joint is, whatever was powered before.
-   ragdoll.IsSimulated = true;
+   GoLimp(ragdoll);
    fixture.Run(30);
    CHECK(getWeight("LeftLeg") == 1.0f);
-   ragdoll.IsSimulated = false;
+   ragdoll.Mode = pk::RagdollMode::Animated;
    ragdoll.BlendOutTime = 0.25f;
    fixture.Run(5);
    CHECK(getWeight("LeftLeg") > 0.0f);
@@ -1245,7 +1386,8 @@ TEST_CASE("Only the joints a powered ragdoll simulates are its own, but every jo
    // Powered whole, the legs are the ragdoll's too.
    fixture.Run(30);
    ragdoll.PoweredMask = {};
-   ragdoll.IsPowered = true;
+   ragdoll.Strength = 1.0f;
+   ragdoll.Mode = pk::RagdollMode::Powered;
    fixture.Run(30);
    CHECK(getWeight("LeftLeg") == 1.0f);
 }
@@ -1255,7 +1397,7 @@ TEST_CASE("Powered ragdolls give exactly the same results on any number of threa
    const auto play = [](const uint32_t threadCount) {
       RagdollFixture fixture(MakeDefinition(), threadCount);
       fixture.GetScene().Get<pk::Animator>(fixture.character).Clip = s_PoseClipId;
-      fixture.GetRagdoll().IsPowered = true;
+      fixture.GetRagdoll().Mode = pk::RagdollMode::Powered;
       fixture.Run(10);
       fixture.world.GetRagdolls().ApplyImpulse(fixture.GetScene(), fixture.character, s_ArmBone, rtm::vector_set(0.0f, 2.0f, -2.0f));
       fixture.Run(40);

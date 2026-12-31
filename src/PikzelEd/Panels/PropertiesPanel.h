@@ -35,6 +35,7 @@ struct Collider;
 struct SkyLight;
 struct Light;
 struct MeshInstance;
+struct Ragdoll;
 struct Script;
 struct Socket;
 struct Transform;
@@ -103,6 +104,9 @@ private:
    // Draws each field with its widget (see PikzelImGui/FieldWidgets.h), except entity fields, which
    // need the scene to name and choose entities.
    EditResult DrawFields(const ComponentDescription& description, void* component, const EditorContext& context);
+   // One field's row or rows, with its marks: that several selected entities differ in it, or that a
+   // prefab instance overrides it.
+   EditResult DrawFieldRow(const FieldDescription& field, void* component, const EditorContext& context);
    // One field, as DrawField does, except that a field naming a joint is chosen from the joints
    // of the skeleton the selected entity animates, once it has loaded.
    EditResult DrawFieldOrJoint(const FieldDescription& field, void* object, const EditorContext& context);
@@ -118,6 +122,7 @@ private:
    EditResult DrawCharacterController(const ComponentDescription& description, CharacterController& controller, const EditorContext& context);
    bool FitCharacter(const EditorContext& context, CharacterController& controller);
    EditResult DrawCollider(const ComponentDescription& description, Collider& collider, const EditorContext& context);
+   EditResult DrawRagdoll(const ComponentDescription& description, Ragdoll& ragdoll, const EditorContext& context);
    EditResult DrawScriptClassRow(const char* label, std::string& className, const EditorContext& context);
    EditResult DrawScript(Script& script, const EditorContext& context);
    EditResult DrawScriptFieldValue(const ScriptFieldDescription& field, ScriptValue& value, std::string_view rotationKey, const EditorContext& context);

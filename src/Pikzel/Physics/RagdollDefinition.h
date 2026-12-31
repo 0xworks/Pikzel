@@ -111,11 +111,10 @@ struct RagdollBone {
    // joint pulls the bone towards it while the ragdoll is limp, standing in for muscles at rest
    // (see relaxedHertz). Unused for the root bone.
    std::array<float, 4> relaxedRotation = {0.0f, 0.0f, 0.0f, 1.0f};
-   // How strongly the bone's joint drives it towards the animated pose while the ragdoll is
-   // powered, as a fraction of the definition's poweredHertz: 0.5 is half the frequency, a quarter
-   // as stiff. Lower for a loose neck or arms, higher for a stiff spine. Unused
+   // How strong the bone's muscles are, as a share of the definition's muscleHertz: 0.5 is half the
+   // frequency, a quarter as stiff. Lower for a loose neck or arms, higher for a stiff spine. Unused
    // for the root bone.
-   float poweredStrength = 1.0f;
+   float muscleStrength = 1.0f;
    // Whether the bone collides with the ragdoll's other bones, apart from those it is joined to: for
    // a forearm or a hand, which reaches the trunk whatever the joint limits. Off, it passes through
    // them. The bones' shapes should then not overlap in the poses the ragdoll starts from, or they
@@ -132,10 +131,11 @@ struct RagdollDefinition {
    // The torque, in newton metres, that every joint resists turning with: enough that a limp
    // ragdoll folds rather than flopping like a sack of loose limbs.
    float jointFriction = 5.0f;
-   // The spring pulling each bone towards its relaxed rotation: its frequency, in hertz, and its
-   // damping ratio (1 for critical damping). A frequency of 0 turns the spring off. It is meant to
-   // be weak, well under 1 Hz, so that it barely shows while the ragdoll falls, but decides the
-   // pose it lands and comes to rest in.
+   // The spring pulling each bone towards its relaxed rotation while the character is limp: its
+   // frequency, in hertz, and its damping ratio (1 for critical damping). A frequency of 0 turns
+   // the spring off. Do not expect much of a weak one: gravity and friction decide how a body lies,
+   // and at 0.5 Hz it makes no difference that can be seen (see "Weight and tension" in
+   // docs/Physics.md).
    float relaxedHertz = 0.0f;
    float relaxedDampingRatio = 1.0f;
    // Soft limits: within softLimitAngle of a limit, a joint's friction rises from jointFriction to
@@ -144,14 +144,14 @@ struct RagdollDefinition {
    // only Box3D's hard limits.
    float limitFriction = 0.0f;
    float softLimitAngle = 0.0f;
-   // The spring driving each bone towards the animated pose while the ragdoll is powered (see
-   // "Powered ragdolls" in docs/Physics.md): its frequency at full strength, in hertz, and its
-   // damping ratio. The frequency is that of the bone and everything hanging from it, swinging
+   // The muscles: a spring at each joint that pulls its bone towards the animated pose, while the
+   // character is powered or bracing in a fall (see "The three modes" in docs/Physics.md). These are
+   // its frequency at full strength, in hertz, and its damping ratio. The frequency is that of the bone and everything hanging from it, swinging
    // about its joint: the RagdollSystem raises each joint's spring for the load it carries (see
-   // FindPoweredLoadFactors), so a spine holding up the arms and head and a hand holding nothing
+   // FindMuscleLoadFactors), so a spine holding up the arms and head and a hand holding nothing
    // follow alike. Higher follows the animation more closely, and shrugs off hits more.
-   float poweredHertz = 30.0f;
-   float poweredDampingRatio = 1.0f;
+   float muscleHertz = 30.0f;
+   float muscleDampingRatio = 1.0f;
 
    bool operator==(const RagdollDefinition&) const = default;
 };
@@ -164,9 +164,8 @@ inline constexpr float MaxRagdollJointAngle = 0.99f * std::numbers::pi_v<float>;
 // Throws std::invalid_argument, naming the bone, if the definition is not one that the physics
 // world can build: two bones for one joint, a parent not declared before its child (which also
 // rules out cycles), more than one root, an axis or rotation that is not of unit length, a size or
-// density that is not positive, a negative friction, spring setting, powered strength or soft
-// limit angle, a limit
-// outside Box3D's ranges or with its lower end above its upper, or a cone that leaves the bind
+// density that is not positive, a negative friction, spring setting, muscle strength or soft
+// limit angle, a limit outside Box3D's ranges or with its lower end above its upper, or a cone that leaves the bind
 // pose outside it. It cannot check the joints
 // against a skeleton, which it does not know (see above).
 void CheckRagdollDefinition(const RagdollDefinition& definition);

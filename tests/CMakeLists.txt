@@ -127,6 +127,7 @@ target_sources(
       Scene/FootPlacementTests.cpp
       Scene/JiggleSystemTests.cpp
       Scene/RagdollSystemTests.cpp
+      Scene/SceneMigrationTests.cpp
       Scene/SceneSerializerTests.cpp
       Scene/SceneTests.cpp
       Scene/WorldTests.cpp

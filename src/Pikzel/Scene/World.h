@@ -58,9 +58,9 @@ class JobPool;
 //     simulation advances, moving dynamic bodies and ragdolls (see Physics/PhysicsWorld.h). After
 //     root motion, so that physics has the final say on where characters go; before late
 //     gameplay, so that a camera follows where a character really ended up.
-// 6b. Ragdolls, after physics. Simulated ragdolls are written into their skeletons' poses, their
-//     characters moved after their pelvises, and the poses blended between ragdoll and
-//     animation; then sockets follow the joints again (see RagdollSystem::UpdateAfterPhysics).
+// 6b. Ragdolls, after physics. Falling and powered ragdolls are written into their skeletons'
+//     poses, falling characters moved after their pelvises, and the poses blended between ragdoll
+//     and animation; then sockets follow the joints again (see RagdollSystem::UpdateAfterPhysics).
 // 6c. Foot placement. Characters' feet are planted on the ground physics finds under them, the
 //     pelvis lowered and the legs solved by IK, and sockets follow the joints again (see
 //     FootPlacementSystem.h). Last of the steps that change poses, so that it sees where the
