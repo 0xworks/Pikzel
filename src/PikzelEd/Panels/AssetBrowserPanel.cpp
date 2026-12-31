@@ -402,6 +402,7 @@ DragAsset(const AssetId id, const std::string& label) {
 // compiled, or no longer has it) is still shown, so that it is not lost by opening the combo.
 void
 DrawRootJointRow(std::string& joint, const std::span<const AssetBrowserPanel::JointChoice> joints) {
+   Widgets::SetNextRowTooltip("The joint whose movement moves the character: usually the topmost joint (often called root), or the hips if there is nothing above them. None for no root motion.");
    Widgets::Row("Joint");
    const bool isKnown = joint.empty() || std::ranges::contains(joints, joint, &AssetBrowserPanel::JointChoice::name);
    std::string preview = joint.empty() ? "(none)" : joint;
@@ -426,7 +427,6 @@ DrawRootJointRow(std::string& joint, const std::span<const AssetBrowserPanel::Jo
       }
       ImGui::EndCombo();
    }
-   ImGui::SetItemTooltip("The joint whose movement moves the character: usually the topmost joint (often called root), or the hips if there is nothing above them. None for no root motion.");
 }
 
 
@@ -435,6 +435,7 @@ void
 DrawRootMotionRows(RootMotionSettings& settings, const std::span<const AssetBrowserPanel::JointChoice> joints) {
    DrawRootJointRow(settings.joint, joints);
 
+   Widgets::SetNextRowTooltip("Which axes of the joint's movement, in model space, move the character. Usually X and Z, leaving the vertical in the pose.");
    Widgets::Row("Translation");
    {
       const ScopedId id("Translation");
@@ -445,17 +446,16 @@ DrawRootMotionRows(RootMotionSettings& settings, const std::span<const AssetBrow
       ImGui::SameLine();
       ImGui::Checkbox("Z", &axes[2]);
    }
-   ImGui::SetItemTooltip("Which axes of the joint's movement, in model space, move the character. Usually X and Z, leaving the vertical in the pose.");
 
    static constexpr std::array<const char*, 3> rotations = {"None", "Yaw", "Full"};
    int rotation = static_cast<int>(settings.mask.rotation);
+   Widgets::SetNextRowTooltip("How much of the joint's turning turns the character: none, its turning about the up axis, or all of it.");
    if (Widgets::Combo("Rotation", rotation, rotations)) {
       settings.mask.rotation = static_cast<RootMotionRotation>(rotation);
    }
-   ImGui::SetItemTooltip("How much of the joint's turning turns the character: none, its turning about the up axis, or all of it.");
 
+   Widgets::SetNextRowTooltip("Take the movement out and throw it away, so that the clip plays in place.");
    Widgets::Checkbox("Discard", settings.isDiscarded);
-   ImGui::SetItemTooltip("Take the movement out and throw it away, so that the clip plays in place.");
 }
 
 
@@ -465,14 +465,15 @@ void
 DrawAdditiveRows(AdditiveSettings& settings, const std::span<const std::string> clips) {
    static constexpr std::array<const char*, 2> references = {"Rest Pose", "Clip Frame"};
    int reference = static_cast<int>(settings.reference);
+   Widgets::SetNextRowTooltip("The pose the clip's movement is measured from: the skeleton's rest pose, or a frame of a clip, such as the idle a lean was made on top of.");
    if (Widgets::Combo("Reference", reference, references)) {
       settings.reference = static_cast<AdditiveReference>(reference);
    }
-   ImGui::SetItemTooltip("The pose the clip's movement is measured from: the skeleton's rest pose, or a frame of a clip, such as the idle a lean was made on top of.");
    if (settings.reference != AdditiveReference::ClipFrame) {
       return;
    }
 
+   Widgets::SetNextRowTooltip("The clip whose frame the movement is measured from. It must be of the same skeleton.");
    Widgets::Row("Reference Clip");
    ImGui::SetNextItemWidth(-FLT_MIN);
    if (ImGui::BeginCombo("##ReferenceClip", settings.clip.empty() ? "(this clip)" : settings.clip.c_str(), ImGuiComboFlags_HeightLarge)) {
@@ -486,9 +487,8 @@ DrawAdditiveRows(AdditiveSettings& settings, const std::span<const std::string> 
       }
       ImGui::EndCombo();
    }
-   ImGui::SetItemTooltip("The clip whose frame the movement is measured from. It must be of the same skeleton.");
+   Widgets::SetNextRowTooltip("Which frame of the reference clip, in seconds from its start.");
    Widgets::Float("Reference Time", settings.time, {.speed = 0.01f, .min = 0.0f, .max = 1000.0f, .format = "%.2f s"});
-   ImGui::SetItemTooltip("Which frame of the reference clip, in seconds from its start.");
 }
 
 
@@ -499,19 +499,19 @@ void
 DrawClipSettingsRows(ClipImportSettings& settings, const RootMotionSettings& modelRootMotion, const std::span<const AssetBrowserPanel::JointChoice> joints, const std::span<const std::string> clips) {
    if (const PropertyTable table("Clip"); table) {
       bool hasOwnRootMotion = settings.rootMotion.has_value();
+      Widgets::SetNextRowTooltip("Root motion settings of its own, rather than the model's.");
       if (Widgets::Checkbox("Own Root Motion", hasOwnRootMotion)) {
          settings.rootMotion = hasOwnRootMotion ? std::optional(modelRootMotion) : std::nullopt;
       }
-      ImGui::SetItemTooltip("Root motion settings of its own, rather than the model's.");
       if (settings.rootMotion) {
          DrawRootMotionRows(*settings.rootMotion, joints);
       }
 
       bool isAdditive = settings.additive.has_value();
+      Widgets::SetNextRowTooltip("Store the clip as its movement away from a reference pose, to be added to other poses by an animation graph's Additive node.");
       if (Widgets::Checkbox("Additive", isAdditive)) {
          settings.additive = isAdditive ? std::optional(AdditiveSettings{}) : std::nullopt;
       }
-      ImGui::SetItemTooltip("Store the clip as its movement away from a reference pose, to be added to other poses by an animation graph's Additive node.");
       if (settings.additive) {
          DrawAdditiveRows(*settings.additive, clips);
       }
@@ -1630,12 +1630,12 @@ AssetBrowserPanel::DrawModelSettings(const AssetSource& source) {
    if (const PropertyTable table("ImportSettings"); table) {
       Widgets::Float("Scale", m_EditedSettings.scale, {.speed = 0.002f, .min = 0.0001f, .max = 10000.0f, .isLogarithmic = true});
       Widgets::Checkbox("Import Lights", m_EditedSettings.isLightImportEnabled);
+      Widgets::SetNextRowTooltip("Make collision meshes from the model, which Convex Hull and Mesh colliders need. Turn off for a detailed model that collides as simple shapes, or not at all, to save compile time and package size. Colliders already using them stop colliding.");
       Widgets::Checkbox("Cook Collision", m_EditedSettings.isCollisionCookingEnabled);
-      ImGui::SetItemTooltip("Make collision meshes from the model, which Convex Hull and Mesh colliders need. Turn off for a detailed model that collides as simple shapes, or not at all, to save compile time and package size. Colliders already using them stop colliding.");
+      Widgets::SetNextRowTooltip("How many frames a second animations are resampled at to make clips.");
       Widgets::Float("Clip Sample Rate", m_EditedSettings.clipSampleRate, {.speed = 0.5f, .min = 1.0f, .max = 1000.0f, .format = "%.0f fps"});
-      ImGui::SetItemTooltip("How many frames a second animations are resampled at to make clips.");
+      Widgets::SetNextRowTooltip("Give clips curves that say when each foot is planted, found from how the feet move. A Foot Placement component can use them to keep planted feet from sliding.\n\nClips need root motion for their steps to be found: choose a Root Joint. It may be discarded.");
       Widgets::Checkbox("Foot Plant Curves", m_EditedSettings.areFootPlantCurvesMade);
-      ImGui::SetItemTooltip("Give clips curves that say when each foot is planted, found from how the feet move. A Foot Placement component can use them to keep planted feet from sliding.\n\nClips need root motion for their steps to be found: choose a Root Joint. It may be discarded.");
    }
    DrawClipSettings(source);
    if (DrawApplyButtons(source)) {
@@ -1652,18 +1652,18 @@ AssetBrowserPanel::DrawTextureSettings(const AssetSource& source) {
    if (const PropertyTable table("ImportSettings"); table) {
       static constexpr std::array<const char*, 2> colorSpaces = {"Data (linear)", "Color (sRGB)"};
       int colorSpace = static_cast<int>(m_EditedTextureSettings.colorSpace);
+      Widgets::SetNextRowTooltip("Whether the image holds colors (base color, emission), which are stored in sRGB, or data (normals, roughness, metalness, occlusion), which are used as they are. Decides which material slots it can fill.");
       if (Widgets::Combo("Color Space", colorSpace, colorSpaces)) {
          m_EditedTextureSettings.colorSpace = static_cast<ColorSpace>(colorSpace);
       }
-      ImGui::SetItemTooltip("Whether the image holds colors (base color, emission), which are stored in sRGB, or data (normals, roughness, metalness, occlusion), which are used as they are. Decides which material slots it can fill.");
+      Widgets::SetNextRowTooltip("Make smaller copies of the image for drawing it at a distance, so that it does not shimmer. A DDS file's own are kept either way.");
       Widgets::Checkbox("Mipmaps", m_EditedTextureSettings.isMipmapped);
-      ImGui::SetItemTooltip("Make smaller copies of the image for drawing it at a distance, so that it does not shimmer. A DDS file's own are kept either way.");
       static constexpr std::array<const char*, 4> compressions = {"Automatic", "None", "Standard (BC7)", "Normal Map (BC5)"};
       int compression = static_cast<int>(m_EditedTextureSettings.compression);
+      Widgets::SetNextRowTooltip("How the texture is compressed, to a quarter of its size. Automatic uses Normal Map for a normal map named as one, and Standard for anything else. Normal Map keeps only red and green. None is exact, for gradients and lookup tables. An image whose size is not a multiple of 4 each way is never compressed.");
       if (Widgets::Combo("Compression", compression, compressions)) {
          m_EditedTextureSettings.compression = static_cast<TextureCompression>(compression);
       }
-      ImGui::SetItemTooltip("How the texture is compressed, to a quarter of its size. Automatic uses Normal Map for a normal map named as one, and Standard for anything else. Normal Map keeps only red and green. None is exact, for gradients and lookup tables. An image whose size is not a multiple of 4 each way is never compressed.");
    }
    if (DrawApplyButtons(source)) {
       m_EditedTextureSettings = source.textureSettings;

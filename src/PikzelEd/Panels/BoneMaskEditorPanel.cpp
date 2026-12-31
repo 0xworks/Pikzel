@@ -212,6 +212,7 @@ BoneMaskEditorPanel::DrawHeader() {
 
    if (const PropertyTable table("Mask"); table) {
       const AssetInfo* skeleton = m_Edited.skeleton.IsNull() ? nullptr : m_Database.FindAsset(m_Edited.skeleton);
+      Widgets::SetNextRowTooltip("The skeleton whose joints are listed to give weights to. Drag a skeleton here from the asset browser to change it. The mask names its joints, so it works on any skeleton with joints of the same names.");
       Widgets::Text("Skeleton", m_Edited.skeleton.IsNull() ? "None (drag one here)" : skeleton != nullptr ? skeleton->name
                                                                                                           : std::format("Missing {}", m_Edited.skeleton));
       if (ImGui::BeginDragDropTarget()) {
@@ -220,7 +221,6 @@ BoneMaskEditorPanel::DrawHeader() {
          }
          ImGui::EndDragDropTarget();
       }
-      ImGui::SetItemTooltip("The skeleton whose joints are listed to give weights to. Drag a skeleton here from the asset browser to change it. The mask names its joints, so it works on any skeleton with joints of the same names.");
    }
 }
 

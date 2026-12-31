@@ -456,38 +456,38 @@ MaterialEditorPanel::DrawProperties() {
 
    ImGui::SeparatorText("Base");
    if (const PropertyTable table("Base"); table) {
+      Widgets::SetNextRowTooltip("base_weight: scales the diffuse color, and a metal's color. Darkens the surface without changing its highlights.");
       Widgets::Float("Weight", material.baseWeight, unitRange);
-      ImGui::SetItemTooltip("base_weight: scales the diffuse color, and a metal's color. Darkens the surface without changing its highlights.");
+      Widgets::SetNextRowTooltip("base_color: the diffuse color of a dielectric, and the color a metal reflects head-on.");
       Widgets::LinearColor("Color", material.baseColor);
-      ImGui::SetItemTooltip("base_color: the diffuse color of a dielectric, and the color a metal reflects head-on.");
+      Widgets::SetNextRowTooltip("Multiplied by the base color. Its alpha multiplies the geometry opacity.");
       DrawTextureRow("Color Map", material.baseColorTexture, ColorSpace::Srgb);
-      ImGui::SetItemTooltip("Multiplied by the base color. Its alpha multiplies the geometry opacity.");
+      Widgets::SetNextRowTooltip("base_metalness: 0 for a dielectric (plastic, wood, stone), 1 for a metal. Values between are for blending the two, as at the edge of rust.");
       Widgets::Float("Metalness", material.baseMetalness, unitRange);
-      ImGui::SetItemTooltip("base_metalness: 0 for a dielectric (plastic, wood, stone), 1 for a metal. Values between are for blending the two, as at the edge of rust.");
+      Widgets::SetNextRowTooltip("base_diffuse_roughness: 0 for smooth (Lambertian) diffuse. Higher values flatten the shading, as on clay, plaster or the moon.");
       Widgets::Float("Diffuse Roughness", material.baseDiffuseRoughness, unitRange);
-      ImGui::SetItemTooltip("base_diffuse_roughness: 0 for smooth (Lambertian) diffuse. Higher values flatten the shading, as on clay, plaster or the moon.");
+      Widgets::SetNextRowTooltip("Specular roughness in its green channel and metalness in its blue, multiplied by the two values.");
       DrawTextureRow("Metalness Roughness Map", material.metalnessRoughnessTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("Specular roughness in its green channel and metalness in its blue, multiplied by the two values.");
    }
 
    ImGui::SeparatorText("Specular");
    if (const PropertyTable table("Specular"); table) {
+      Widgets::SetNextRowTooltip("specular_weight: scales a dielectric's reflection head-on, and a metal's whole reflection. 0 removes the reflection.");
       Widgets::Float("Weight", material.specularWeight, unitRange);
-      ImGui::SetItemTooltip("specular_weight: scales a dielectric's reflection head-on, and a metal's whole reflection. 0 removes the reflection.");
+      Widgets::SetNextRowTooltip("Specular weight in its alpha channel, multiplied by the weight.");
       DrawTextureRow("Weight Map", material.specularWeightTexture, ColorSpace::Srgb);
-      ImGui::SetItemTooltip("Specular weight in its alpha channel, multiplied by the weight.");
+      Widgets::SetNextRowTooltip("specular_color: tints a dielectric's reflection, and a metal's reflection near grazing angles (its edge tint).");
       Widgets::LinearColor("Color", material.specularColor);
-      ImGui::SetItemTooltip("specular_color: tints a dielectric's reflection, and a metal's reflection near grazing angles (its edge tint).");
       DrawTextureRow("Color Map", material.specularColorTexture, ColorSpace::Srgb);
+      Widgets::SetNextRowTooltip("specular_roughness: 0 for a mirror-smooth surface, 1 for a fully rough one.");
       Widgets::Float("Roughness", material.specularRoughness, unitRange);
-      ImGui::SetItemTooltip("specular_roughness: 0 for a mirror-smooth surface, 1 for a fully rough one.");
+      Widgets::SetNextRowTooltip("specular_ior: a dielectric's index of refraction, which sets how much it reflects head-on. Water is 1.33, most dielectrics about 1.5 (4%), diamond 2.42.");
       Widgets::Float("IOR", material.specularIor, {.speed = 0.005f, .min = 1.0f, .max = 3.0f, .format = "%.3f"});
-      ImGui::SetItemTooltip("specular_ior: a dielectric's index of refraction, which sets how much it reflects head-on. Water is 1.33, most dielectrics about 1.5 (4%%), diamond 2.42.");
+      Widgets::SetNextRowTooltip("specular_roughness_anisotropy: stretches highlights along the tangent, as on brushed metal. 0 for none. The tangent's direction is under Geometry.");
       Widgets::Float("Anisotropy", material.specularRoughnessAnisotropy, unitRange);
-      ImGui::SetItemTooltip("specular_roughness_anisotropy: stretches highlights along the tangent, as on brushed metal. 0 for none. The tangent's direction is under Geometry.");
       ImGui::BeginDisabled(material.specularRoughnessAnisotropy <= 0.0f);
+      Widgets::SetNextRowTooltip("KHR_materials_anisotropy's texture: the direction of the stretch in its red and green channels, relative to the tangent, and a strength in blue that multiplies the anisotropy.");
       DrawTextureRow("Anisotropy Map", material.specularAnisotropyTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("KHR_materials_anisotropy's texture: the direction of the stretch in its red and green channels, relative to the tangent, and a strength in blue that multiplies the anisotropy.");
       ImGui::EndDisabled();
    }
 
@@ -498,162 +498,162 @@ MaterialEditorPanel::DrawProperties() {
    // them, so the depth is shown in metres (see MaterialFile.h).
    ImGui::SeparatorText("Transmission");
    if (const PropertyTable table("Transmission"); table) {
+      Widgets::SetNextRowTooltip("transmission_weight: how much of the surface lets light through, refracted, as glass and water do, rather than scattering it diffusely. 0 for none. Metals do not transmit.");
       Widgets::Float("Weight", material.transmissionWeight, unitRange);
-      ImGui::SetItemTooltip("transmission_weight: how much of the surface lets light through, refracted, as glass and water do, rather than scattering it diffusely. 0 for none. Metals do not transmit.");
       ImGui::BeginDisabled(material.transmissionWeight <= 0.0f);
+      Widgets::SetNextRowTooltip("Transmission weight in its red channel, multiplied by the weight.");
       DrawTextureRow("Weight Map", material.transmissionWeightTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("Transmission weight in its red channel, multiplied by the weight.");
+      Widgets::SetNextRowTooltip("transmission_color: with a depth of 0, a tint on the light passing through. With a depth, the color white light takes on after travelling that far inside, so thicker parts are more deeply colored.");
       Widgets::LinearColor("Color", material.transmissionColor);
-      ImGui::SetItemTooltip("transmission_color: with a depth of 0, a tint on the light passing through. With a depth, the color white light takes on after travelling that far inside, so thicker parts are more deeply colored.");
+      Widgets::SetNextRowTooltip("transmission_depth, in metres (the OpenPBR specification uses centimetres: 1 cm is 0.01 here): the distance at which light inside has the transmission color. 0 makes the color a tint instead. Unused by thin-walled surfaces.");
       Widgets::Float("Depth", material.transmissionDepth, {.speed = 0.001f, .min = 0.0f, .max = 10.0f, .format = "%.3f m", .isLogarithmic = true});
-      ImGui::SetItemTooltip("transmission_depth, in metres (the OpenPBR specification uses centimetres: 1 cm is 0.01 here): the distance at which light inside has the transmission color. 0 makes the color a tint instead. Unused by thin-walled surfaces.");
       ImGui::BeginDisabled(material.isThinWalled);
+      Widgets::SetNextRowTooltip("The engine's setting, outside OpenPBR: how thick the object is, in metres in the mesh's own space, which sets how far light is bent and how much it is absorbed. 0 neither bends nor absorbs, like a thin-walled surface. Thin-walled surfaces (under Geometry) have none.");
       Widgets::Float("Thickness", material.transmissionThickness, {.speed = 0.001f, .min = 0.0f, .max = 10.0f, .format = "%.3f m", .isLogarithmic = true});
-      ImGui::SetItemTooltip("The engine's setting, outside OpenPBR: how thick the object is, in metres in the mesh's own space, which sets how far light is bent and how much it is absorbed. 0 neither bends nor absorbs, like a thin-walled surface. Thin-walled surfaces (under Geometry) have none.");
+      Widgets::SetNextRowTooltip("Thickness in its green channel, multiplied by the thickness, as KHR_materials_volume packs it.");
       DrawTextureRow("Thickness Map", material.transmissionThicknessTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("Thickness in its green channel, multiplied by the thickness, as KHR_materials_volume packs it.");
       ImGui::EndDisabled();
       ImGui::EndDisabled();
    }
 
    ImGui::SeparatorText("Coat");
    if (const PropertyTable table("Coat"); table) {
+      Widgets::SetNextRowTooltip("coat_weight: how much of the surface a clear or tinted coat covers, such as varnish or a car's clear coat. 0 for none.");
       Widgets::Float("Weight", material.coatWeight, unitRange);
-      ImGui::SetItemTooltip("coat_weight: how much of the surface a clear or tinted coat covers, such as varnish or a car's clear coat. 0 for none.");
       ImGui::BeginDisabled(material.coatWeight <= 0.0f);
+      Widgets::SetNextRowTooltip("Coat weight in its red channel, multiplied by the weight.");
       DrawTextureRow("Weight Map", material.coatWeightTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("Coat weight in its red channel, multiplied by the weight.");
+      Widgets::SetNextRowTooltip("coat_color: the color light takes on passing through the coat and back, seen head-on. Deepens towards grazing angles, where the path through the coat is longer. The coat's own reflection is not tinted.");
       Widgets::LinearColor("Color", material.coatColor);
-      ImGui::SetItemTooltip("coat_color: the color light takes on passing through the coat and back, seen head-on. Deepens towards grazing angles, where the path through the coat is longer. The coat's own reflection is not tinted.");
+      Widgets::SetNextRowTooltip("coat_roughness: the roughness of the coat's own surface. A rough coat also blurs the reflection of the surface below.");
       Widgets::Float("Roughness", material.coatRoughness, unitRange);
-      ImGui::SetItemTooltip("coat_roughness: the roughness of the coat's own surface. A rough coat also blurs the reflection of the surface below.");
+      Widgets::SetNextRowTooltip("Coat roughness in its green channel, multiplied by the roughness.");
       DrawTextureRow("Roughness Map", material.coatRoughnessTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("Coat roughness in its green channel, multiplied by the roughness.");
+      Widgets::SetNextRowTooltip("coat_ior: the coat's index of refraction, which sets how much it reflects head-on (1.6 is 5%), and how much it weakens the reflection of the surface below.");
       Widgets::Float("IOR", material.coatIor, {.speed = 0.005f, .min = 1.0f, .max = 3.0f, .format = "%.3f"});
-      ImGui::SetItemTooltip("coat_ior: the coat's index of refraction, which sets how much it reflects head-on (1.6 is 5%%), and how much it weakens the reflection of the surface below.");
+      Widgets::SetNextRowTooltip("coat_darkening: how much light bouncing inside the coat darkens and saturates the surface below, as varnish deepens the color of wood. 1 is physical; glTF and FBX imports use 0, as the tools that make them do not darken.");
       Widgets::Float("Darkening", material.coatDarkening, unitRange);
-      ImGui::SetItemTooltip("coat_darkening: how much light bouncing inside the coat darkens and saturates the surface below, as varnish deepens the color of wood. 1 is physical; glTF and FBX imports use 0, as the tools that make them do not darken.");
       ImGui::EndDisabled();
    }
 
    ImGui::SeparatorText("Fuzz");
    if (const PropertyTable table("Fuzz"); table) {
+      Widgets::SetNextRowTooltip("fuzz_weight: how much of the surface a layer of fibres or dust covers, such as velvet or peach skin. 0 for none.");
       Widgets::Float("Weight", material.fuzzWeight, unitRange);
-      ImGui::SetItemTooltip("fuzz_weight: how much of the surface a layer of fibres or dust covers, such as velvet or peach skin. 0 for none.");
       ImGui::BeginDisabled(material.fuzzWeight <= 0.0f);
+      Widgets::SetNextRowTooltip("fuzz_color: the color of the light the fuzz reflects, a sheen strongest at grazing angles.");
       Widgets::LinearColor("Color", material.fuzzColor);
-      ImGui::SetItemTooltip("fuzz_color: the color of the light the fuzz reflects, a sheen strongest at grazing angles.");
+      Widgets::SetNextRowTooltip("Multiplied by the fuzz color.");
       DrawTextureRow("Color Map", material.fuzzColorTexture, ColorSpace::Srgb);
-      ImGui::SetItemTooltip("Multiplied by the fuzz color.");
+      Widgets::SetNextRowTooltip("fuzz_roughness: low for fibres standing up, with a sharp sheen at the silhouette; high for round dust, with a broad soft glow.");
       Widgets::Float("Roughness", material.fuzzRoughness, unitRange);
-      ImGui::SetItemTooltip("fuzz_roughness: low for fibres standing up, with a sharp sheen at the silhouette; high for round dust, with a broad soft glow.");
+      Widgets::SetNextRowTooltip("Fuzz roughness in its alpha channel, multiplied by the roughness.");
       DrawTextureRow("Roughness Map", material.fuzzRoughnessTexture, ColorSpace::Srgb);
-      ImGui::SetItemTooltip("Fuzz roughness in its alpha channel, multiplied by the roughness.");
       ImGui::EndDisabled();
    }
 
    ImGui::SeparatorText("Emission");
    if (const PropertyTable table("Emission"); table) {
+      Widgets::SetNextRowTooltip("emission_luminance: the light the surface gives off, in cd/m\xC2\xB2 (nits), exposed like everything else. A phone screen is about 500; display white at the default exposure (EV 15) about 39,000.");
       Widgets::Float("Luminance", material.emissionLuminance, {.speed = 0.002f, .min = 0.0f, .max = 10000000.0f, .format = "%.1f cd/m\xC2\xB2", .isLogarithmic = true});
-      ImGui::SetItemTooltip("emission_luminance: the light the surface gives off, in cd/m\xC2\xB2 (nits), exposed like everything else. A phone screen is about 500; display white at the default exposure (EV 15) about 39,000.");
+      Widgets::SetNextRowTooltip("emission_color: multiplies the luminance.");
       Widgets::LinearColor("Color", material.emissionColor, true);
-      ImGui::SetItemTooltip("emission_color: multiplies the luminance.");
       DrawTextureRow("Color Map", material.emissionColorTexture, ColorSpace::Srgb);
    }
 
    ImGui::SeparatorText("Thin Film");
    if (const PropertyTable table("Thin Film"); table) {
+      Widgets::SetNextRowTooltip("thin_film_weight: how much of the surface an iridescent film covers, such as a soap bubble, oil on water or heated metal. 0 for none.");
       Widgets::Float("Weight", material.thinFilmWeight, unitRange);
-      ImGui::SetItemTooltip("thin_film_weight: how much of the surface an iridescent film covers, such as a soap bubble, oil on water or heated metal. 0 for none.");
       ImGui::BeginDisabled(material.thinFilmWeight <= 0.0f);
+      Widgets::SetNextRowTooltip("Thin film weight in its red channel, multiplied by the weight.");
       DrawTextureRow("Weight Map", material.thinFilmWeightTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("Thin film weight in its red channel, multiplied by the weight.");
+      Widgets::SetNextRowTooltip("thin_film_thickness, in micrometres: which colors the film shows. Colors cycle up to about 1 um; thicker films look white.");
       Widgets::Float("Thickness", material.thinFilmThickness, {.speed = 0.002f, .min = 0.0f, .max = 1.0f, .format = "%.3f um"});
-      ImGui::SetItemTooltip("thin_film_thickness, in micrometres: which colors the film shows. Colors cycle up to about 1 um; thicker films look white.");
+      Widgets::SetNextRowTooltip("Thickness in its green channel, from the minimum below (at 0) to the thickness (at 1), as KHR_materials_iridescence maps it.");
       DrawTextureRow("Thickness Map", material.thinFilmThicknessTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("Thickness in its green channel, from the minimum below (at 0) to the thickness (at 1), as KHR_materials_iridescence maps it.");
       ImGui::BeginDisabled(!material.thinFilmThicknessTexture);
+      Widgets::SetNextRowTooltip("The thickness where the thickness map is 0.");
       Widgets::Float("Minimum Thickness", material.thinFilmThicknessMin, {.speed = 0.002f, .min = 0.0f, .max = 1.0f, .format = "%.3f um"});
-      ImGui::SetItemTooltip("The thickness where the thickness map is 0.");
       ImGui::EndDisabled();
+      Widgets::SetNextRowTooltip("thin_film_ior: the film's index of refraction. Soap is about 1.33.");
       Widgets::Float("IOR", material.thinFilmIor, {.speed = 0.005f, .min = 1.0f, .max = 3.0f, .format = "%.3f"});
-      ImGui::SetItemTooltip("thin_film_ior: the film's index of refraction. Soap is about 1.33.");
       ImGui::EndDisabled();
    }
 
    ImGui::SeparatorText("Geometry");
    if (const PropertyTable table("Geometry"); table) {
+      Widgets::SetNextRowTooltip("geometry_opacity: how much of the surface is there, used as the alpha mode says. Multiplied by the base color map's alpha.");
       Widgets::Float("Opacity", material.geometryOpacity, unitRange);
-      ImGui::SetItemTooltip("geometry_opacity: how much of the surface is there, used as the alpha mode says. Multiplied by the base color map's alpha.");
+      Widgets::SetNextRowTooltip("geometry_thin_walled: the surface is a thin shell, such as a leaf, a soap bubble or a window pane modelled as one face. Light passing through is not bent, and is tinted by the transmission color rather than absorbed over a distance. Only matters for transmission.");
       Widgets::Checkbox("Thin Walled", material.isThinWalled);
-      ImGui::SetItemTooltip("geometry_thin_walled: the surface is a thin shell, such as a leaf, a soap bubble or a window pane modelled as one face. Light passing through is not bent, and is tinted by the transmission color rather than absorbed over a distance. Only matters for transmission.");
+      Widgets::SetNextRowTooltip("geometry_normal, as a tangent-space normal map.");
       DrawTextureRow("Normal Map", material.normalTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("geometry_normal, as a tangent-space normal map.");
+      Widgets::SetNextRowTooltip("Scales the normal map's bumps: 0 flattens them, and a negative scale turns them inside out.");
       Widgets::Float("Normal Scale", material.normalScale, {.speed = 0.01f});
-      ImGui::SetItemTooltip("Scales the normal map's bumps: 0 flattens them, and a negative scale turns them inside out.");
       ImGui::BeginDisabled(material.coatWeight <= 0.0f);
+      Widgets::SetNextRowTooltip("geometry_coat_normal, as a tangent-space normal map: the coat's own bumps, so that a smooth coat can lie over a bumpy surface.");
       DrawTextureRow("Coat Normal Map", material.coatNormalTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("geometry_coat_normal, as a tangent-space normal map: the coat's own bumps, so that a smooth coat can lie over a bumpy surface.");
       Widgets::Float("Coat Normal Scale", material.coatNormalScale, {.speed = 0.01f});
       ImGui::EndDisabled();
       ImGui::BeginDisabled(material.specularRoughnessAnisotropy <= 0.0f);
+      Widgets::SetNextRowTooltip("geometry_tangent: turns the direction anisotropy stretches highlights along, about the normal, from the mesh's tangent towards its bitangent.");
       Widgets::Angle("Tangent Rotation", material.tangentRotation, -180.0f, 180.0f);
-      ImGui::SetItemTooltip("geometry_tangent: turns the direction anisotropy stretches highlights along, about the normal, from the mesh's tangent towards its bitangent.");
       ImGui::EndDisabled();
    }
 
    ImGui::SeparatorText("Grid Pattern");
    if (const PropertyTable table("Grid Pattern"); table) {
       MaterialGrid& grid = material.grid;
+      Widgets::SetNextRowTooltip("Draws a procedural grid over the base color, for blocking out levels and prototypes. It needs no texture coordinates: it is projected along the three axes.");
       Widgets::Checkbox("Enabled", grid.isEnabled);
-      ImGui::SetItemTooltip("Draws a procedural grid over the base color, for blocking out levels and prototypes. It needs no texture coordinates: it is projected along the three axes.");
       ImGui::BeginDisabled(!grid.isEnabled);
       constexpr std::array<const char*, 2> spaces = {"World", "Object"};
       int space = static_cast<int>(grid.space);
+      Widgets::SetNextRowTooltip("World: fixed in the world, so lines continue from one object to the next. Object: moves and turns with the object; cells keep their size whatever its scale.");
       if (Widgets::Combo("Space", space, spaces)) {
          grid.space = static_cast<GridSpace>(space);
       }
-      ImGui::SetItemTooltip("World: fixed in the world, so lines continue from one object to the next. Object: moves and turns with the object; cells keep their size whatever its scale.");
       const Widgets::FloatSettings length = {.speed = 0.001f, .min = 0.001f, .max = 100.0f, .format = "%.3f m", .isLogarithmic = true};
       Widgets::Float("Cell Size", grid.cellSize, length);
       Widgets::Float("Line Width", grid.lineWidth, {.speed = 0.0005f, .min = 0.0f, .max = 1.0f, .format = "%.3f m"});
       Widgets::LinearColor("Line Color", grid.lineColor);
+      Widgets::SetNextRowTooltip("How many finer cells each cell is divided into along each side. 1 for no finer lines.");
       if (Widgets::Uint32("Subdivisions", grid.subdivisions)) {
          grid.subdivisions = std::clamp(grid.subdivisions, 1u, 1000u);
       }
-      ImGui::SetItemTooltip("How many finer cells each cell is divided into along each side. 1 for no finer lines.");
       ImGui::BeginDisabled(grid.subdivisions <= 1);
       Widgets::Float("Fine Line Width", grid.secondaryLineWidth, {.speed = 0.0005f, .min = 0.0f, .max = 1.0f, .format = "%.3f m"});
       Widgets::Float("Fine Line Strength", grid.secondaryStrength, unitRange);
       ImGui::EndDisabled();
+      Widgets::SetNextRowTooltip("How much darker alternate cells are.");
       Widgets::Float("Checker Strength", grid.checkerStrength, unitRange);
-      ImGui::SetItemTooltip("How much darker alternate cells are.");
+      Widgets::SetNextRowTooltip("Multiplies the base color on surfaces facing up or down.");
       Widgets::LinearColor("Floor Color", grid.floorColor);
-      ImGui::SetItemTooltip("Multiplies the base color on surfaces facing up or down.");
+      Widgets::SetNextRowTooltip("Multiplies the base color on the other surfaces.");
       Widgets::LinearColor("Wall Color", grid.wallColor);
-      ImGui::SetItemTooltip("Multiplies the base color on the other surfaces.");
+      Widgets::SetNextRowTooltip("How sharply the pattern changes between surfaces facing different ways. Low values blend the projections across curved and sloping surfaces.");
       Widgets::Float("Blend Sharpness", grid.blendSharpness, {.speed = 0.1f, .min = 1.0f, .max = 64.0f, .format = "%.1f"});
-      ImGui::SetItemTooltip("How sharply the pattern changes between surfaces facing different ways. Low values blend the projections across curved and sloping surfaces.");
       ImGui::EndDisabled();
    }
 
    ImGui::SeparatorText("Rendering");
    if (const PropertyTable table("Rendering"); table) {
+      Widgets::SetNextRowTooltip("Ambient occlusion, in its red channel: how much of the environment's light reaches each point.");
       DrawTextureRow("Occlusion Map", material.occlusionTexture, ColorSpace::Linear);
-      ImGui::SetItemTooltip("Ambient occlusion, in its red channel: how much of the environment's light reaches each point.");
       Widgets::Float("Occlusion Strength", material.occlusionStrength, unitRange);
 
       constexpr std::array<const char*, 3> alphaModes = {"Opaque", "Mask", "Blend"};
       int alphaMode = static_cast<int>(material.alphaMode);
+      Widgets::SetNextRowTooltip("How opacity is used. Opaque ignores it. Mask cuts out where it is below the cutoff, as for leaves. Blend makes the surface see-through, drawn after opaque ones, back to front.");
       if (Widgets::Combo("Alpha Mode", alphaMode, alphaModes)) {
          material.alphaMode = static_cast<AlphaMode>(alphaMode);
       }
-      ImGui::SetItemTooltip("How opacity is used. Opaque ignores it. Mask cuts out where it is below the cutoff, as for leaves. Blend makes the surface see-through, drawn after opaque ones, back to front.");
       ImGui::BeginDisabled(material.alphaMode != AlphaMode::Mask);
       Widgets::Float("Alpha Cutoff", material.alphaCutoff, unitRange);
       ImGui::EndDisabled();
+      Widgets::SetNextRowTooltip("Draws the back faces too, lit as if they faced the viewer, as for thin surfaces such as leaves and cloth.");
       Widgets::Checkbox("Double Sided", material.isDoubleSided);
-      ImGui::SetItemTooltip("Draws the back faces too, lit as if they faced the viewer, as for thin surfaces such as leaves and cloth.");
    }
    if (m_EditedMaterial != before) {
       Preview(m_EditedMaterial);

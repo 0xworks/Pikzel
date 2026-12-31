@@ -114,6 +114,8 @@ void ItemTooltip(std::string_view text);
 // Gives the next row a tooltip, shown on hovering over its label, as ImGui's SetNextItem
 // functions do for the next item. Whichever row is begun next takes it, and empty clears it, so
 // a caller drawing a field through a widget that begins its own row can still describe it.
+// What a property means goes here, in every panel. A tooltip on the value itself is only for more
+// about that value, such as the id of the asset it names.
 void SetNextRowTooltip(std::string_view tooltip);
 
 // Marks the next row's label with a "not equal" sign, for a value that stands for several that

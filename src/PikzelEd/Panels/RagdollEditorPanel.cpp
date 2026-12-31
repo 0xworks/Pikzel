@@ -591,6 +591,7 @@ RagdollEditorPanel::DrawSettings(const Skeleton* skeleton) {
       if (skeletonInfo != nullptr) {
          skeletonName = skeleton == nullptr ? std::format("{} (loading)", skeletonInfo->name) : skeletonInfo->name;
       }
+      Widgets::SetNextRowTooltip("The skeleton the ragdoll is made for, which Fit and New Bone use. The ragdoll names joints, so it suits any skeleton with joints of those names. Drag a skeleton here to change it.");
       Widgets::Text("Skeleton", skeletonName);
       if (ImGui::BeginDragDropTarget()) {
          if (const std::optional<AssetId> dropped = AcceptAssetDrop(m_Database, AssetType::Skeleton)) {
@@ -598,21 +599,20 @@ RagdollEditorPanel::DrawSettings(const Skeleton* skeleton) {
          }
          ImGui::EndDragDropTarget();
       }
-      ImGui::SetItemTooltip("The skeleton the ragdoll is made for, which Fit and New Bone use. The ragdoll names joints, so it suits any skeleton with joints of those names. Drag a skeleton here to change it.");
+      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: the torque every joint resists turning with, so that a limp body folds rather than flopping.");
       Widgets::Float("Joint Friction", ragdoll.jointFriction, {.speed = 0.05f, .min = 0.0f, .max = 1000.0f, .format = "%.2f N m"});
-      Widgets::ItemTooltip("Falling, once the muscles have faded: the torque every joint resists turning with, so that a limp body folds rather than flopping.");
+      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: how strongly each bone is pulled towards its relaxed rotation, as a spring's frequency in hertz. 0 turns it off.\n\nKeep it well under 1 Hz, or the body is held up. Expect little of it: gravity and friction decide how the body lies, and at 0.5 Hz no difference can be seen.");
       Widgets::Float("Relaxed Stiffness", ragdoll.relaxedHertz, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f Hz"});
-      Widgets::ItemTooltip("Falling, once the muscles have faded: how strongly each bone is pulled towards its relaxed rotation, as a spring's frequency in hertz. 0 turns it off.\n\nKeep it well under 1 Hz, or the body is held up. Expect little of it: gravity and friction decide how the body lies, and at 0.5 Hz no difference can be seen.");
+      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: the damping ratio of the relaxed spring. 1 settles without overshooting.");
       Widgets::Float("Relaxed Damping", ragdoll.relaxedDampingRatio, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
-      Widgets::ItemTooltip("Falling, once the muscles have faded: the damping ratio of the relaxed spring. 1 settles without overshooting.");
+      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: the friction a joint reaches at its limit, rising from Joint Friction over the Soft Limit Angle, so joints slow as they near their limits rather than stopping dead.");
       Widgets::Float("Limit Friction", ragdoll.limitFriction, {.speed = 0.05f, .min = 0.0f, .max = 1000.0f, .format = "%.2f N m"});
-      Widgets::ItemTooltip("Falling, once the muscles have faded: the friction a joint reaches at its limit, rising from Joint Friction over the Soft Limit Angle, so joints slow as they near their limits rather than stopping dead.");
+      Widgets::SetNextRowTooltip("Falling, once the muscles have faded: how far from a limit the friction starts to rise. 0 leaves only the hard limits.");
       Widgets::Angle("Soft Limit Angle", ragdoll.softLimitAngle, 0.0f, 90.0f);
-      Widgets::ItemTooltip("Falling, once the muscles have faded: how far from a limit the friction starts to rise. 0 leaves only the hard limits.");
+      Widgets::SetNextRowTooltip("Powered, and Falling until the muscles have faded: how strongly the muscles pull each bone towards the animation at full strength, as a spring's frequency in hertz.\n\nAround 30 Hz follows the animation within a couple of degrees. The strengths on the character's Ragdoll component, and each bone's Muscle Strength, multiply it.");
       Widgets::Float("Muscle Stiffness", ragdoll.muscleHertz, {.speed = 0.1f, .min = 0.0f, .max = 120.0f, .format = "%.1f Hz"});
-      Widgets::ItemTooltip("Powered, and Falling until the muscles have faded: how strongly the muscles pull each bone towards the animation at full strength, as a spring's frequency in hertz.\n\nAround 30 Hz follows the animation within a couple of degrees. The strengths on the character's Ragdoll component, and each bone's Muscle Strength, multiply it.");
+      Widgets::SetNextRowTooltip("Powered, and Falling until the muscles have faded: the damping ratio of the muscles. 1 returns to the animation without overshooting. Lower lets limbs wobble after a hit.");
       Widgets::Float("Muscle Damping", ragdoll.muscleDampingRatio, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
-      Widgets::ItemTooltip("Powered, and Falling until the muscles have faded: the damping ratio of the muscles. 1 returns to the animation without overshooting. Lower lets limbs wobble after a hit.");
    }
 }
 
@@ -680,6 +680,7 @@ RagdollEditorPanel::DrawRelaxedPose(const EditorContext& context) {
       return;
    }
    if (const PropertyTable table("RelaxedPose"); table) {
+      Widgets::SetNextRowTooltip("A clip with the pose to relax into: one whose skeleton has joints of the ragdoll's names. Drag a clip here, or choose one.");
       Widgets::Row("Clip");
       {
          const ScopedId id("Clip");
@@ -705,7 +706,6 @@ RagdollEditorPanel::DrawRelaxedPose(const EditorContext& context) {
             }
             ImGui::EndDragDropTarget();
          }
-         ImGui::SetItemTooltip("A clip with the pose to relax into: one whose skeleton has joints of the ragdoll's names. Drag a clip here, or choose one.");
       }
       const ClipAsset* clip = m_Animation.FindClip(m_Clip);
       const float duration = clip == nullptr ? 0.0f : clip->clip.GetDuration();
@@ -887,16 +887,16 @@ RagdollEditorPanel::DrawBone(const Skeleton* skeleton, const uint32_t index) {
       if (Widgets::Combo("Shape", type, s_ShapeTypes)) {
          shape.type = static_cast<RagdollShapeType>(type);
       }
+      Widgets::SetNextRowTooltip("In the joint's frame: its position and rotation in the bind pose, in metres before the character's scale.");
       Widgets::Vec3("Center", shape.center, 0.0f, {.speed = 0.002f, .format = "%.3f m"});
-      ImGui::SetItemTooltip("In the joint's frame: its position and rotation in the bind pose, in metres before the character's scale.");
       switch (shape.type) {
          case RagdollShapeType::Capsule:
             if (Widgets::Vec3("Axis", shape.axis, 0.0f, {.speed = 0.01f})) {
                Normalize(shape.axis, {0.0f, 1.0f, 0.0f});
             }
             Widgets::Float("Radius", shape.radius, {.speed = 0.001f, .min = 0.001f, .max = 10.0f, .format = "%.3f m"});
+            Widgets::SetNextRowTooltip("How far the capsule's segment runs either side of its center, not counting the rounded ends.");
             Widgets::Float("Half Length", shape.halfLength, {.speed = 0.001f, .min = 0.001f, .max = 10.0f, .format = "%.3f m"});
-            ImGui::SetItemTooltip("How far the capsule's segment runs either side of its center, not counting the rounded ends.");
             break;
          case RagdollShapeType::Sphere:
             Widgets::Float("Radius", shape.radius, {.speed = 0.001f, .min = 0.001f, .max = 10.0f, .format = "%.3f m"});
@@ -912,10 +912,10 @@ RagdollEditorPanel::DrawBone(const Skeleton* skeleton, const uint32_t index) {
             break;
          }
       }
+      Widgets::SetNextRowTooltip("The body's mass is its shape's volume times this. Water, and so roughly a body, is 1000.");
       Widgets::Float("Density", shape.density, {.speed = 5.0f, .min = 1.0f, .max = 100000.0f, .format = "%.0f kg/m3"});
-      ImGui::SetItemTooltip("The body's mass is its shape's volume times this. Water, and so roughly a body, is 1000.");
+      Widgets::SetNextRowTooltip("Collide with the ragdoll's other bones, apart from those this one is joined to. For a forearm or hand, which would otherwise pass through the trunk.");
       Widgets::Checkbox("Self Colliding", bone.isSelfColliding);
-      ImGui::SetItemTooltip("Collide with the ragdoll's other bones, apart from those this one is joined to. For a forearm or hand, which would otherwise pass through the trunk.");
    }
    if (isRoot) {
       return;
@@ -926,28 +926,28 @@ RagdollEditorPanel::DrawBone(const Skeleton* skeleton, const uint32_t index) {
    constexpr float maxAngleDegrees = MaxRagdollJointAngle * DegreesPerRadian;
    if (const PropertyTable table("Joint"); table) {
       int type = static_cast<int>(joint.type);
+      Widgets::SetNextRowTooltip("Ball: swings within a cone about the axis and twists about it (hips, spine, shoulders, neck). Hinge: turns about the axis (knees, elbows).");
       if (Widgets::Combo("Joint", type, s_JointTypes)) {
          joint.type = static_cast<RagdollJointType>(type);
       }
-      ImGui::SetItemTooltip("Ball: swings within a cone about the axis and twists about it (hips, spine, shoulders, neck). Hinge: turns about the axis (knees, elbows).");
+      Widgets::SetNextRowTooltip(joint.type == RagdollJointType::Ball ? "The twist axis, in the joint's frame; it turns with the bone." : "The axle, in the joint's frame. A positive angle turns right-handed about it.");
       if (Widgets::Vec3("Axis", joint.axis, 0.0f, {.speed = 0.01f})) {
          Normalize(joint.axis, {0.0f, 1.0f, 0.0f});
       }
-      ImGui::SetItemTooltip(joint.type == RagdollJointType::Ball ? "The twist axis, in the joint's frame; it turns with the bone." : "The axle, in the joint's frame. A positive angle turns right-handed about it.");
       switch (joint.type) {
          case RagdollJointType::Ball: {
+            Widgets::SetNextRowTooltip("How far the axis may swing from the center of the cone, in any direction.");
             Widgets::Angle("Cone Angle", joint.coneAngle, 0.0f, maxConeDegrees);
-            ImGui::SetItemTooltip("How far the axis may swing from the center of the cone, in any direction.");
             bool isConeAimed = joint.coneAxis.has_value();
+            Widgets::SetNextRowTooltip("Center the cone on a direction of its own, rather than on the axis's direction in the bind pose: for a shoulder or hip, which swings further than one cone allows from the limb's bind direction.");
             if (Widgets::Checkbox("Aim Cone", isConeAimed)) {
                joint.coneAxis = isConeAimed ? std::optional(joint.axis) : std::nullopt;
             }
-            ImGui::SetItemTooltip("Center the cone on a direction of its own, rather than on the axis's direction in the bind pose: for a shoulder or hip, which swings further than one cone allows from the limb's bind direction.");
             if (joint.coneAxis) {
+               Widgets::SetNextRowTooltip("The center of the cone, in the joint's frame as it is in the bind pose. The axis must be within the cone, so that the bind pose is.");
                if (Widgets::Vec3("Cone Axis", *joint.coneAxis, 0.0f, {.speed = 0.01f})) {
                   Normalize(*joint.coneAxis, joint.axis);
                }
-               ImGui::SetItemTooltip("The center of the cone, in the joint's frame as it is in the bind pose. The axis must be within the cone, so that the bind pose is.");
             }
             Widgets::Angle("Lower Twist", joint.lowerTwistAngle, -maxAngleDegrees, maxAngleDegrees);
             Widgets::Angle("Upper Twist", joint.upperTwistAngle, -maxAngleDegrees, maxAngleDegrees);
@@ -958,6 +958,7 @@ RagdollEditorPanel::DrawBone(const Skeleton* skeleton, const uint32_t index) {
             Widgets::Angle("Upper Angle", joint.upperAngle, -maxAngleDegrees, maxAngleDegrees);
             break;
       }
+      Widgets::SetNextRowTooltip("The rotation the bone relaxes towards while the ragdoll is limp, as a change from the bind pose, in the joint's frame. A hinge takes only the turn about its axle.");
       Widgets::Row("Relaxed Rotation");
       {
          const ScopedId id("RelaxedRotation");
@@ -966,9 +967,8 @@ RagdollEditorPanel::DrawBone(const Skeleton* skeleton, const uint32_t index) {
             bone.relaxedRotation = ToArray(rtm::quat_normalize(m_Rotations->relaxed));
          }
       }
-      ImGui::SetItemTooltip("The rotation the bone relaxes towards while the ragdoll is limp, as a change from the bind pose, in the joint's frame. A hinge takes only the turn about its axle.");
+      Widgets::SetNextRowTooltip("Powered, and Falling until the muscles have faded: how strong this bone's muscles are, as a multiple of the ragdoll's Muscle Stiffness. 1 is the same.\n\nLower it for a loose neck, or arms that swing more under a hit. Raise it for a stiff spine.");
       Widgets::Float("Muscle Strength", bone.muscleStrength, {.speed = 0.01f, .min = 0.0f, .max = 4.0f, .format = "%.2f"});
-      Widgets::ItemTooltip("Powered, and Falling until the muscles have faded: how strong this bone's muscles are, as a multiple of the ragdoll's Muscle Stiffness. 1 is the same.\n\nLower it for a loose neck, or arms that swing more under a hit. Raise it for a stiff spine.");
    }
 }
 

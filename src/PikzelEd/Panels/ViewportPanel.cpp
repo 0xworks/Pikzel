@@ -1125,10 +1125,10 @@ ViewportPanel::DrawOverlay(const Scene& scene) {
       ImGui::SetNextWindowSizeConstraints(ImVec2(220_lp, 0.0f), ImVec2(std::numeric_limits<float>::max(), std::numeric_limits<float>::max()));
       if (ImGui::BeginCombo("##AmbientOcclusionSettings", nullptr, ImGuiComboFlags_NoPreview)) {
          if (const PropertyTable table("AmbientOcclusion"); table) {
+            Widgets::SetNextRowTooltip("The distance within which geometry occludes. Larger darkens wider areas, such as between objects; smaller keeps it to contact and creases.");
             Widgets::Float("Radius", m_AmbientOcclusionRadius, {.speed = 0.01f, .min = 0.05f, .max = 5.0f, .format = "%.2f m"});
-            ImGui::SetItemTooltip("The distance within which geometry occludes. Larger darkens wider areas, such as between objects; smaller keeps it to contact and creases.");
+            Widgets::SetNextRowTooltip("How strongly it darkens: 1 as computed, which is physically right; 0 not at all.");
             Widgets::Float("Strength", m_AmbientOcclusionStrength, {.speed = 0.005f, .min = 0.0f, .max = 1.0f, .format = "%.2f"});
-            ImGui::SetItemTooltip("How strongly it darkens: 1 as computed, which is physically right; 0 not at all.");
          }
          ImGui::EndCombo();
       }

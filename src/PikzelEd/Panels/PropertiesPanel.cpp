@@ -1251,7 +1251,6 @@ PropertiesPanel::DrawScript(Script& script, const EditorContext& context) {
          std::string text = std::format("{} {}", entry.tag, entry.text);
          ImGui::InputText("##Value", &text, ImGuiInputTextFlags_ReadOnly);
       }
-      ImGui::SetItemTooltip("%s", reason.c_str());
       const bool isRemoved = rows.DrawButton("Remove", true);
       ImGui::SetItemTooltip("%s", reason.c_str());
       if (isRemoved) {
@@ -1602,6 +1601,7 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
    {
       const ScopedId id("Panorama");
       MarkRow("panorama");
+      Widgets::SetNextRowTooltip("An HDR panorama from the project, or none for a sky of the type below. Drag one here from the asset browser.");
       Widgets::Row("Panorama");
       bool isChanged = false;
       if (ImGui::BeginCombo("##Value", preview.c_str())) {
@@ -1631,7 +1631,6 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
          }
          ImGui::EndDragDropTarget();
       }
-      ImGui::SetItemTooltip("An HDR panorama from the project, or none for a sky of the type below. Drag one here from the asset browser.");
       // Choosing is a single click, so it is a whole edit at once.
       result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
    }
@@ -1641,8 +1640,8 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
       static constexpr std::array s_SkyTypeNames = {"Gradient", "Atmosphere"};
       int type = static_cast<int>(skyLight.Type);
       MarkRow("type");
+      Widgets::SetNextRowTooltip("Gradient: the sky color above the horizon and the ground color below.\nAtmosphere: sunlight from the brightest directional light, scattered by air and haze.");
       const EditResult typeResult = Widgets::Combo("Sky", type, s_SkyTypeNames);
-      ImGui::SetItemTooltip("Gradient: the sky color above the horizon and the ground color below.\nAtmosphere: sunlight from the brightest directional light, scattered by air and haze.");
       if (typeResult.isChanged) {
          skyLight.Type = static_cast<SkyType>(type);
       }
@@ -1653,15 +1652,15 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
          result |= Widgets::LinearColor("Sky Color", skyLight.SkyColor);
       }
       MarkRow("groundColor");
+      Widgets::SetNextRowTooltip(isAtmosphere ? "The ground's albedo: the fraction of light it reflects, seen below the horizon and lighting the sky from below." : "");
       result |= Widgets::LinearColor("Ground Color", skyLight.GroundColor);
       if (isAtmosphere) {
-         ImGui::SetItemTooltip("The ground's albedo: the fraction of light it reflects, seen below the horizon and lighting the sky from below.");
          MarkRow("airDensity");
+         Widgets::SetNextRowTooltip("Air molecules, as a multiple of Earth's. They scatter blue light more than red: the blue sky and red sunsets.");
          result |= Widgets::Float("Air Density", skyLight.AirDensity, {.speed = 0.01f, .min = 0.0f, .max = 10.0f, .format = "%.2f"});
-         ImGui::SetItemTooltip("Air molecules, as a multiple of Earth's. They scatter blue light more than red: the blue sky and red sunsets.");
          MarkRow("haze");
+         Widgets::SetNextRowTooltip("Dust and droplets, as a multiple of a clear day's. They whiten the sky and make the glow around the sun.");
          result |= Widgets::Float("Haze", skyLight.Haze, {.speed = 0.01f, .min = 0.0f, .max = 50.0f, .format = "%.2f"});
-         ImGui::SetItemTooltip("Dust and droplets, as a multiple of a clear day's. They whiten the sky and make the glow around the sun.");
 
          bool hasSun = false;
          context.scene.Each<const Light>([&](Entity, const Light& light) {
@@ -1669,8 +1668,8 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
          });
          if (!hasSun) {
             const ScopedColor color(ImGuiCol_Text, Theme::Warning);
+            Widgets::SetNextRowTooltip("The brightest directional light is the atmosphere's sun. Without one, the sky is lit by a 100,000 lux sun 30 degrees above the horizon, which lights nothing else.");
             Widgets::Text("Sun", "None: a default sun");
-            ImGui::SetItemTooltip("The brightest directional light is the atmosphere's sun. Without one, the sky is lit by a 100,000 lux sun 30 degrees above the horizon, which lights nothing else.");
          }
       }
    }
@@ -1680,8 +1679,8 @@ PropertiesPanel::DrawSkyLight(SkyLight& skyLight, const EditorContext& context) 
    // atmosphere's brightness comes from its sun, so it has none.
    if (!isAtmosphere) {
       MarkRow("intensity");
+      Widgets::SetNextRowTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
       result |= Widgets::Float("Intensity", skyLight.Intensity, {.speed = 0.002f, .min = 0.0f, .max = 1e6f, .format = "%.1f cd/m\xC2\xB2", .isLogarithmic = true});
-      ImGui::SetItemTooltip("The luminance of a value of 1 in the panorama, or of the sky colors.");
    }
    MarkRow("isBackgroundVisible");
    result |= Widgets::Checkbox("Show Background", skyLight.IsBackgroundVisible);
@@ -1712,8 +1711,8 @@ PropertiesPanel::DrawSocket(Socket& socket, const EditorContext& context) {
 
    if (pose == nullptr) {
       const ScopedColor warning(ImGuiCol_Text, Theme::Warning);
+      Widgets::SetNextRowTooltip("A Socket attaches its entity to a joint of the skeleton (SkeletonPose) on its parent. Without one, the entity is placed as an ordinary child.");
       Widgets::Text("Skeleton", "None on the parent");
-      ImGui::SetItemTooltip("A Socket attaches its entity to a joint of the skeleton (SkeletonPose) on its parent. Without one, the entity is placed as an ordinary child.");
    } else {
       Widgets::Text("Skeleton", std::format("{} (on {})", DescribeAsset(context.assetDatabase, pose->Skeleton, "None"), GetEntityLabel(scene, parent)));
    }
@@ -1807,6 +1806,7 @@ PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& c
       const std::optional<AssetId> current = FindMaterialOverride(instance, i);
 
       MarkRow("materials", std::to_string(i));
+      Widgets::SetNextRowTooltip("The material this part of the mesh is drawn with on this entity only. Choose one, or drag a material here from the asset browser; choose the mesh's own to undo it.");
       Widgets::Row(label.c_str());
       ImGui::SetNextItemWidth(-FLT_MIN);
       std::optional<AssetId> chosen;
@@ -1829,7 +1829,6 @@ PropertiesPanel::DrawMeshInstance(MeshInstance& instance, const EditorContext& c
          }
          ImGui::EndDragDropTarget();
       }
-      ImGui::SetItemTooltip("The material this part of the mesh is drawn with on this entity only. Choose one, or drag a material here from the asset browser; choose the mesh's own to undo it.");
       if (chosen && chosen != current.value_or(AssetId{})) {
          SetMaterialOverride(instance, i, *chosen);
          SetMaterialOverrides(context, BeginEditingOthers(context), i, *chosen);
@@ -1861,19 +1860,20 @@ PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) 
    const Entity skeletonEntity = FindAnimatedSkeleton(scene, context.selection.GetActive());
    const AssetId skeletonId = skeletonEntity.IsNull() ? AssetId{} : scene.Get<SkeletonPose>(skeletonEntity).Skeleton;
    const AssetInfo* skeleton = assets.FindAsset(skeletonId);
+   Widgets::SetNextRowTooltip("The skeleton this Animator plays: the SkeletonPose on this entity, or the first one below it.");
    if (skeletonEntity.IsNull()) {
       const ScopedColor warning(ImGuiCol_Text, Theme::Warning);
       Widgets::Text("Skeleton", "None below this entity");
    } else {
       Widgets::Text("Skeleton", skeletonEntity == context.selection.GetActive() ? describe(skeletonId, "None") : std::format("{} (on {})", describe(skeletonId, "None"), GetEntityLabel(scene, skeletonEntity)));
    }
-   ImGui::SetItemTooltip("The skeleton this Animator plays: the SkeletonPose on this entity, or the first one below it.");
 
    // Any graph in the project is offered: which skeletons a graph suits depends on the clips in
    // it, and the animation system reports a clip that does not fit when the graph plays.
    {
       const ScopedId id("Graph");
       MarkRow("graph");
+      Widgets::SetNextRowTooltip("An animation graph to play. With one, the clip below is not used. Its graph inputs are shown below once it has loaded.");
       Widgets::Row("Graph");
       bool isChanged = false;
       if (ImGui::BeginCombo("##Value", describe(animator.Graph, "None (play the clip)").c_str())) {
@@ -1902,7 +1902,6 @@ PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) 
          }
          ImGui::EndDragDropTarget();
       }
-      ImGui::SetItemTooltip("An animation graph to play. With one, the clip below is not used. Its graph inputs are shown below once it has loaded.");
       result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
    }
 
@@ -1911,9 +1910,9 @@ PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) 
    {
       const ScopedId id("Clip");
       MarkRow("clip");
+      Widgets::SetNextRowTooltip("A clip made for the skeleton, or none for its rest pose. Double-click a clip in the asset browser to look at it closely in the clip viewer.");
       Widgets::Row("Clip");
       const bool isChanged = ChooseClip(animator.Clip, "None (rest pose)", skeleton, assets);
-      ImGui::SetItemTooltip("A clip made for the skeleton, or none for its rest pose. Double-click a clip in the asset browser to look at it closely in the clip viewer.");
       // Choosing is a single click, so it is a whole edit at once.
       result |= EditResult{.isChanged = isChanged, .isStarted = isChanged, .isFinished = isChanged};
    }
@@ -1923,12 +1922,12 @@ PropertiesPanel::DrawAnimator(Animator& animator, const EditorContext& context) 
    ImGui::EndDisabled();
 
    MarkRow("speed");
+   Widgets::SetNextRowTooltip("1 plays the clip, or the graph, as authored; a negative speed plays it backwards.");
    result |= Widgets::Float("Speed", animator.Speed, {.speed = 0.01f, .min = -10.0f, .max = 10.0f, .format = "%.2fx"});
-   ImGui::SetItemTooltip("1 plays the clip, or the graph, as authored; a negative speed plays it backwards.");
 
    MarkRow("isRootMotionApplied");
+   Widgets::SetNextRowTooltip("Whether the animation's root motion moves the entity in play mode. Off, clips play in place and gameplay moves the character (see PlayerCharacter's Speed Input Source).");
    result |= Widgets::Checkbox("Apply Root Motion", animator.IsRootMotionApplied);
-   ImGui::SetItemTooltip("Whether the animation's root motion moves the entity in play mode. Off, clips play in place and gameplay moves the character (see PlayerCharacter's Speed Input Source).");
    return result;
 }
 
