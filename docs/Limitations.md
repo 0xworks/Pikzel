@@ -17,7 +17,7 @@ What Pikzel cannot do today, so that you can tell whether it suits your project 
 
 ## Platforms and hardware
 
-- **Windows and Linux only.** There are no macOS, mobile, console or web versions. Development is on Windows; Linux is built and tested automatically, but used less.
+- **Windows and Linux only.** There are no macOS, mobile, console or web versions ([Mobile.md](Mobile.md) has what a mobile port would need). Development is on Windows; Linux is built and tested automatically, but used less.
 - **A GPU with Vulkan support is needed.** D3D12 is optional, on Windows, and is not covered by the automatic builds.
 - **Few GPUs have been tested.** The performance figures in these docs come from an NVIDIA RTX 5090 and an Intel Iris Xe. AMD GPUs have not been tested.
 - **SDR output only.** Scenes are lit in HDR, but there is no output to HDR displays.

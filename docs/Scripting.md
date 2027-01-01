@@ -13,6 +13,8 @@ A native program can start .NET in two ways:
 
 Pikzel uses hostfxr. Choosing a runtime version and listing the framework's assemblies is exactly what hostfxr already does, correctly and in the same way as every other .NET application, and the hand-written version would be a lot of code that teaches little about game engines. hostfxr also gives the engine `load_assembly_and_get_function_pointer`, which loads an assembly into its own `AssemblyLoadContext` and returns a pointer to a method in it. hostfxr also runs a private copy of the runtime when it is given the copy's root, which is how a packaged game carries its own (see [Packaged .NET](Player.md#packaged-net) in Player.md).
 
+hostfxr is for desktop systems. [Mobile.md](Mobile.md#c-on-mobile) covers what would replace it on a phone.
+
 ### The sequence
 
 `ScriptHost`'s constructor (`Scripting/ScriptHost.cpp`) goes through these steps, each of which throws a `std::runtime_error` with a readable reason if it fails:
