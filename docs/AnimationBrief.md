@@ -276,7 +276,7 @@ targetModel = delta × targetModelRest
 targetLocal = inverse(targetParentRest) × targetModel
 ```
 
-Translation is copied only for the root/hips and scaled by the ratio of the skeletons' hip heights, so a short character does not slide. Other joints keep the target's rest translations, which preserves the target's proportions. This is the method described by Wicked Engine ([Animation Retargeting](https://wickedengine.net/2022/09/animation-retargeting/)).
+Translation is copied only for the root/hips and scaled by the ratio of the skeletons' hip heights, so a short character does not slide. Other joints keep the target's rest translations, which preserves the target's proportions. This is the method described by Wicked Engine ([Animation Retargeting](https://wickedengine.net/category/devblog/2022/09/23/animation-retargeting/index.html)).
 
 **Root motion is scaled too.** A clip's root motion is scaled by the same hip-height ratio as the hips' translation. Otherwise a short character playing a tall character's walk covers the tall character's distance per stride, and its feet slide. Rotation in root motion is not scaled.
 

@@ -2,8 +2,6 @@
 #include "Pikzel/Asset/AssetTypes.h"
 #include "Pikzel/Asset/RagdollFitting.h"
 #include "Pikzel/Physics/RagdollDefinition.h"
-#include "PikzelAssetPipeline/FbxImporter.h"
-#include "PikzelAssetPipeline/ModelSplitter.h"
 #include "PikzelAssetPipeline/RagdollFile.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -19,7 +17,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <map>
 #include <numbers>
 #include <span>
@@ -645,65 +642,4 @@ TEST_CASE("Fitting a ragdoll with no meshes gives capsules along the bones, and 
 
    const pk::Skeleton noHips({"Root", "Body"}, {pk::NoParent, 0}, {rtm::vqv_identity(), rtm::vqv_identity()});
    CHECK_THROWS_AS(pk::FitRagdoll(noHips, {}), std::runtime_error);
-}
-
-
-TEST_CASE("A ragdoll fitted to a Sandbox character chooses its limbs and takes in its mesh", "[asset][ragdoll]") {
-   const std::filesystem::path path = "X:/PikzelProjects/Sandbox/Assets/Arissa.fbx";
-   if (!std::filesystem::exists(path)) {
-      SKIP("The Sandbox project is not on this machine.");
-   }
-   const pk::ImportedModel model = pk::SplitModel(pk::ImportFbx(path), {.High = 1, .Low = 1}, "Arissa", {});
-   REQUIRE(!model.skeletons.empty());
-   const pk::Skeleton& skeleton = model.skeletons[0].asset.skeleton;
-   // Arissa wears a cloak skinned to her chest and hanging to the floor, and carries weapons; the
-   // fit leaves out what hangs far from the bones, but is best given the body alone.
-   std::vector<const pk::MeshAsset*> allMeshes;
-   std::vector<const pk::MeshAsset*> meshes;
-   for (const auto& mesh : model.meshes) {
-      if (mesh.asset.skin && mesh.asset.skin->skeleton == model.skeletons[0].id) {
-         allMeshes.push_back(&mesh.asset);
-         if (mesh.asset.name.find("Body") != std::string::npos) {
-            meshes.push_back(&mesh.asset);
-         }
-      }
-   }
-   REQUIRE(meshes.size() == 1);
-   const pk::RagdollDefinition dressed = pk::FitRagdoll(skeleton, allMeshes);
-   CHECK(dressed.bones.size() == 12);
-
-   const pk::RagdollDefinition ragdoll = pk::FitRagdoll(skeleton, meshes);
-   CHECK(ragdoll.bones.size() == 12);
-   for (const std::string joint : {"mixamorig:LeftForeArm", "mixamorig:RightForeArm", "mixamorig:LeftLeg", "mixamorig:RightLeg"}) {
-      INFO(joint);
-      REQUIRE(FindBone(ragdoll, joint) != nullptr);
-      CHECK(FindBone(ragdoll, joint)->constraint.type == pk::RagdollJointType::Hinge);
-   }
-   // Each vertex, in model space, under the bone whose body moves it most: its heaviest joint's,
-   // or the nearest above that has a body.
-   std::map<uint16_t, std::vector<rtm::vector4f>> points;
-   for (const pk::MeshAsset* mesh : meshes) {
-      const pk::MeshSkin& skin = *mesh->skin;
-      for (std::size_t i = 0; i < mesh->vertices.size(); ++i) {
-         const pk::SkinVertex& vertex = skin.vertices[i];
-         const auto heaviest = static_cast<std::size_t>(std::ranges::max_element(vertex.weights) - vertex.weights.begin());
-         const uint16_t meshJoint = vertex.joints[heaviest];
-         uint16_t joint = skin.joints[meshJoint];
-         const rtm::vector4f inJoint = rtm::matrix_mul_point3(rtm::vector_load3(mesh->vertices[i].position.data()), skin.inverseBindMatrices[meshJoint]);
-         const rtm::vector4f position = rtm::vqv_mul_point3(inJoint, skeleton.GetModelRestPose()[joint]);
-         while (joint != pk::NoParent && FindBone(ragdoll, skeleton.GetJointNames()[joint]) == nullptr) {
-            joint = skeleton.GetParents()[joint];
-         }
-         if (joint != pk::NoParent) {
-            points[joint].push_back(position);
-         }
-      }
-   }
-   for (const pk::RagdollBone& bone : ragdoll.bones) {
-      INFO(bone.joint);
-      CAPTURE(bone.shape.radius, bone.shape.halfLength, points[*skeleton.FindJoint(bone.joint)].size());
-      CHECK(bone.shape.radius > 0.02f);
-      CHECK(bone.shape.radius < 0.25f);
-      CHECK(GetContainedShare(skeleton, bone, points[*skeleton.FindJoint(bone.joint)]) >= 0.8f);
-   }
 }

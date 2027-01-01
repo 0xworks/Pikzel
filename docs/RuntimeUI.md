@@ -4,10 +4,7 @@ Status: milestones 1 (the HUD) and 2 (menus) are built; the rest is design. This
 
 ## What it is for
 
-Both of the games being built on Pikzel need UI before they are playable:
-
-- **Courier:** a delivery timer, medals, a restart prompt, a pause menu, and later a settings menu.
-- **Sheepdog:** a timer, a count of sheep penned, a score.
+A game needs UI before it is playable. Courier, a game being built on Pikzel, needs a delivery timer, medals, a restart prompt, a pause menu, and later a settings menu.
 
 These are typical of what most games need first: text and images placed on the screen, updated every frame from gameplay, and a few menus that work with a mouse, a keyboard and a gamepad. The design starts there and leaves room for more without building it now.
 

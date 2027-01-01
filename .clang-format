@@ -1,5 +1,5 @@
 # Pikzel C++ formatting.
-# Derived from the conventions of the earlier Pikzel engine (X:\Pikzel-original):
+# Derived from the conventions of the earlier Pikzel engine:
 # three-space indent, braces on the same line, left-bound pointers/references.
 # Unlike the original, namespace contents are not indented.
 # ColumnLimit is 0 so that clang-format never wraps long lines.
