@@ -8,9 +8,9 @@ Pikzel is a general-purpose game engine designed with a particular emphasis on r
 
 The project aims to provide a clean, modular and extensible foundation for game development, combining established third-party technologies with custom-built engine systems.
 
-Rather than attempting to replicate the feature set of large commercial engines, the focus is on a well-designed architecture, performance, flexibility and high-quality core systems.
+Pikzel aims to be both a capable engine and a codebase worth studying. Rather than attempting to replicate the feature set of large commercial engines, the focus is on a well-designed architecture, performance, flexibility and high-quality core systems.
 
-**This project is in active development.** The main systems work today, but there is no stable release yet, and APIs and file formats can still change. See [Project Status](#project-status) for what is done and what is planned. A much earlier and simpler incarnation of this project can be found in the [1.x branch](https://github.com/0xworks/Pikzel/tree/1.x)
+**This project is in active development.** The main systems work today, but there is no stable release yet, and APIs and file formats can still change. See [Project Status](#project-status) for what is done and what is planned.
 
 ## Design Goals
 
@@ -33,11 +33,11 @@ The goal is to strike a balance between technical depth and approachability. The
 Guiding principles include:
 
 - **Readable, understandable code** - favour clarity and straightforward implementations over cleverness or unnecessary complexity.
-- **Practical engineering** - implement genuine engine systems rather than overly simplified demonstrations.
+- **Practical engineering** - implement genuine engine systems rather than overly simplified demonstrations. The job system, GPU synchronisation, ECS, animation graphs, IK solvers, ragdolls and CoreCLR host are implemented properly, but without layers of abstraction that hide how they work.
 - **Transparent design decisions** - document significant architectural choices, including the reasoning behind them and relevant trade-offs.
 - **Focused abstractions** - introduce abstractions where they solve real problems, not simply to anticipate hypothetical future requirements.
 - **Independent subsystems** - keep major engine systems sufficiently self-contained that they can be studied and understood individually.
-- **Modern C++ practices** - demonstrate effective use of the language and standard library, including ownership, resource management, concurrency and performance considerations.
+- **Modern C++ practices** - demonstrate effective use of the language and standard library, including ownership, resource management, concurrency and performance considerations: `std::unique_ptr` ownership, `std::format`, and the standard library rather than engine-specific replacements.
 
 The intention is to make the codebase accessible to developers who already have a reasonable understanding of C++ and want to deepen their knowledge of game engine development. It is not intended as a beginner programming tutorial, nor as an exercise in maximising architectural sophistication.
 
@@ -110,9 +110,22 @@ The project is built around the following technologies.
 
 Additional libraries and technologies may be introduced as development progresses.
 
+### Less common choices
+
+- [NVIDIA NRI](https://github.com/NVIDIA-RTX/NRI) for graphics: a thin layer that keeps Vulkan's and D3D12's explicit model (barriers, descriptors, queues) without writing every backend twice, and has extensions for modern upscalers.
+- [Slang](https://shader-slang.org/) for shaders: one modern language, with modules and generics, compiled to both SPIR-V and DXIL, and with a reflection API that can check CPU and GPU data layouts against each other.
+- [Box3D](https://github.com/erincatto/box3d) for physics, chosen over Jolt because its small, fast solver is the same design as Box2D v3, which its author explains in talks and on his blog, so it can be learned from (see [docs/Physics.md](Physics.md#why-box3d)).
+- [RTM](https://github.com/nfrechette/rtm) used directly for CPU math: it is SIMD-first and well designed, and engine wrapper types would only be one more layer to learn; conversion to GPU layouts is explicit, at the renderer's boundary.
+- C# scripting through Microsoft's own CoreCLR hosting APIs and a small native/managed layer of the engine's own, rather than a third-party hosting library: the boundary is narrow, typed at compile time, and short enough to read in full (see [docs/Scripting.md](Scripting.md#why-not-coral)).
+
 ## Architecture
 
-The engine is organised around three major components.
+The engine is organised around three major components. Two rules hold throughout:
+
+- **No global state.** No singletons, global event bus or static-initialisation registration. Registries and services are ordinary objects, created and passed explicitly, so a program, a tool or a test decides exactly what it contains.
+- **Strict layering.** The runtime never depends on the editor and runs headless, with no window or graphics device. Core depends on nothing above it. The node graph framework's data model and runtime are independent of the editor that draws them.
+
+In the repository, `src/` has a folder for each: `Pikzel` is the runtime, `PikzelEd` the editor and `PikzelAssetPipeline` the importing, compiling and packaging that the editor and the command-line tools share, and a game never uses. `PikzelPlayer` plays a project or a packaged game without the editor, and `PikzelImGui` is the theme and widgets that the editor shares with other tools. `examples/` has small programs, each showing one part of the engine.
 
 ### Runtime
 

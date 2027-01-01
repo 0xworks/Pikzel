@@ -1,5 +1,5 @@
 # Builds the engine from a clean checkout and runs the tests, in Debug and Release builds and in one
-# with sanitizers (see "Continuous integration" in README.md). Unlike on Windows the rendering tests run too, on Mesa's
+# with sanitizers (see "Continuous integration" in docs/Building.md). Unlike on Windows the rendering tests run too, on Mesa's
 # software Vulkan driver.
 name: Linux
 

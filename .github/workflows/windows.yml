@@ -1,5 +1,5 @@
 # Builds the engine from a clean checkout and runs the tests, in Debug and Release builds (see
-# "Continuous integration" in README.md). The runner has no GPU, so the tests that need one skip.
+# "Continuous integration" in docs/Building.md). The runner has no GPU, so the tests that need one skip.
 name: Windows
 
 on:
