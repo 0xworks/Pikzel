@@ -60,6 +60,9 @@ struct RagdollShape {
    bool operator==(const RagdollShape&) const = default;
 };
 
+// The volume of a bone's shape, in cubic metres. Times its density, it is the bone's mass.
+float GetVolume(const RagdollShape& shape);
+
 enum class RagdollJointType : uint8_t {
    // Swings within a cone about axis, and twists about it within a range: hips, spine,
    // shoulders, neck. Box3D's spherical joint.

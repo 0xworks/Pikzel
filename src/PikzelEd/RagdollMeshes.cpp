@@ -35,7 +35,7 @@ FindSkinnedMeshes(const AssetDatabase& database, const AssetId skeleton) {
 
 
 RagdollDefinition
-FitRagdollToMeshes(const AssetDatabase& database, const AssetId skeleton, const std::span<const AssetId> meshes) {
+FitRagdollToMeshes(const AssetDatabase& database, const AssetId skeleton, const std::span<const AssetId> meshes, const std::span<const RagdollBone> existing) {
    const SkeletonAsset skeletonAsset = ReadAssetFile<SkeletonAsset>(database.GetCompiledDirectory(), skeleton);
    std::vector<MeshAsset> meshAssets;
    meshAssets.reserve(meshes.size());
@@ -46,7 +46,7 @@ FitRagdollToMeshes(const AssetDatabase& database, const AssetId skeleton, const 
    for (const MeshAsset& mesh : meshAssets) {
       meshPointers.push_back(&mesh);
    }
-   return FitRagdoll(skeletonAsset.skeleton, meshPointers);
+   return FitRagdoll(skeletonAsset.skeleton, meshPointers, existing);
 }
 
 }

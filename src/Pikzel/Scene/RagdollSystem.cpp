@@ -107,21 +107,7 @@ FromBonePose(const RagdollBonePose& bone, const rtm::vqvf& model, const Transfor
 // A bone's mass, as Box3D works it out: its shape's volume, at scale, times its density.
 float
 GetBoneMass(const RagdollShape& shape, const float scale) {
-   constexpr float pi = std::numbers::pi_v<float>;
-   const float sphere = 4.0f / 3.0f * pi * shape.radius * shape.radius * shape.radius;
-   float volume = 0.0f;
-   switch (shape.type) {
-      case RagdollShapeType::Capsule:
-         volume = sphere + pi * shape.radius * shape.radius * 2.0f * shape.halfLength;
-         break;
-      case RagdollShapeType::Sphere:
-         volume = sphere;
-         break;
-      case RagdollShapeType::Box:
-         volume = 8.0f * shape.halfExtents[0] * shape.halfExtents[1] * shape.halfExtents[2];
-         break;
-   }
-   return volume * scale * scale * scale * shape.density;
+   return GetVolume(shape) * scale * scale * scale * shape.density;
 }
 
 
@@ -350,11 +336,21 @@ KeepRelaxedPose(const RagdollDefinition& previous, RagdollDefinition& definition
       if (bone.parent.empty() || old == previous.bones.end() || old->parent.empty()) {
          continue;
       }
+      // Leave a bone that already has it exactly as it is, such as one the fit kept.
+      if (bone.relaxedRotation == old->relaxedRotation) {
+         continue;
+      }
       // Relaxed rotations are measured from the bind pose, as the limits are, so the rest rotation
       // is none.
       const rtm::quatf relaxed = rtm::quat_normalize(rtm::quat_load(old->relaxedRotation.data()));
       const rtm::quatf clamped = ApplyJointLimit(MakeIKJointLimit(bone.constraint, rtm::quat_identity()), relaxed);
-      rtm::quat_store(clamped, bone.relaxedRotation.data());
+      if (rtm::quat_near_equal(clamped, relaxed, 1e-5f)) {
+         // Within the limits: copied rather than stored back, so that rounding does not change its last
+         // digits, and fitting twice is the same as fitting once.
+         bone.relaxedRotation = old->relaxedRotation;
+      } else {
+         rtm::quat_store(clamped, bone.relaxedRotation.data());
+      }
    }
 }
 

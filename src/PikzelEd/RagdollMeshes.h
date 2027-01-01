@@ -27,7 +27,8 @@ std::vector<SkinnedMesh> FindSkinnedMeshes(const AssetDatabase& database, AssetI
 
 // Fits a ragdoll (see Asset/RagdollFitting.h) to skeleton and meshes, reading them from their
 // compiled files. Throws std::runtime_error if they cannot be read, or the skeleton cannot be
-// fitted (it has no hips).
-RagdollDefinition FitRagdollToMeshes(const AssetDatabase& database, AssetId skeleton, std::span<const AssetId> meshes);
+// fitted (it has no hips). existing are the bones of a ragdoll being fitted again, for what the fit
+// keeps of them (see FitRagdoll).
+RagdollDefinition FitRagdollToMeshes(const AssetDatabase& database, AssetId skeleton, std::span<const AssetId> meshes, std::span<const RagdollBone> existing = {});
 
 }

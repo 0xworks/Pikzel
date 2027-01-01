@@ -101,6 +101,20 @@ GetBoneDepth(const RagdollDefinition& definition, uint32_t index) {
 }
 
 
+// The joints of the bones that before has and after does not, as a list to show, or nothing if there
+// are none.
+std::string
+ListMissingBones(const std::span<const RagdollBone> before, const std::span<const RagdollBone> after) {
+   std::string list;
+   for (const RagdollBone& bone : before) {
+      if (!std::ranges::contains(after, bone.joint, &RagdollBone::joint)) {
+         list += std::format("{}'{}'", list.empty() ? "" : ", ", bone.joint);
+      }
+   }
+   return list;
+}
+
+
 // Whether ancestor is joint, or above it.
 bool
 IsAncestorOrSelf(const Skeleton& skeleton, const uint16_t ancestor, const uint16_t joint) {
@@ -689,17 +703,21 @@ RagdollEditorPanel::DrawFit() {
       const bool isSkeletonOnly = chosen.empty();
       if (ImGui::Button(isSkeletonOnly ? "Fit to Skeleton###FitButton" : "Fit to Meshes###FitButton")) {
          try {
-            RagdollDefinition fitted = FitRagdollToMeshes(m_Database, m_Edited.skeleton, chosen);
+            RagdollDefinition fitted = FitRagdollToMeshes(m_Database, m_Edited.skeleton, chosen, m_Edited.ragdoll.bones);
             KeepRelaxedPose(m_Edited.ragdoll, fitted);
+            const std::string leftOut = ListMissingBones(m_Edited.ragdoll.bones, fitted.bones);
             m_Edited.ragdoll.bones = std::move(fitted.bones);
             m_EditDescription = "Fit";
             m_SelectedBone.reset();
-            m_Message = isSkeletonOnly ? std::format("Fitted {} bones to the skeleton.", m_Edited.ragdoll.bones.size()) : std::format("Fitted {} bones to {} meshes.", m_Edited.ragdoll.bones.size(), chosen.size());
+            m_Message = isSkeletonOnly ? std::format("Fitted to the skeleton. The ragdoll has {} bones.", m_Edited.ragdoll.bones.size()) : std::format("Fitted to {} {}. The ragdoll has {} bones.", chosen.size(), chosen.size() == 1 ? "mesh" : "meshes", m_Edited.ragdoll.bones.size());
+            if (!leftOut.empty()) {
+               m_Message += std::format(" Left out {}: the skeleton has no such joints below its hips.", leftOut);
+            }
          } catch (const std::exception& e) {
             m_Message = std::format("Cannot fit the ragdoll: {}", e.what());
          }
       }
-      ImGui::SetItemTooltip(isSkeletonOnly ? "Replace every bone with a fit to the skeleton alone: shapes sized from each bone's length, and default limits and muscle strengths. Tick a mesh to fit shapes around its vertices instead. The ragdoll's own settings are kept, and so is the relaxed pose, brought within the new limits; new bones get a default one. Undo (Ctrl+Z) undoes it." : "Replace every bone with a fit to the ticked meshes: shapes around the vertices each bone moves, and default limits and muscle strengths. The ragdoll's own settings are kept, and so is the relaxed pose, brought within the new limits; new bones get a default one. Undo (Ctrl+Z) undoes it.");
+      ImGui::SetItemTooltip(isSkeletonOnly ? "Fit the body, neck, arms and legs again to the skeleton alone. Tick a mesh to fit around its vertices instead.\n\nReplaced: those bones' shapes, sized from each bone's length, and their densities and limits.\n\nKept: the ragdoll's own settings, each bone's Self Colliding and Muscle Strength, and the relaxed pose, brought within the new limits. Bones you added, such as hands and feet, are kept as they are; the bone above stops where they start, and gives up their weight.\n\nUndo (Ctrl+Z) undoes it." : "Fit the body, neck, arms and legs again to the ticked meshes.\n\nReplaced: those bones' shapes, fitted around the vertices each bone moves, and their densities and limits.\n\nKept: the ragdoll's own settings, each bone's Self Colliding and Muscle Strength, and the relaxed pose, brought within the new limits. Bones you added, such as hands and feet, are kept as they are; the bone above stops where they start, and gives up their weight.\n\nUndo (Ctrl+Z) undoes it.");
    }
 }
 

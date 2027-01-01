@@ -53,6 +53,28 @@
 //     each part's typical share of a person's. The capsules themselves are left alone. A rig
 //     missing any of the usual bodies keeps water's density, as its height or shares would be wrong.
 //
+// Fitting again
+// -------------
+// A designer adds bones the fit does not make, a hand or a foot, and marks bones as self colliding.
+// Given the ragdoll's existing bones, the fit keeps both:
+//
+//  - A bone that the fit makes is made afresh, but keeps its isSelfColliding and muscleStrength.
+//
+//  - Any other bone is kept as it is, density included, and hangs from the nearest bone above it. The
+//    fitted bone it hangs from gives up that part of the body: its shape is fitted without the
+//    vertices the kept bone and the joints below it move, and a limb's or the neck's stops at the kept
+//    bone's joint, or the first of them if there are several. So with no foot bone the shin takes in
+//    the foot, and with one it stops at the ankle. A kept bone partway along a limb, such as a twist
+//    bone, is no different: the fitted bone stops there, and the kept one's shape is taken to cover
+//    the rest. The kept bone's mass comes out of the fitted bone's too, so the limb still weighs what
+//    a person's does.
+//
+//  - A bone whose joint is not in the skeleton, or not below its hips, has nothing to hang from, and
+//    is left out.
+//
+// Everything else about a bone that the fit makes is the fit's: its shape, density, limits and relaxed
+// rotation (but see KeepRelaxedPose in Scene/RagdollSystem.h).
+//
 // The character's up, left and forward directions are worked out from the skeleton: up from the
 // hips towards the neck or head, left from the right leg (or arm) to the left one, and forward
 // from those two. So the fit does not depend on which way the model faces, or its rest pose, T or
@@ -65,7 +87,9 @@ struct MeshAsset;
 // A ragdoll for skeleton, fitted to the meshes, which must be skinned to it (their MeshSkin's
 // joints index skeleton's joints). Unskinned meshes, and null entries, are ignored, as are joints
 // the meshes do not use: their bodies get capsules along their bones. Throws std::runtime_error
-// if the skeleton has no joint that normalises to "hips": the root a ragdoll is built from.
-RagdollDefinition FitRagdoll(const Skeleton& skeleton, std::span<const MeshAsset* const> meshes);
+// if the skeleton has no joint that normalises to "hips": the root a ragdoll is built from. existing
+// are the bones of the ragdoll being fitted again, if there is one (see "Fitting again" above). Throws
+// std::invalid_argument, naming the bone, if one that is kept is not valid (see CheckRagdollDefinition).
+RagdollDefinition FitRagdoll(const Skeleton& skeleton, std::span<const MeshAsset* const> meshes, std::span<const RagdollBone> existing = {});
 
 }

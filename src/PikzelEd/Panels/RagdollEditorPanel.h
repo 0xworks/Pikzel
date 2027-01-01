@@ -72,7 +72,8 @@ class Toasts;
 //
 // Fitting and relaxing
 // --------------------
-// Fit replaces the bones with a fit (see Asset/RagdollFitting.h) to the chosen meshes, which
+// Fit replaces the bones that a fit makes (see Asset/RagdollFitting.h), and keeps the others, such as
+// hands and feet a designer added, as well as each bone's Self Colliding and Muscle Strength. It fits to the chosen meshes, which
 // default to all those skinned to the ragdoll's skeleton: leaving out a prop or a cape keeps it
 // from fattening the shape of the bone it rides with. Set Relaxed Pose sets every bone's relaxed
 // rotation (see RagdollBone::relaxedRotation) from a frame of a clip, or from the selected

@@ -756,12 +756,21 @@ TEST_CASE("Fitting a ragdoll again keeps its relaxed pose, within the new limits
    CHECK(getDifference(fitted.bones[s_LegBone].relaxedRotation, rtm::quat_from_axis_angle(side, 1.5f)) < 2e-3f);
    // A bone the ragdoll did not have keeps the fit's.
    CHECK(fitted.bones[s_ForeArmBone].relaxedRotation == fit.bones[s_ForeArmBone].relaxedRotation);
+   // Doing it again changes nothing, to the last digit.
+   pk::RagdollDefinition again = fit;
+   pk::KeepRelaxedPose(fitted, again);
+   CHECK(again == fitted);
    // Nothing else is carried over.
    for (size_t i = 0; i < fitted.bones.size(); ++i) {
       fitted.bones[i].relaxedRotation = fit.bones[i].relaxedRotation;
    }
    CHECK(fitted == fit);
    CHECK_NOTHROW(pk::CheckRagdollDefinition(fitted));
+
+   // A bone kept as it was, relaxed rotation and all, is not touched.
+   pk::RagdollDefinition kept = previous;
+   pk::KeepRelaxedPose(previous, kept);
+   CHECK(kept == previous);
 }
 
 

@@ -2,6 +2,7 @@
 #include "Pikzel/Animation/Retarget.h"
 #include "Pikzel/Animation/Skeleton.h"
 #include "Pikzel/Asset/AssetTypes.h"
+#include "Pikzel/Core/Log.h"
 
 #include <rtm/matrix3x4f.h>
 #include <rtm/quatf.h>
@@ -37,6 +38,9 @@ constexpr float s_EndPercentile = 0.02f;
 constexpr std::size_t s_MinVertexCount = 8;
 constexpr float s_MinRadius = 0.01f;
 constexpr float s_MinHalfLength = 0.005f;
+// The shortest a bone is taken to be. A bone kept from an earlier fit nearer than this to the joint
+// of the fitted bone above does not shorten it, as there would be nothing left to fit.
+constexpr float s_MinBoneLength = 4.0f * s_MinRadius;
 // Vertices further than this from a body's bone, or three quarters of the bone's length if that is
 // more, are not fitted to (see FitRagdoll).
 constexpr float s_MinNearDistance = 0.25f;
@@ -68,6 +72,11 @@ constexpr float s_PonderalIndex = 13.0f;
 // its upper one the chest and shoulders, or its only one both.
 constexpr float s_AbdomenShare = 0.139f;
 constexpr float s_ThoraxShare = 0.216f;
+
+// The least of its part's mass that a fitted bone is left with, however heavy the kept bones on it
+// are. A real hand is about a quarter of its forearm's part, and a foot of its shin's, so only a kept
+// bone far too dense or too big comes up against this.
+constexpr float s_MinMassLeft = 0.25f;
 
 enum class BoneRole {
    Pelvis,
@@ -283,12 +292,32 @@ struct Capsule {
 };
 
 
+// A direction in model space, in the joint's frame: its rotation, not its scale.
+rtm::vector4f
+ToJointDirection(const Skeleton& skeleton, const uint16_t joint, const rtm::vector4f direction) {
+   return rtm::vector_normalize3(rtm::quat_mul_vector3(direction, rtm::quat_conjugate(skeleton.GetModelRestPose()[joint].rotation)));
+}
+
+
+// Makes shape the capsule, which is in model space, leaving the density as it is.
+void
+SetCapsule(const Skeleton& skeleton, const uint16_t joint, const Capsule& capsule, RagdollShape& shape) {
+   const rtm::vqvf& rest = skeleton.GetModelRestPose()[joint];
+   shape.type = RagdollShapeType::Capsule;
+   shape.center = ToArray(rtm::quat_mul_vector3(rtm::vector_sub(capsule.center, rest.translation), rtm::quat_conjugate(rest.rotation)));
+   shape.axis = ToArray(ToJointDirection(skeleton, joint, capsule.axis));
+   shape.radius = capsule.radius;
+   shape.halfLength = capsule.halfLength;
+}
+
+
 // Step 2: a capsule along direction from origin, around points. fallbackLength is the bone's
-// length, for a body with too few points to fit to.
+// length, for a body with too few points to fit to. The capsule's segment goes no further than
+// maxEnd along direction, whatever the points.
 Capsule
-FitCapsule(const std::span<const rtm::vector4f> points, const rtm::vector4f origin, const rtm::vector4f direction, const float fallbackLength) {
+FitCapsule(const std::span<const rtm::vector4f> points, const rtm::vector4f origin, const rtm::vector4f direction, const float fallbackLength, const float maxEnd) {
    if (points.size() < s_MinVertexCount) {
-      const float length = std::max(fallbackLength, 4.0f * s_MinRadius);
+      const float length = std::max(fallbackLength, s_MinBoneLength);
       const float radius = std::max(0.15f * length, s_MinRadius);
       return {
          .center = rtm::vector_add(origin, rtm::vector_mul(direction, 0.5f * length)),
@@ -344,6 +373,8 @@ FitCapsule(const std::span<const rtm::vector4f> points, const rtm::vector4f orig
    if (end < start) {
       start = end = 0.5f * (start + end);
    }
+   end = std::min(end, maxEnd);
+   start = std::min(start, end);
    return {
       .center = rtm::vector_add(rtm::vector_add(origin, meanAcross), rtm::vector_mul(direction, 0.5f * (start + end))),
       .axis = direction,
@@ -421,20 +452,34 @@ GetMassShare(const BoneRole role) {
 }
 
 
-// Step 5: densities that give the bodies a real person's masses. capsules are the fitted ones, in
-// model space, by body, and boneEnds the furthest each body's joints reach along its bone.
-void
-SetDensities(const std::span<const ChosenBone> chosen, const std::span<const Capsule> capsules, const std::span<const rtm::vector4f> boneEnds, const rtm::vector4f up, RagdollDefinition& ragdoll) {
+// Whether the bodies are a whole person's, which GetMassShare's shares are for.
+bool
+IsWholeBody(const std::span<const ChosenBone> chosen) {
    const auto count = [&](const BoneRole role) {
       return std::ranges::count(chosen, role, &ChosenBone::role);
    };
-   const auto spineCount = count(BoneRole::Spine);
-   const bool isWhole = spineCount > 0 && count(BoneRole::Neck) == 1 && std::ranges::all_of(std::array{BoneRole::UpperArm, BoneRole::LowerArm, BoneRole::UpperLeg, BoneRole::LowerLeg}, [&](const BoneRole role) {
-      return count(role) == 2;
-   });
-   if (!isWhole) {
+   return count(BoneRole::Spine) > 0 && count(BoneRole::Neck) == 1 && std::ranges::all_of(std::array{BoneRole::UpperArm, BoneRole::LowerArm, BoneRole::UpperLeg, BoneRole::LowerLeg}, [&](const BoneRole role) {
+             return count(role) == 2;
+          });
+}
+
+
+// A chosen bone's capsule, and the line of the bone it was fitted along, all in model space.
+struct FittedBody {
+   Capsule capsule;
+   rtm::vector4f boneDirection;
+   // As far along the bone as the joints that ride with the body reach.
+   rtm::vector4f boneEnd;
+};
+
+
+// Step 5: densities that give the bodies a real person's masses.
+void
+SetDensities(const std::span<const ChosenBone> chosen, const std::span<const FittedBody> bodies, const rtm::vector4f up, RagdollDefinition& ragdoll) {
+   if (!IsWholeBody(chosen)) {
       return;
    }
+   const auto spineCount = std::ranges::count(chosen, BoneRole::Spine, &ChosenBone::role);
 
    // The height, from the soles to the top of the head. Not the arms, which may be raised. The
    // joints count as well as the capsules, which without vertices stop at the ankles and neck.
@@ -444,11 +489,11 @@ SetDensities(const std::span<const ChosenBone> chosen, const std::span<const Cap
       if (chosen[body].role == BoneRole::UpperArm || chosen[body].role == BoneRole::LowerArm) {
          continue;
       }
-      const Capsule& capsule = capsules[body];
+      const Capsule& capsule = bodies[body].capsule;
       const float middle = rtm::vector_dot3(capsule.center, up);
       const float slope = rtm::vector_dot3(capsule.axis, up);
       const float extent = capsule.halfLength * std::abs(slope) + capsule.radius;
-      const float boneEnd = rtm::vector_dot3(boneEnds[body], up);
+      const float boneEnd = rtm::vector_dot3(bodies[body].boneEnd, up);
       bottom = std::min({bottom, middle - extent, boneEnd});
       top = std::max({top, middle + extent, boneEnd});
    }
@@ -463,67 +508,58 @@ SetDensities(const std::span<const ChosenBone> chosen, const std::span<const Cap
          share = isLowerSpine ? s_AbdomenShare : s_ThoraxShare;
          isLowerSpine = false;
       }
-      const float radius = capsules[body].radius;
-      const float volume = std::numbers::pi_v<float> * radius * radius * (4.0f / 3.0f * radius + 2.0f * capsules[body].halfLength);
+      const float radius = bodies[body].capsule.radius;
+      const float volume = std::numbers::pi_v<float> * radius * radius * (4.0f / 3.0f * radius + 2.0f * bodies[body].capsule.halfLength);
       ragdoll.bones[body].shape.density = share * mass / volume;
    }
 }
 
-}
 
-
-RagdollDefinition
-FitRagdoll(const Skeleton& skeleton, const std::span<const MeshAsset* const> meshes) {
-   const std::vector<ChosenBone> chosen = ChooseBones(skeleton);
-   const BodyFrame frame = FindBodyFrame(skeleton, chosen);
+// The body each joint rides with: its own if it has one, else its parent's, or -1 for none. Joints
+// above or beside the hips ride with none, and nor do the joints of kept bones and those below them,
+// which are the kept bones' to carry. Parents come first, so one pass does it.
+std::vector<int32_t>
+FindBodyOfJoint(const Skeleton& skeleton, const std::span<const ChosenBone> chosen, const std::span<const uint16_t> kept) {
    const std::span<const uint16_t> parents = skeleton.GetParents();
-   const std::span<const rtm::vqvf> modelRest = skeleton.GetModelRestPose();
-
-   // The body each joint rides with: its own if it has one, else its parent's. Joints above or
-   // beside the hips ride with none. Parents come first, so one pass does it.
    std::vector<int32_t> bodyOfJoint(skeleton.GetJointCount(), -1);
    for (std::size_t body = 0; body < chosen.size(); ++body) {
       bodyOfJoint[chosen[body].joint] = static_cast<int32_t>(body);
    }
    for (uint16_t joint = chosen.front().joint + 1; joint < bodyOfJoint.size(); ++joint) {
-      if (bodyOfJoint[joint] < 0 && parents[joint] != NoParent) {
+      if (bodyOfJoint[joint] < 0 && parents[joint] != NoParent && !std::ranges::contains(kept, joint)) {
          bodyOfJoint[joint] = bodyOfJoint[parents[joint]];
       }
    }
+   return bodyOfJoint;
+}
+
+
+// Step 2 for every chosen bone. kept are the joints of the bones kept from an earlier fit: a limb's
+// or neck's capsule stops at the first of them along its bone, and no capsule takes in the vertices
+// that they move.
+std::vector<FittedBody>
+FitBodies(const Skeleton& skeleton, const std::span<const MeshAsset* const> meshes, const std::span<const ChosenBone> chosen, const BodyFrame& frame, const std::span<const uint16_t> kept) {
+   const std::span<const uint16_t> parents = skeleton.GetParents();
+   const std::vector<int32_t> bodyOfJoint = FindBodyOfJoint(skeleton, chosen, kept);
    const std::vector<std::vector<rtm::vector4f>> vertices = GatherVertices(skeleton, meshes, bodyOfJoint, chosen.size());
 
-   // Each body's parent body: the body its joint's parent rides with. And the next body along from
-   // each: down the limb from an upper arm or leg, and up the torso from the pelvis and spine.
-   std::vector<int32_t> parentBody(chosen.size(), -1);
+   // The next body along from each: down the limb from an upper arm or leg, and up the torso from
+   // the pelvis and spine. A kept bone in between does not change which that is, so that every
+   // bone keeps its direction.
+   const std::vector<int32_t> chosenOfJoint = FindBodyOfJoint(skeleton, chosen, {});
    std::vector<int32_t> nextBody(chosen.size(), -1);
    for (std::size_t body = 1; body < chosen.size(); ++body) {
-      parentBody[body] = bodyOfJoint[parents[chosen[body].joint]];
-      const ChosenBone& parent = chosen[static_cast<std::size_t>(parentBody[body])];
+      const auto parentBody = static_cast<std::size_t>(chosenOfJoint[parents[chosen[body].joint]]);
+      const BoneRole parentRole = chosen[parentBody].role;
       const BoneRole role = chosen[body].role;
-      const bool isNextAlongLimb = (parent.role == BoneRole::UpperArm && role == BoneRole::LowerArm) || (parent.role == BoneRole::UpperLeg && role == BoneRole::LowerLeg);
-      const bool isNextUpTorso = (parent.role == BoneRole::Pelvis || parent.role == BoneRole::Spine) && (role == BoneRole::Spine || role == BoneRole::Neck);
-      if ((isNextAlongLimb || isNextUpTorso) && nextBody[static_cast<std::size_t>(parentBody[body])] < 0) {
-         nextBody[static_cast<std::size_t>(parentBody[body])] = static_cast<int32_t>(body);
+      const bool isNextAlongLimb = (parentRole == BoneRole::UpperArm && role == BoneRole::LowerArm) || (parentRole == BoneRole::UpperLeg && role == BoneRole::LowerLeg);
+      const bool isNextUpTorso = (parentRole == BoneRole::Pelvis || parentRole == BoneRole::Spine) && (role == BoneRole::Spine || role == BoneRole::Neck);
+      if ((isNextAlongLimb || isNextUpTorso) && nextBody[parentBody] < 0) {
+         nextBody[parentBody] = static_cast<int32_t>(body);
       }
    }
 
-   // A direction in model space, in the joint's frame: its rotation, not its scale.
-   const auto toJointDirection = [&](const uint16_t joint, const rtm::vector4f direction) {
-      return rtm::vector_normalize3(rtm::quat_mul_vector3(direction, rtm::quat_conjugate(modelRest[joint].rotation)));
-   };
-   const auto toJointPoint = [&](const uint16_t joint, const rtm::vector4f point) {
-      return rtm::quat_mul_vector3(rtm::vector_sub(point, modelRest[joint].translation), rtm::quat_conjugate(modelRest[joint].rotation));
-   };
-
-   RagdollDefinition ragdoll{
-      .jointFriction = s_JointFriction,
-      .relaxedHertz = s_RelaxedHertz,
-      .relaxedDampingRatio = s_RelaxedDampingRatio,
-      .limitFriction = s_LimitFriction,
-      .softLimitAngle = s_SoftLimitAngle,
-   };
-   std::vector<Capsule> capsules;
-   std::vector<rtm::vector4f> boneEnds;
+   std::vector<FittedBody> bodies;
    for (std::size_t body = 0; body < chosen.size(); ++body) {
       const ChosenBone& bone = chosen[body];
       const rtm::vector4f position = GetPosition(skeleton, bone.joint);
@@ -531,7 +567,7 @@ FitRagdoll(const Skeleton& skeleton, const std::span<const MeshAsset* const> mes
       // along, or for the last body of a limb or the neck, to the furthest joint riding with it (a
       // fingertip, a toe, the top of the head). A torso joint with no next body points up.
       const bool isTorso = bone.role == BoneRole::Pelvis || bone.role == BoneRole::Spine;
-      const float boneLength = skeleton.GetJointLengths()[bone.joint];
+      float boneLength = skeleton.GetJointLengths()[bone.joint];
       rtm::vector4f boneDirection = frame.up;
       float reach = boneLength;
       if (nextBody[body] >= 0) {
@@ -551,6 +587,20 @@ FitRagdoll(const Skeleton& skeleton, const std::span<const MeshAsset* const> mes
          }
       }
 
+      // Stop at the first kept bone hanging from this one. A torso capsule lies across its bone, so
+      // it has no end to move: it only loses the kept bone's vertices.
+      float maxEnd = std::numeric_limits<float>::max();
+      if (!isTorso) {
+         for (const uint16_t joint : kept) {
+            const float distance = rtm::vector_dot3(rtm::vector_sub(GetPosition(skeleton, joint), position), boneDirection);
+            if (bodyOfJoint[parents[joint]] == static_cast<int32_t>(body) && distance >= s_MinBoneLength) {
+               maxEnd = std::min(maxEnd, distance);
+            }
+         }
+         reach = std::min(reach, maxEnd);
+         boneLength = std::min(boneLength, maxEnd);
+      }
+
       // Vertices far from the bone are left out: a cloak or a strap skinned to the chest that hangs
       // to the floor, or a weapon slung across the back, belong to the body only loosely, and would
       // make its capsule enormous. "Far" is a good deal more than a limb or torso is thick.
@@ -559,25 +609,134 @@ FitRagdoll(const Skeleton& skeleton, const std::span<const MeshAsset* const> mes
 
       const rtm::vector4f capsuleDirection = isTorso ? frame.left : boneDirection;
       // A torso capsule with nothing to fit spans the hips, about twice its bone's length wide.
-      const Capsule capsule = FitCapsule(nearVertices, isTorso ? rtm::vector_sub(position, rtm::vector_mul(frame.left, boneLength)) : position, capsuleDirection, isTorso ? 2.0f * boneLength : boneLength);
-      capsules.push_back(capsule);
-      boneEnds.push_back(boneEnd);
+      const Capsule capsule = FitCapsule(nearVertices, isTorso ? rtm::vector_sub(position, rtm::vector_mul(frame.left, boneLength)) : position, capsuleDirection, isTorso ? 2.0f * boneLength : boneLength, maxEnd);
+      bodies.push_back({.capsule = capsule, .boneDirection = boneDirection, .boneEnd = boneEnd});
+   }
+   return bodies;
+}
+
+
+// The bones of existing that a fit keeps, in joint order: those for joints below the hips that the
+// fit makes no bone of its own for.
+struct KeptBones {
+   std::vector<uint16_t> joints;
+   std::vector<RagdollBone> bones;
+};
+
+KeptBones
+FindKeptBones(const Skeleton& skeleton, const std::span<const ChosenBone> chosen, const std::span<const RagdollBone> existing) {
+   KeptBones kept;
+   const std::span<const std::string> names = skeleton.GetJointNames();
+   const uint16_t hips = chosen.front().joint;
+   for (uint16_t joint = hips + 1; joint < names.size(); ++joint) {
+      const auto bone = std::ranges::find(existing, names[joint], &RagdollBone::joint);
+      if (bone != existing.end() && IsBelow(skeleton.GetParents(), joint, hips) && !std::ranges::contains(chosen, joint, &ChosenBone::joint)) {
+         kept.joints.push_back(joint);
+         kept.bones.push_back(*bone);
+      }
+   }
+   return kept;
+}
+
+
+// Makes room in ragdoll, a fit with a bone for each of chosen, for the kept bones, and adds them.
+void
+AddKeptBones(const Skeleton& skeleton, const std::span<const MeshAsset* const> meshes, const std::span<const ChosenBone> chosen, const BodyFrame& frame, KeptBones kept, RagdollDefinition& ragdoll) {
+   // A fitted bone with kept bones on it gets a smaller shape, and what is left of its mass once
+   // theirs is taken from it. The mass it starts with is the fit's without them, a person's for the
+   // whole of its part, so the part as a whole weighs the same, and fitting again changes nothing.
+   std::vector<float> keptMass(chosen.size(), 0.0f);
+   std::vector<bool> hasKept(chosen.size(), false);
+   const std::vector<int32_t> chosenOfJoint = FindBodyOfJoint(skeleton, chosen, {});
+   for (std::size_t i = 0; i < kept.joints.size(); ++i) {
+      const auto body = static_cast<std::size_t>(chosenOfJoint[kept.joints[i]]);
+      keptMass[body] += kept.bones[i].shape.density * GetVolume(kept.bones[i].shape);
+      hasKept[body] = true;
+   }
+   const std::vector<FittedBody> bodies = FitBodies(skeleton, meshes, chosen, frame, kept.joints);
+   for (std::size_t body = 0; body < chosen.size(); ++body) {
+      if (!hasKept[body]) {
+         continue;
+      }
+      RagdollShape& shape = ragdoll.bones[body].shape;
+      const float partMass = shape.density * GetVolume(shape);
+      SetCapsule(skeleton, chosen[body].joint, bodies[body].capsule, shape);
+      // Without a person's masses to share out, the density stays water's.
+      if (IsWholeBody(chosen)) {
+         const float massLeft = partMass - keptMass[body];
+         if (massLeft < s_MinMassLeft * partMass) {
+            PKZL_LOG_WARN("The bones kept on '{}' weigh {:.2f} kg, too much of the {:.2f} kg that a person's would with them, so the ragdoll is heavier than a person. Lower their densities, or make their shapes smaller, and fit again.", ragdoll.bones[body].joint, keptMass[body], partMass);
+         }
+         shape.density = std::max(massLeft, s_MinMassLeft * partMass) / GetVolume(shape);
+      }
+   }
+
+   // Put all the bones in joint order, which is parents first, and hang each from the nearest joint
+   // above it with a bone. A joint's limits are measured from the bind pose in the bone's own frame,
+   // so they mean the same whichever bone it hangs from.
+   std::vector<std::pair<uint16_t, RagdollBone>> bones;
+   for (std::size_t body = 0; body < chosen.size(); ++body) {
+      bones.emplace_back(chosen[body].joint, std::move(ragdoll.bones[body]));
+   }
+   for (std::size_t i = 0; i < kept.joints.size(); ++i) {
+      bones.emplace_back(kept.joints[i], std::move(kept.bones[i]));
+   }
+   std::ranges::sort(bones, {}, &std::pair<uint16_t, RagdollBone>::first);
+   std::vector<bool> hasBone(skeleton.GetJointCount(), false);
+   ragdoll.bones.clear();
+   for (auto& [joint, bone] : bones) {
+      uint16_t parent = skeleton.GetParents()[joint];
+      while (parent != NoParent && !hasBone[parent]) {
+         parent = skeleton.GetParents()[parent];
+      }
+      bone.parent = parent == NoParent ? std::string() : skeleton.GetJointNames()[parent];
+      hasBone[joint] = true;
+      ragdoll.bones.push_back(std::move(bone));
+   }
+}
+
+}
+
+
+RagdollDefinition
+FitRagdoll(const Skeleton& skeleton, const std::span<const MeshAsset* const> meshes, const std::span<const RagdollBone> existing) {
+   const std::vector<ChosenBone> chosen = ChooseBones(skeleton);
+   const BodyFrame frame = FindBodyFrame(skeleton, chosen);
+   const std::span<const uint16_t> parents = skeleton.GetParents();
+   const std::vector<int32_t> bodyOfJoint = FindBodyOfJoint(skeleton, chosen, {});
+   const std::vector<FittedBody> bodies = FitBodies(skeleton, meshes, chosen, frame, {});
+
+   const auto toJointDirection = [&](const uint16_t joint, const rtm::vector4f direction) {
+      return ToJointDirection(skeleton, joint, direction);
+   };
+
+   RagdollDefinition ragdoll{
+      .jointFriction = s_JointFriction,
+      .relaxedHertz = s_RelaxedHertz,
+      .relaxedDampingRatio = s_RelaxedDampingRatio,
+      .limitFriction = s_LimitFriction,
+      .softLimitAngle = s_SoftLimitAngle,
+   };
+   for (std::size_t body = 0; body < chosen.size(); ++body) {
+      const ChosenBone& bone = chosen[body];
+      const rtm::vector4f position = GetPosition(skeleton, bone.joint);
+      const rtm::vector4f boneDirection = bodies[body].boneDirection;
 
       RagdollBone& added = ragdoll.bones.emplace_back();
       added.joint = skeleton.GetJointNames()[bone.joint];
-      added.shape = {
-         .type = RagdollShapeType::Capsule,
-         .center = ToArray(toJointPoint(bone.joint, capsule.center)),
-         .axis = ToArray(toJointDirection(bone.joint, capsule.axis)),
-         .radius = capsule.radius,
-         .halfLength = capsule.halfLength,
-      };
+      SetCapsule(skeleton, bone.joint, bodies[body].capsule, added.shape);
+      // Whether a bone collides with the others, and how strong its muscles are, are a designer's
+      // choices, which no mesh can tell.
+      if (const auto old = std::ranges::find(existing, added.joint, &RagdollBone::joint); old != existing.end()) {
+         added.isSelfColliding = old->isSelfColliding;
+         added.muscleStrength = old->muscleStrength;
+      }
       if (bone.role == BoneRole::Pelvis) {
          continue;
       }
       // The parent is the nearest joint above with a body. Every chosen joint but the hips is below
       // the hips, so there is always one.
-      const uint16_t parent = chosen[static_cast<std::size_t>(parentBody[body])].joint;
+      const uint16_t parent = chosen[static_cast<std::size_t>(bodyOfJoint[parents[bone.joint]])].joint;
       added.parent = skeleton.GetJointNames()[parent];
 
       // Step 3: limits by role. Ball joints twist about the bone.
@@ -648,7 +807,10 @@ FitRagdoll(const Skeleton& skeleton, const std::span<const MeshAsset* const> mes
             break;
       }
    }
-   SetDensities(chosen, capsules, boneEnds, frame.up, ragdoll);
+   SetDensities(chosen, bodies, frame.up, ragdoll);
+   if (KeptBones kept = FindKeptBones(skeleton, chosen, existing); !kept.bones.empty()) {
+      AddKeptBones(skeleton, meshes, chosen, frame, std::move(kept), ragdoll);
+   }
    CheckRagdollDefinition(ragdoll);
    return ragdoll;
 }

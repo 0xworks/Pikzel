@@ -191,6 +191,16 @@ GetContainedShare(const pk::Skeleton& skeleton, const pk::RagdollBone& bone, con
 }
 
 
+// A bone such as a designer adds for a hand: nothing in it is a default.
+pk::RagdollBone
+MakeHand(const std::string& joint, const std::string& parent) {
+   pk::RagdollBone bone{.joint = joint, .parent = parent, .relaxedRotation = {0.0f, 0.0f, 0.6f, 0.8f}, .muscleStrength = 1.5f, .isSelfColliding = true};
+   bone.shape = {.type = pk::RagdollShapeType::Box, .center = {0.05f, 0.0f, 0.0f}, .halfExtents = {0.08f, 0.02f, 0.05f}, .density = 500.0f};
+   bone.constraint.coneAngle = 0.7f;
+   return bone;
+}
+
+
 float
 GetRotationAngle(const std::array<float, 4>& rotation) {
    return 2.0f * std::acos(std::clamp(std::abs(rotation[3]), 0.0f, 1.0f));
@@ -398,6 +408,222 @@ TEST_CASE("A fitted ragdoll weighs what a person of its height does, shared out 
    CHECK(getMass("LeftUpLeg") > getMass("LeftLeg"));
    CHECK(getMass("LeftArm") > getMass("LeftForeArm"));
    CHECK(std::abs(getMass("LeftLeg") - getMass("RightLeg")) < 0.01f);
+}
+
+
+TEST_CASE("Fitting a ragdoll again keeps its self-collision flags, muscle strengths and the bones the fit does not make", "[asset][ragdoll]") {
+   const TestCharacter character = MakeCharacter(0.0f);
+   const pk::MeshAsset* meshes[] = {&character.mesh};
+   const pk::RagdollDefinition first = pk::FitRagdoll(character.skeleton, meshes);
+   CHECK(pk::FitRagdoll(character.skeleton, meshes, first.bones) == first);
+
+   pk::RagdollDefinition edited = first;
+   for (pk::RagdollBone& bone : edited.bones) {
+      bone.isSelfColliding = bone.joint == "mixamorig:LeftForeArm";
+      bone.muscleStrength = 0.5f;
+   }
+   const pk::RagdollBone hand = MakeHand("mixamorig:LeftHand", "mixamorig:LeftForeArm");
+   edited.bones.push_back(hand);
+   const pk::RagdollDefinition again = pk::FitRagdoll(character.skeleton, meshes, edited.bones);
+   CHECK_NOTHROW(pk::CheckRagdollDefinition(again));
+   REQUIRE(again.bones.size() == 13);
+
+   // The hand is kept with everything the designer set.
+   REQUIRE(FindBone(again, hand.joint) != nullptr);
+   CHECK(*FindBone(again, hand.joint) == hand);
+   // Of the bones the fit makes, only the flag and the muscle strength are kept, and only the forearm
+   // that carried the hand is fitted differently.
+   for (const pk::RagdollBone& bone : first.bones) {
+      INFO(bone.joint);
+      pk::RagdollBone expected = bone;
+      expected.isSelfColliding = bone.joint == "mixamorig:LeftForeArm";
+      expected.muscleStrength = 0.5f;
+      if (bone.joint == "mixamorig:LeftForeArm") {
+         expected.shape = FindBone(again, bone.joint)->shape;
+         CHECK(expected.shape != bone.shape);
+      }
+      CHECK(*FindBone(again, bone.joint) == expected);
+   }
+
+   // Pressing Fit twice is the same as pressing it once.
+   CHECK(pk::FitRagdoll(character.skeleton, meshes, again.bones) == again);
+}
+
+
+TEST_CASE("A fitted bone leaves a kept bone its part of the body, and its mass", "[asset][ragdoll]") {
+   const bool hasMeshes = GENERATE(true, false);
+   CAPTURE(hasMeshes);
+   const TestCharacter character = MakeCharacter(0.0f);
+   const pk::MeshAsset* mesh = &character.mesh;
+   const std::span<const pk::MeshAsset* const> meshes(&mesh, hasMeshes ? 1 : 0);
+   const pk::RagdollDefinition first = pk::FitRagdoll(character.skeleton, meshes);
+   const auto getMass = [](const pk::RagdollDefinition& ragdoll, const std::string& joint) {
+      const pk::RagdollShape& shape = FindBone(ragdoll, joint)->shape;
+      return shape.density * pk::GetVolume(shape);
+   };
+   const auto getTotal = [&](const pk::RagdollDefinition& ragdoll) {
+      float total = 0.0f;
+      for (const pk::RagdollBone& bone : ragdoll.bones) {
+         total += getMass(ragdoll, bone.joint);
+      }
+      return total;
+   };
+
+   std::vector<pk::RagdollBone> existing = first.bones;
+   existing.push_back(MakeHand("mixamorig:LeftHand", "mixamorig:LeftForeArm"));
+   const pk::RagdollDefinition ragdoll = pk::FitRagdoll(character.skeleton, meshes, existing);
+   REQUIRE(FindBone(ragdoll, "mixamorig:LeftHand") != nullptr);
+
+   // The forearm is 0.25 m long. Its capsule's segment ends at the wrist, with only the round cap
+   // beyond, as at every other joint.
+   const pk::RagdollShape& forearm = FindBone(ragdoll, "mixamorig:LeftForeArm")->shape;
+   const rtm::vector4f axis = ToModelDirection(character.skeleton, "mixamorig:LeftForeArm", forearm.axis);
+   const float end = forearm.center[0] + std::abs(rtm::vector_get_x(axis)) * forearm.halfLength;
+   CHECK(end < 0.26f);
+   CHECK(end > 0.15f);
+
+   // The forearm and hand together weigh what the forearm did carrying it, so the whole body
+   // weighs the same.
+   CHECK(std::abs(getMass(ragdoll, "mixamorig:LeftForeArm") + getMass(ragdoll, "mixamorig:LeftHand") - getMass(first, "mixamorig:LeftForeArm")) < 1e-3f);
+   CHECK(std::abs(getTotal(ragdoll) - getTotal(first)) < 1e-2f);
+
+   // A body of its own for the head shortens the neck, but not the character, whose height sets
+   // the mass of everything else.
+   existing = first.bones;
+   pk::RagdollBone head = MakeHand("mixamorig:Head", "mixamorig:Neck");
+   head.shape.density = 3000.0f;
+   existing.push_back(head);
+   const pk::RagdollDefinition headed = pk::FitRagdoll(character.skeleton, meshes, existing);
+   REQUIRE(FindBone(headed, "mixamorig:Head") != nullptr);
+   CHECK(std::abs(getMass(headed, "mixamorig:LeftUpLeg") - getMass(first, "mixamorig:LeftUpLeg")) < 1e-3f);
+   CHECK(std::abs(getTotal(headed) - getTotal(first)) < 1e-2f);
+
+   // A kept bone heavier than the whole part leaves the fitted bone some mass all the same.
+   existing.back().shape.density = 100000.0f;
+   const pk::RagdollDefinition heavy = pk::FitRagdoll(character.skeleton, meshes, existing);
+   CHECK(getMass(heavy, "mixamorig:Neck") > 0.2f * getMass(first, "mixamorig:Neck"));
+}
+
+
+TEST_CASE("A fitted shin stops at the ankle if the ragdoll has a foot bone, on that side only", "[asset][ragdoll]") {
+   const TestCharacter character = MakeCharacter(0.0f);
+   const pk::MeshAsset* meshes[] = {&character.mesh};
+   const pk::RagdollDefinition first = pk::FitRagdoll(character.skeleton, meshes);
+   const auto getMass = [](const pk::RagdollBone& bone) {
+      return bone.shape.density * pk::GetVolume(bone.shape);
+   };
+   // How far below the knee the shin's segment ends. The ankle is 0.44 m below it.
+   const auto getEnd = [&](const pk::RagdollDefinition& ragdoll, const std::string& joint) {
+      const pk::RagdollShape& shape = FindBone(ragdoll, joint)->shape;
+      const rtm::vector4f axis = ToModelDirection(character.skeleton, joint, shape.axis);
+      return -shape.center[1] + std::abs(static_cast<float>(rtm::vector_get_y(axis))) * shape.halfLength;
+   };
+
+   std::vector<pk::RagdollBone> existing = first.bones;
+   existing.push_back(MakeHand("mixamorig:LeftFoot", "mixamorig:LeftLeg"));
+   const pk::RagdollDefinition ragdoll = pk::FitRagdoll(character.skeleton, meshes, existing);
+   REQUIRE(FindBone(ragdoll, "mixamorig:LeftFoot") != nullptr);
+   const pk::RagdollBone& foot = *FindBone(ragdoll, "mixamorig:LeftFoot");
+   const pk::RagdollBone& shin = *FindBone(ragdoll, "mixamorig:LeftLeg");
+   const pk::RagdollBone& firstShin = *FindBone(first, "mixamorig:LeftLeg");
+   CHECK(foot == existing.back());
+   CHECK(getEnd(ragdoll, "mixamorig:LeftLeg") < 0.441f);
+   CHECK(getEnd(ragdoll, "mixamorig:LeftLeg") > 0.3f);
+   CHECK(shin.shape != firstShin.shape);
+   CHECK(shin.constraint == firstShin.constraint);
+   CHECK(std::abs(getMass(shin) + getMass(foot) - getMass(firstShin)) < 1e-3f);
+   CHECK(*FindBone(ragdoll, "mixamorig:RightLeg") == *FindBone(first, "mixamorig:RightLeg"));
+   CHECK(pk::FitRagdoll(character.skeleton, meshes, ragdoll.bones) == ragdoll);
+
+   // With the toes kept as well, the foot still stops the shin, and both weigh on its share.
+   existing.push_back(MakeHand("mixamorig:LeftToeBase", "mixamorig:LeftFoot"));
+   const pk::RagdollDefinition toed = pk::FitRagdoll(character.skeleton, meshes, existing);
+   REQUIRE(FindBone(toed, "mixamorig:LeftToeBase") != nullptr);
+   const pk::RagdollBone& toedShin = *FindBone(toed, "mixamorig:LeftLeg");
+   CHECK(toedShin.shape.halfLength == shin.shape.halfLength);
+   CHECK(std::abs(getMass(toedShin) + 2.0f * getMass(foot) - getMass(firstShin)) < 1e-3f);
+
+   // Taking the foot bone out again gives the shin its foot back.
+   CHECK(pk::FitRagdoll(character.skeleton, meshes, first.bones) == first);
+}
+
+
+TEST_CASE("A fitted bone stops at a kept bone partway along the limb", "[asset][ragdoll]") {
+   // A twist joint in the middle of the left forearm (0.125 m along it): beside the hand, as most rigs
+   // have it, or between the elbow and the hand.
+   const bool isInChain = GENERATE(false, true);
+   CAPTURE(isInChain);
+   std::vector<TestJoint> joints = MakeJoints();
+   const auto foreArm = static_cast<uint16_t>(std::ranges::find(joints, "mixamorig:LeftForeArm", &TestJoint::name) - joints.begin());
+   const auto twist = static_cast<uint16_t>(foreArm + 1);
+   for (TestJoint& joint : joints) {
+      if (joint.parent != pk::NoParent && joint.parent > foreArm) {
+         ++joint.parent;
+      }
+   }
+   joints.insert(joints.begin() + twist, {"mixamorig:LeftTwist", foreArm, {0.575f, 1.48f, 0.0f}});
+   if (isInChain) {
+      joints[static_cast<std::size_t>(twist) + 1].parent = twist;
+   }
+   std::vector<std::string> names;
+   std::vector<uint16_t> parents;
+   std::vector<rtm::vqvf> restPose;
+   for (const TestJoint& joint : joints) {
+      const rtm::vector4f origin = joint.parent == pk::NoParent ? rtm::vector_zero() : GetPosition(joints[joint.parent]);
+      names.push_back(joint.name);
+      parents.push_back(joint.parent);
+      restPose.push_back(rtm::vqv_set(rtm::quat_identity(), rtm::vector_sub(GetPosition(joint), origin), rtm::vector_set(1.0f)));
+   }
+   const pk::Skeleton skeleton(names, parents, restPose);
+
+   const std::vector<pk::RagdollBone> existing = {
+      MakeHand("mixamorig:LeftTwist", "mixamorig:LeftForeArm"),
+      MakeHand("mixamorig:LeftHand", "mixamorig:LeftForeArm"),
+   };
+   const pk::RagdollDefinition ragdoll = pk::FitRagdoll(skeleton, {}, existing);
+   REQUIRE(FindBone(ragdoll, "mixamorig:LeftTwist") != nullptr);
+   CHECK(FindBone(ragdoll, "mixamorig:LeftTwist")->parent == "mixamorig:LeftForeArm");
+   CHECK(FindBone(ragdoll, "mixamorig:LeftHand")->parent == (isInChain ? "mixamorig:LeftTwist" : "mixamorig:LeftForeArm"));
+   const pk::RagdollShape& shape = FindBone(ragdoll, "mixamorig:LeftForeArm")->shape;
+   CHECK(shape.center[0] + shape.halfLength + shape.radius < 0.126f);
+   CHECK(pk::FitRagdoll(skeleton, {}, ragdoll.bones) == ragdoll);
+}
+
+
+TEST_CASE("Bones kept by a fit hang from the nearest bone above, and those with nowhere to hang are left out", "[asset][ragdoll]") {
+   const TestCharacter character = MakeCharacter(0.0f);
+   const pk::MeshAsset* meshes[] = {&character.mesh};
+   // The finger's parent has gone since it was made, and the hand's was never the nearest. The
+   // shoulder is between two bones the fit makes. The last two have no place in this skeleton. They
+   // are out of order, too.
+   const std::vector<pk::RagdollBone> existing = {
+      MakeHand("mixamorig:LeftHandMiddle1", "mixamorig:LeftPalm"),
+      MakeHand("mixamorig:LeftHand", "mixamorig:LeftArm"),
+      MakeHand("mixamorig:LeftShoulder", "mixamorig:Spine2"),
+      MakeHand("mixamorig:Tail", "mixamorig:Hips"),
+      MakeHand("", ""),
+   };
+   const pk::RagdollDefinition ragdoll = pk::FitRagdoll(character.skeleton, meshes, existing);
+   CHECK_NOTHROW(pk::CheckRagdollDefinition(ragdoll));
+   CHECK(ragdoll.bones.size() == 15);
+   const std::map<std::string, std::string> expectedParents = {
+      {"mixamorig:LeftHandMiddle1", "mixamorig:LeftHand"},
+      {"mixamorig:LeftHand", "mixamorig:LeftForeArm"},
+      {"mixamorig:LeftShoulder", "mixamorig:Spine2"},
+      {"mixamorig:LeftArm", "mixamorig:LeftShoulder"},
+      {"mixamorig:RightArm", "mixamorig:Spine2"},
+   };
+   for (const auto& [joint, parent] : expectedParents) {
+      INFO(joint);
+      REQUIRE(FindBone(ragdoll, joint) != nullptr);
+      CHECK(FindBone(ragdoll, joint)->parent == parent);
+   }
+   CHECK(FindBone(ragdoll, "mixamorig:Tail") == nullptr);
+
+   // A body on a joint above the hips, the fitted root.
+   const pk::Skeleton rooted({"Root", "Hips", "Spine"}, {pk::NoParent, 0, 1}, {rtm::vqv_identity(), rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 1.0f, 0.0f), rtm::vector_set(1.0f)), rtm::vqv_set(rtm::quat_identity(), rtm::vector_set(0.0f, 0.3f, 0.0f), rtm::vector_set(1.0f))});
+   const std::vector<pk::RagdollBone> above = {MakeHand("Root", "")};
+   CHECK(pk::FitRagdoll(rooted, {}, above) == pk::FitRagdoll(rooted, {}));
 }
 
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <numbers>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -109,6 +110,22 @@ CheckJoint(const RagdollJoint& constraint, const std::string_view joint) {
    }
 }
 
+}
+
+
+float
+GetVolume(const RagdollShape& shape) {
+   constexpr float pi = std::numbers::pi_v<float>;
+   const float sphere = 4.0f / 3.0f * pi * shape.radius * shape.radius * shape.radius;
+   switch (shape.type) {
+      case RagdollShapeType::Capsule:
+         return sphere + pi * shape.radius * shape.radius * 2.0f * shape.halfLength;
+      case RagdollShapeType::Sphere:
+         return sphere;
+      case RagdollShapeType::Box:
+         return 8.0f * shape.halfExtents[0] * shape.halfExtents[1] * shape.halfExtents[2];
+   }
+   return 0.0f;
 }
 
 
