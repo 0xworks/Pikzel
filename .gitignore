@@ -1,5 +1,6 @@
 # Secret agent instructions
 AGENTS.md
+/.claude/
 
 # Build output
 /build/
