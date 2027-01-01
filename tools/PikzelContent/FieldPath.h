@@ -61,7 +61,8 @@ std::optional<Json> ReadFieldAt(const FieldDescription& field, const void* objec
 
 // Sets the field of object, or the part of it at path, to the value text says. Text, names and
 // paths are taken as they are, an asset or entity by any name it has (or "none"), a vector with or
-// without its brackets, and anything else is JSON. Setting the element after a list's last adds one.
+// without its brackets, and anything else is JSON, in which assets and entities may be named too.
+// Setting the element after a list's last adds one.
 // Throws std::runtime_error, naming what, if text is not such a value.
 void SetFieldAt(const FieldDescription& field, void* object, std::string_view path, std::string_view text, std::string_view what, const ValueContext& context);
 
@@ -72,6 +73,10 @@ void ResetFieldAt(const FieldDescription& field, void* object, const void* defau
 // JSON for text given on the command line for a value that is not text itself. A list of numbers
 // may leave out its brackets, which shells give meanings of their own. Discarded if it is not JSON.
 Json ParseLooseJson(std::string_view text);
+
+// The names in a list of them: a JSON array of strings, or names with commas between them, which is
+// easier to type but no use for a name with a comma in it. Empty, or "none", is an empty list.
+std::vector<std::string> ParseNameList(std::string_view text);
 
 // The keys in value, a saved value of the field, that the field's description does not have, such as
 // "MeshInstance.materials[0].matrial". Loading ignores them.

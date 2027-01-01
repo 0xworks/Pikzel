@@ -2,6 +2,7 @@
 
 #include "Pikzel/Graph/Graph.h"
 
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <span>
@@ -78,7 +79,8 @@ void ForEachGraph(const Graph& root, const NodeRegistry& registry, const std::fu
 // Has whatever names the graph input "from", in root and the graphs nested in it, name "to"
 // instead, for when that input is renamed: every described field with the hint
 // FieldHint::GraphInput, whether a node's, a link's or the graph's own, and however deep in lists.
-// The graph input itself is the caller's to rename.
-void RenameInputReferences(Graph& root, const NodeRegistry& registry, std::string_view from, const std::string& to);
+// The graph input itself is the caller's to rename. Returns how many named it, so with from and to
+// the same it only counts them.
+std::size_t RenameInputReferences(Graph& root, const NodeRegistry& registry, std::string_view from, const std::string& to);
 
 }

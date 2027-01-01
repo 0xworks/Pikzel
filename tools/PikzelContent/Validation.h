@@ -39,4 +39,7 @@ std::vector<ContentProblem> ValidateScene(std::string_view text, bool isPrefab, 
 // that do not exist or are of the wrong type.
 std::vector<ContentProblem> ValidateGraphText(std::string_view text, const NodeRegistry& nodes, const ContentLookup& lookup, const std::filesystem::path& baseDirectory);
 
+// Unknown fields, every value that a material cannot have, and textures that do not exist.
+std::vector<ContentProblem> ValidateMaterialText(std::string_view text, const ContentLookup& lookup);
+
 }

@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cstddef>
 #include <format>
+#include <ranges>
 #include <stdexcept>
 #include <utility>
 
@@ -61,6 +62,49 @@ FindElementField(const FieldDescription& list, const std::string_view name, cons
 }
 
 
+Json ParseValue(FieldType type, const FieldSettings& settings, std::string_view text, std::string_view what, const ValueContext& context);
+
+
+void ResolveNames(const FieldDescription& field, Json& value, std::string_view what, const ValueContext& context);
+
+
+// As ResolveNames, in one element of a list field.
+void
+ResolveElementNames(const FieldDescription& list, Json& element, const std::string_view what, const ValueContext& context) {
+   for (const FieldDescription& field : list.elementFields) {
+      if (element.is_object() && element.contains(field.name)) {
+         ResolveNames(field, element[std::string(field.name)], std::format("{}.{}", what, field.name), context);
+      }
+   }
+}
+
+
+// Puts ids in the place of the names of assets and entities in value, the JSON of a field that holds
+// several values.
+void
+ResolveNames(const FieldDescription& field, Json& value, const std::string_view what, const ValueContext& context) {
+   if (field.type == FieldType::List && value.is_array()) {
+      for (std::size_t i = 0; i < value.size(); ++i) {
+         ResolveElementNames(field, value[i], std::format("{}[{}]", what, i), context);
+      }
+      return;
+   }
+   const FieldType type = GetMapValueType(field.type).value_or(field.type);
+   if (type != FieldType::Guid && type != FieldType::Id) {
+      return;
+   }
+   if (value.is_string()) {
+      value = ParseValue(type, field.settings, value.get<std::string>(), what, context);
+   } else if (value.is_object()) {
+      for (const auto& [key, entry] : value.items()) {
+         if (entry.is_string()) {
+            entry = ParseValue(type, field.settings, entry.get<std::string>(), std::format("{}.{}", what, key), context);
+         }
+      }
+   }
+}
+
+
 Json
 ParseValue(const FieldType type, const FieldSettings& settings, const std::string_view text, const std::string_view what, const ValueContext& context) {
    const bool isNone = text.empty() || text == "none";
@@ -101,6 +145,9 @@ void
 SetJsonAt(const FieldDescription& field, Json& value, const std::string_view path, const std::string_view text, const std::string_view what, const ValueContext& context) {
    if (path.empty()) {
       value = ParseValue(field.type, field.settings, text, what, context);
+      if (value.is_array() || value.is_object()) {
+         ResolveNames(field, value, what, context);
+      }
       return;
    }
    if (const std::optional<FieldType> valueType = GetMapValueType(field.type)) {
@@ -127,6 +174,7 @@ SetJsonAt(const FieldDescription& field, Json& value, const std::string_view pat
       if (!value[index].is_object()) {
          throw std::runtime_error(std::format("'{}' must be a JSON object, not '{}'", elementWhat, text));
       }
+      ResolveElementNames(field, value[index], elementWhat, context);
       return;
    }
    const auto [name, elementPath] = SplitAtDot(rest);
@@ -269,6 +317,34 @@ ParseLooseJson(const std::string_view text) {
       value = Json::parse(std::format("[{}]", text), nullptr, false);
    }
    return value;
+}
+
+
+std::vector<std::string>
+ParseNameList(const std::string_view text) {
+   std::vector<std::string> names;
+   const Json json = Json::parse(text, nullptr, false);
+   if (json.is_array()) {
+      for (const Json& name : json) {
+         if (!name.is_string()) {
+            throw std::runtime_error(std::format("'{}' is not a list of names", text));
+         }
+         names.push_back(name.get<std::string>());
+      }
+      return names;
+   }
+   const auto trim = [](std::string_view name) {
+      const std::size_t start = std::min(name.find_first_not_of(" \t\r"), name.size());
+      name.remove_prefix(start);
+      return name.substr(0, name.find_last_not_of(" \t\r") + 1);
+   };
+   if (trim(text).empty() || trim(text) == "none") {
+      return names;
+   }
+   for (const auto part : std::views::split(text, ',')) {
+      names.emplace_back(trim(std::string_view(part)));
+   }
+   return names;
 }
 
 

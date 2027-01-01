@@ -14,6 +14,7 @@
 
 #include <rtm/vector4f.h>
 
+#include <format>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -258,4 +259,34 @@ TEST_CASE_METHOD(SceneFixture, "A change to a prefab instance outlasts a change 
    // An instance of a prefab that has gone could not keep the change.
    scene.Get<pk::PrefabInstance>(instance).Prefab = CrateModel;
    CheckRefused("set Lamp:Transform.scale 2,2,2", "could not be kept");
+}
+
+
+TEST_CASE_METHOD(SceneFixture, "Lists take the names of assets and entities", "[tools][content]") {
+   const std::string friendId = std::format("{}", scene.Get<const pk::Id>(scene.CreateEntity("Best Friend")));
+   const std::string rivalId = std::format("{}", scene.Get<const pk::Id>(scene.CreateEntity("Rival")));
+   Edit("add Player\n"
+        "add Player:Script\n"
+        "set Player:Script.className Game.Player\n"
+        "add Player:MeshInstance\n");
+
+   // With commas, as JSON, and by id.
+   const std::string friends = std::format("[\"{}\",\"{}\"]", friendId, rivalId);
+   CHECK_THAT(Edit("set Player:Script.Friends Best Friend, Rival"), ContainsSubstring(friends));
+   CHECK_THAT(Edit("set Player:Script.Friends [\"Best Friend\", \"Rival\"]"), ContainsSubstring(friends));
+   CHECK_THAT(Edit(std::format("set Player:Script.Friends {}, {}", friendId, rivalId)), ContainsSubstring(friends));
+   CHECK_THAT(Edit("set Player:Script.Skins Models/Crate.glb:Wood, none"), ContainsSubstring(std::format("[\"{}\",\"\"]", WoodMaterial)));
+   CHECK_THAT(Edit("set Player:Script.Skins none"), ContainsSubstring("\"Script.Skins\":[]"));
+   CHECK_THAT(Edit("set Player:Script.Words one, two"), ContainsSubstring("[\"one\",\"two\"]"));
+
+   CheckRefused("set Player:Script.Friends Rival, Nobody", "Nobody");
+   CheckRefused("set Player:Script.Skins Box", "material");
+   CheckRefused("set Player:Script.Skins [1, 2]", "not a list of names");
+
+   // In the JSON of a component's list, whole and by its elements.
+   const std::string material = std::format("\"material\":\"{}\"", WoodMaterial);
+   CHECK_THAT(Edit("set Player:MeshInstance.materials [{\"material\": \"Models/Crate.glb:Wood\"}]"), ContainsSubstring(material));
+   Edit("remove Player:MeshInstance.materials");
+   CHECK_THAT(Edit("set Player:MeshInstance.materials.0 {\"material\": \"Models/Crate.glb:Wood\"}"), ContainsSubstring(material));
+   CheckRefused("set Player:MeshInstance.materials [{\"material\": \"Box\"}]", "material");
 }

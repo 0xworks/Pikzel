@@ -1,10 +1,12 @@
-// PikzelContent: looks at, changes and checks a project's scenes, prefabs and graphs.
+// PikzelContent: looks at, changes and checks a project's scenes, prefabs, graphs and materials.
 //
 //    PikzelContent describe [<project>] [<name>...]        what files can hold
 //    PikzelContent assets <project> [<text>]               the project's assets, and their ids
+//    PikzelContent create <file>                           make a new scene, prefab, graph or material
 //    PikzelContent query <file> [<target>...]              what a file holds
 //    PikzelContent set <file> <target> <value>             change a value
-//    PikzelContent add <file> <target> [<parent>]          add an entity or a component
+//    PikzelContent add <file> <target> [<parent or type>]  add an entity or a component, or to a
+//                                                          graph a node, a link or an input
 //    PikzelContent remove <file> <target>                  remove one, or put a value back to its default
 //    PikzelContent edit <file> <script or ->               make many changes, listed in a file
 //    PikzelContent validate <project or file>...           look for mistakes
@@ -17,8 +19,8 @@
 // engine's own registries and loaders, so that it knows every component, refuses a value that would
 // not load, and saves the file as the editor would.
 //
-// A target says what in the file to look at or change (see FieldPath.h, SceneContent.h and
-// GraphContent.h), in the form PikzelRun's --trace uses: "Player:Light.intensity". Assets may be
+// A target says what in the file to look at or change (see FieldPath.h, SceneContent.h,
+// GraphContent.h and MaterialContent.h), in the form PikzelRun's --trace uses: "Player:Light.intensity". Assets may be
 // given by path rather than by id, and entities by name (see ContentLookup.h).
 //
 // Results go to standard output and the log to standard error, so that the results can be read by
@@ -55,10 +57,12 @@
 #include "Pikzel/Scripting/ScriptSystem.h"
 #include "Pikzel/UI/DefaultFont.h"
 #include "PikzelAssetPipeline/AssetDatabase.h"
+#include "PikzelAssetPipeline/MaterialFile.h"
 #include "PikzelAssetPipeline/SceneDependencies.h"
 #include "PikzelContent/ContentLookup.h"
 #include "PikzelContent/Description.h"
 #include "PikzelContent/GraphContent.h"
+#include "PikzelContent/MaterialContent.h"
 #include "PikzelContent/SceneContent.h"
 #include "PikzelContent/Validation.h"
 #include "Shared/ProjectBuild.h"
@@ -87,19 +91,23 @@ namespace {
 constexpr std::string_view s_Usage = R"(Usage:
    PikzelContent describe [<project>] [<name>...]
    PikzelContent assets <project> [<text>]
+   PikzelContent create <file>
    PikzelContent query <file> [<target>...]
    PikzelContent set <file> <target> <value>
-   PikzelContent add <file> <target> [<parent>]
+   PikzelContent add <file> <target> [<parent or type>]
    PikzelContent remove <file> <target>
    PikzelContent edit <file> <script or ->
    PikzelContent validate <project or file>...
 Options: --build
-Targets: Player, Player:Light, Player:Light.intensity, Player:MeshInstance.materials.0.material, Lamp*:Light.intensity)";
+Targets: Player, Player:Light, Player:Light.intensity, Player:MeshInstance.materials.0.material, Lamp*:Light.intensity
+In a graph: Moves/Walk:speed, "Moves/Idle->Walk:duration", "Mix.pose->Output Pose.pose", inputs:Speed, graph:skeleton
+In a material: base_color)";
 
 enum class FileKind {
    Scene,
    Prefab,
    Graph,
+   Material,
 };
 
 
@@ -114,6 +122,9 @@ FindFileKind(const std::filesystem::path& path) {
    }
    if (extension == pk::GraphFileExtension) {
       return FileKind::Graph;
+   }
+   if (extension == pk::MaterialFileExtension) {
+      return FileKind::Material;
    }
    return std::nullopt;
 }
@@ -322,6 +333,9 @@ public:
       if (command == "assets") {
          return ListAssets();
       }
+      if (command == "create") {
+         return Create();
+      }
       if (command == "query") {
          return Query();
       }
@@ -367,7 +381,7 @@ private:
          const std::string& name = m_Arguments.values[i];
          const std::optional<std::string> description = pk::Describe(name, m_Components, m_Nodes, lookupPointer);
          if (!description) {
-            throw std::runtime_error(std::format("There is no component, node type or graph kind '{}'{}", name, lookup ? ", and no script class" : ". A script class is described with its project: describe <project> <class>"));
+            throw std::runtime_error(std::format("There is no component, node type or graph kind '{}', nor is it \"material\"{}", name, lookup ? ", and no script class" : ". A script class is described with its project: describe <project> <class>"));
          }
          std::cout << *description;
       }
@@ -389,13 +403,61 @@ private:
       return true;
    }
 
-   FileKind OpenFile(const std::filesystem::path& path) {
+   static FileKind RequireFileKind(const std::filesystem::path& path) {
       const std::optional<FileKind> kind = FindFileKind(path);
       if (!kind) {
-         throw std::runtime_error(std::format("'{}' is not a scene, prefab or graph", pk::Filesystem::ToUtf8(path)));
+         throw std::runtime_error(std::format("'{}' is not a scene, prefab, graph or material, which end in {}, {}, {} and {}", pk::Filesystem::ToUtf8(path), pk::SceneFileExtension, pk::PrefabFileExtension, pk::GraphFileExtension, pk::MaterialFileExtension));
       }
-      OpenProject(FindProject(path));
       return *kind;
+   }
+
+   FileKind OpenFile(const std::filesystem::path& path) {
+      const FileKind kind = RequireFileKind(path);
+      OpenProject(FindProject(path));
+      return kind;
+   }
+
+   // Makes what the editor's asset browser would, but for a scene, which it starts with a sun and a
+   // sky: here it is empty, for whoever asked to say what is in it.
+   bool Create() {
+      m_Arguments.RequireCount(1, 1);
+      const std::filesystem::path path = std::filesystem::absolute(m_Arguments.GetPath(0)).lexically_normal();
+      const FileKind kind = RequireFileKind(path);
+      const std::filesystem::path project = FindProject(path);
+      if (!pk::AssetDatabase::IsProjectDirectory(project)) {
+         throw std::runtime_error(std::format("'{}' is not a project", pk::Filesystem::ToUtf8(project)));
+      }
+      if (std::filesystem::exists(path)) {
+         throw std::runtime_error(std::format("'{}' already exists", pk::Filesystem::ToUtf8(path)));
+      }
+      std::filesystem::create_directories(path.parent_path());
+      if (kind == FileKind::Graph) {
+         // The only kind of graph that is a file of its own so far.
+         pk::SaveGraph(pk::Graph(std::string(pk::AnimationGraphKind)), m_Nodes, path);
+      } else if (kind == FileKind::Material) {
+         pk::SaveMaterialSource(path, pk::CreateNewMaterial());
+      } else {
+         pk::Scene scene;
+         if (kind == FileKind::Prefab) {
+            // A prefab has exactly one root.
+            scene.CreateEntity(pk::Filesystem::ToUtf8(path.stem()));
+         }
+         pk::SaveScene(scene, m_Components, path);
+      }
+      // Opened now that there is a file for it to find, and to compile if it is building.
+      const pk::AssetId id = OpenProject(project).GetDatabase().ReadOrCreateSourceId(path);
+      pk::Json line = {{"created", pk::Filesystem::ToUtf8(path.lexically_relative(project / "Assets").generic_u8string())}, {"id", std::format("{}", id)}};
+      if (kind == FileKind::Scene) {
+         // A project's first scene is the one it starts with, as in the editor. Later ones are not.
+         pk::ProjectSettings settings = pk::LoadProjectSettings(project);
+         if (settings.startupScene.IsNull() && settings.formerStartupScene.empty()) {
+            settings.startupScene = id;
+            pk::SaveProjectSettings(project, settings);
+            line["isStartupScene"] = true;
+         }
+      }
+      std::cout << line.dump() << "\n";
+      return m_IsBuilt;
    }
 
    pk::Graph LoadGraphWithoutLoss(const std::filesystem::path& path) const {
@@ -426,6 +488,17 @@ private:
          }
          if (targets.empty()) {
             output = pk::OutlineGraph(graph, m_Nodes, path.parent_path());
+         }
+      } else if (kind == FileKind::Material) {
+         const pk::MaterialAsset material = pk::LoadMaterialSource(path);
+         for (const std::string& unknown : pk::FindUnknownMaterialFields(pk::Json::parse(ReadText(path)))) {
+            PKZL_LOG_WARN("A material has no field '{}', so it is ignored", unknown);
+         }
+         for (const std::string& target : targets) {
+            output += pk::QueryMaterial(material, pk::ParseTarget(target));
+         }
+         if (targets.empty()) {
+            output = pk::OutlineMaterial(material);
          }
       } else {
          const pk::Scene scene = pk::LoadScene(path, m_Components);
@@ -464,6 +537,20 @@ private:
       return {{.edit = std::move(edit)}};
    }
 
+   // A graph may be left unfinished, with an input still to be linked, as it may be in the graph editor,
+   // so what is wrong with it does not stop it being saved. But it is worth saying at once.
+   void WarnOfNewProblems(const std::string& before, const std::string& after, const pk::ContentLookup& lookup, const std::filesystem::path& baseDirectory) const {
+      const std::vector<pk::ContentProblem> oldProblems = pk::ValidateGraphText(before, m_Nodes, lookup, baseDirectory);
+      for (const pk::ContentProblem& problem : pk::ValidateGraphText(after, m_Nodes, lookup, baseDirectory)) {
+         const bool isOld = std::ranges::any_of(oldProblems, [&](const pk::ContentProblem& old) {
+            return old.where == problem.where && old.message == problem.message;
+         });
+         if (!isOld) {
+            PKZL_LOG_WARN("After the changes: {}{}{}", problem.where, problem.where.empty() ? "" : ": ", problem.message);
+         }
+      }
+   }
+
    bool Edit() {
       const std::vector<pk::ScriptedEdit> edits = ReadEdits();
       const std::filesystem::path path = m_Arguments.GetPath(0);
@@ -484,14 +571,22 @@ private:
       if (kind == FileKind::Graph) {
          pk::Graph graph = LoadGraphWithoutLoss(path);
          const pk::ValueContext context{.lookup = lookup, .resolveEntity = {}, .assetType = {}, .baseDirectory = path.parent_path()};
+         pk::GraphContentEditor editor(graph, m_Nodes, context);
          apply([&](const pk::ContentEdit& edit) {
-            if (edit.kind != pk::ContentEdit::Kind::Set) {
-               throw std::runtime_error("only values can be changed in a graph: nodes and links are added and removed in the graph editor");
-            }
-            pk::SetGraphField(graph, m_Nodes, edit.target, edit.value, context);
-            return pk::QueryGraph(graph, m_Nodes, edit.target, path.parent_path());
+            return editor.Apply(edit);
          });
+         editor.Finish();
+         WarnOfNewProblems(ReadText(path), pk::SerializeGraph(graph, m_Nodes, path.parent_path()), lookup, path.parent_path());
          pk::SaveGraph(graph, m_Nodes, path);
+      } else if (kind == FileKind::Material) {
+         pk::MaterialAsset material = pk::LoadMaterialSource(path);
+         if (const std::vector<std::string> unknown = pk::FindUnknownMaterialFields(pk::Json::parse(ReadText(path))); !unknown.empty()) {
+            throw std::runtime_error(std::format("'{}' holds things that saving it would lose, so it was not changed. The first: a material has no field '{}'", pk::Filesystem::ToUtf8(path), unknown.front()));
+         }
+         apply([&](const pk::ContentEdit& edit) {
+            return pk::ApplyMaterialEdit(material, edit, lookup);
+         });
+         pk::SaveMaterialSource(path, material);
       } else {
          // Loading skips what it does not know, and saving would then lose it.
          if (const std::vector<pk::ContentProblem> losses = pk::FindSceneLosses(ReadText(path), m_Components, path.parent_path()); !losses.empty()) {
@@ -526,10 +621,13 @@ private:
 
    bool ValidateFile(const std::filesystem::path& path, const FileKind kind, const std::string& name, const pk::ContentLookup& lookup) const {
       const std::string text = ReadText(path);
+      if (kind == FileKind::Material) {
+         return Report(name, pk::ValidateMaterialText(text, lookup));
+      }
       return Report(name, kind == FileKind::Graph ? pk::ValidateGraphText(text, m_Nodes, lookup, path.parent_path()) : pk::ValidateScene(text, kind == FileKind::Prefab, m_Components, lookup, path.parent_path()));
    }
 
-   // Every scene, prefab and graph in the project, the sources that do not compile, and its settings.
+   // Every scene, prefab, graph and material in the project, the sources that do not compile, and its settings.
    bool ValidateProject(const pk::ContentLookup& lookup, std::size_t& fileCount) {
       bool isValid = true;
       const pk::AssetDatabase& database = m_Project->GetDatabase();
@@ -550,8 +648,9 @@ private:
       std::optional<pk::ContentProblem> settingsProblem;
       try {
          const pk::ProjectSettings settings = pk::LoadProjectSettings(database.GetProjectDirectory());
-         const pk::ContentAsset* const startup = pk::FindContentAsset(lookup, settings.startupScene);
-         if (!settings.startupScene.IsNull() && (startup == nullptr || startup->type != pk::AssetType::Scene)) {
+         // Among the sources rather than the assets, as a scene just made is not compiled yet.
+         const pk::AssetSource* const startup = database.FindSource(settings.startupScene);
+         if (!settings.startupScene.IsNull() && (startup == nullptr || FindFileKind(startup->path) != FileKind::Scene)) {
             settingsProblem = {.message = std::format("startupScene is {}, which is not a scene of the project", settings.startupScene)};
          }
       } catch (const std::exception& e) {
@@ -587,7 +686,7 @@ private:
          }
          const std::optional<FileKind> kind = FindFileKind(path);
          if (!kind) {
-            throw std::runtime_error(std::format("'{}' is not a scene, prefab or graph", m_Arguments.values[i]));
+            throw std::runtime_error(std::format("'{}' is not a scene, prefab, graph or material", m_Arguments.values[i]));
          }
          isValid = ValidateFile(path, *kind, m_Arguments.values[i], lookup) && isValid;
          ++fileCount;

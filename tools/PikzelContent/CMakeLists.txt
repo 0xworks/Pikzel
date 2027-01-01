@@ -1,10 +1,12 @@
-# PikzelContent looks at, changes and checks a project's scenes, prefabs and graphs from the command
-# line (see Main.cpp). It needs no window or graphics device.
+# PikzelContent looks at, changes and checks a project's scenes, prefabs, graphs and materials from
+# the command line (see Main.cpp). It needs no window or graphics device.
 
 add_executable(PikzelContent)
 
 target_sources(PikzelContent
    PRIVATE
+      ContentEdit.cpp
+      ContentEdit.h
       ContentLookup.cpp
       ContentLookup.h
       Description.cpp
@@ -13,7 +15,11 @@ target_sources(PikzelContent
       FieldPath.h
       GraphContent.cpp
       GraphContent.h
+      GraphPlacement.cpp
+      GraphPlacement.h
       Main.cpp
+      MaterialContent.cpp
+      MaterialContent.h
       SceneContent.cpp
       SceneContent.h
       Validation.cpp

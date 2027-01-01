@@ -2,6 +2,7 @@
 
 #include "Pikzel/Core/Id.h"
 #include "Pikzel/Scene/Entity.h"
+#include "PikzelContent/ContentEdit.h"
 #include "PikzelContent/FieldPath.h"
 
 #include <cstddef>
@@ -32,7 +33,7 @@ std::string OutlineScene(const Scene& scene, const ComponentRegistry& components
 // target names nothing.
 std::string QueryScene(const Scene& scene, const ComponentRegistry& components, const ContentTarget& target, const std::filesystem::path& baseDirectory);
 
-// A change to a scene:
+// Makes changes to a scene as the editor would, so that the saved file is one it could have saved:
 //
 //    set <target field> <value>      change a field, of every entity the target names
 //    add <entity> [<parent>]         create an entity, with the name
@@ -40,30 +41,6 @@ std::string QueryScene(const Scene& scene, const ComponentRegistry& components, 
 //    remove <entity>                 remove an entity and those below it
 //    remove <entity>:<component>     remove a component
 //    remove <target field>           put a field back to its default, or remove part of it
-struct ContentEdit {
-   enum class Kind {
-      Set,
-      Add,
-      Remove,
-   };
-
-   Kind kind = Kind::Set;
-   ContentTarget target;
-   // For Set, the value; for Add, the parent, or empty.
-   std::string value;
-};
-
-struct ScriptedEdit {
-   int line = 0;
-   ContentEdit edit;
-};
-
-// Reads a script of changes, one to a line as above. A target or parent with spaces in it is in
-// double quotes. A value is the rest of its line, as it is. Blank lines, and those starting with
-// '#', are skipped. Throws std::runtime_error, with the line's number, for any other line.
-std::vector<ScriptedEdit> ParseEditScript(std::string_view text);
-
-// Makes changes to a scene as the editor would, so that the saved file is one it could have saved.
 //
 // That matters for prefab instances. What an instance has changed is only kept when its prefab next
 // changes if it is recorded as an override (see Pikzel/Scene/Prefab.h), so the instances edited are
