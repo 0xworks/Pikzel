@@ -175,4 +175,6 @@ You are free to use, modify, distribute and incorporate the engine into personal
 
 See the LICENSE file for the full licence text.
 
+The Pikzel name and logo are not part of that licence, but you are welcome to keep them in the games you ship and in copies and forks of the engine, and to use them to say that something is made with Pikzel (see [docs/branding](docs/branding/README.md#licence)).
+
 Third-party dependencies retain their respective licences and copyright notices.

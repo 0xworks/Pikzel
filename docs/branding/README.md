@@ -15,6 +15,10 @@ The Pikzel mark is an isometric cube with a vertical stem to its left. Together,
 
 The editor also draws the mark and wordmark itself, from the same geometry (`src/PikzelImGui/Branding.cpp`), and so does the player's loading screen (`src/PikzelPlayer/LoadingScreen.cpp`), which draws the mark only. A change to the mark's shape or colours goes in both, and in `Theme.h` too, and the icon is rebuilt with `python docs/branding/make_icon.py`.
 
+## Licence
+
+The engine's MIT License covers its code, but not the Pikzel name and logo: you are welcome to show them to say that something is made with Pikzel, as the player's loading screen does, and to leave them in copies and forks of the engine, but please don't use them as the name or logo of something else.
+
 ## Geometry
 
 Units are those of the SVG viewBox (`0 0 102 150`).
